@@ -122,6 +122,9 @@ export const STIMULUS_CATALOGUE = {
   force_sensor: [
     { param: 'force', label: 'Force', min: 0, max: 1, step: 0.01, unit: '', mechanism: 'param' },
   ],
+  water_level_probe: [
+    { param: 'wetness', label: 'Probe wetness', min: 0, max: 100, step: 0.1, unit: '%', mechanism: 'param' },
+  ],
   phototransistor: [
     { param: 'light', label: 'Light', min: 0, max: 1, step: 0.01, unit: '', mechanism: 'param' },
   ],
