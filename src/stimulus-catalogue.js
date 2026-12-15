@@ -159,6 +159,9 @@ export const STIMULUS_CATALOGUE = {
     ...['x', 'y', 'z'].map(axis => ({ param: `g${axis}`, label: `Gyro ${axis.toUpperCase()}`,
       min: -2048, max: 2048, step: 1, unit: '°/s', mechanism: 'param' })),
   ],
+  mfrc522: [
+    { param: 'tagPresent', label: 'Tag present', min: 0, max: 1, step: 1, unit: '', mechanism: 'param' },
+  ],
   xpt2046: [
     { param: 'touchX', label: 'Touch X', min: 0, max: 4095, step: 1, unit: '', mechanism: 'param' },
     { param: 'touchY', label: 'Touch Y', min: 0, max: 4095, step: 1, unit: '', mechanism: 'param' },

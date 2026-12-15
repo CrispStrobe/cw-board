@@ -53,6 +53,7 @@ import { registerMsgeq7 } from './devices/msgeq7.js';
 import { registerUartPeer } from './devices/uart-peer.js';
 import { registerRf433 } from './devices/rf433.js';
 import { registerNrf24 } from './devices/nrf24.js';
+import { registerMFRC522 } from './devices/mfrc522.js';
 import { registerAudioParts } from './devices/audio-parts.js';
 import { registerRadioParts } from './devices/radio-parts.js';
 import { registerFieldParts } from './devices/field-parts.js';
@@ -135,6 +136,7 @@ export function registerAllDevices() {
   registerUartPeer();
   registerRf433();
   registerNrf24();
+  registerMFRC522();
   registerAudioParts();
   registerRadioParts();
   registerFieldParts();
