@@ -152,6 +152,13 @@ export const STIMULUS_CATALOGUE = {
     { param: 'gyroY', label: 'Gyro Y', min: -250, max: 250, step: 1, unit: '°/s', mechanism: 'param' },
     { param: 'gyroZ', label: 'Gyro Z', min: -250, max: 250, step: 1, unit: '°/s', mechanism: 'param' },
   ],
+  qmi8658c: [
+    { param: 'temperature', label: 'Temperature', min: -40, max: 85, step: 0.1, unit: '°C', mechanism: 'param' },
+    ...['x', 'y', 'z'].map(axis => ({ param: `a${axis}`, label: `Accel ${axis.toUpperCase()}`,
+      min: -16, max: 16, step: 0.01, unit: 'g', mechanism: 'param' })),
+    ...['x', 'y', 'z'].map(axis => ({ param: `g${axis}`, label: `Gyro ${axis.toUpperCase()}`,
+      min: -2048, max: 2048, step: 1, unit: '°/s', mechanism: 'param' })),
+  ],
   xpt2046: [
     { param: 'touchX', label: 'Touch X', min: 0, max: 4095, step: 1, unit: '', mechanism: 'param' },
     { param: 'touchY', label: 'Touch Y', min: 0, max: 4095, step: 1, unit: '', mechanism: 'param' },
