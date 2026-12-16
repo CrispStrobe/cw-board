@@ -33,9 +33,10 @@ import { registerDevice } from '../devices.js';
  * @returns {{minPulseUs: number, maxPulseUs: number, maxAngle: number}}
  */
 export function servoCalibration(part) {
+  const continuous = part.params?.mode === 'continuous';
   return {
-    minPulseUs: part.params?.minPulseUs ?? 500,
-    maxPulseUs: part.params?.maxPulseUs ?? 2500,
+    minPulseUs: part.params?.minPulseUs ?? (continuous ? 1000 : 500),
+    maxPulseUs: part.params?.maxPulseUs ?? (continuous ? 2000 : 2500),
     maxAngle: part.params?.maxAngle ?? 180,
   };
 }
@@ -48,10 +49,12 @@ export function registerServo() {
     terminals: ['signal', 'vcc', 'gnd'],
 
     init(part) {
+      const continuous = part.params?.mode === 'continuous';
       return {
         drives: {},
-        targetAngle: 90,  // degrees, start at center
-        actualAngle: 90,
+        targetAngle: continuous ? 0 : servoCalibration(part).maxAngle / 2,
+        actualAngle: continuous ? 0 : servoCalibration(part).maxAngle / 2,
+        ...(continuous ? { speed: 0, _lastPulseNs: null } : {}),
         _lastTNs: 0n,
         _signalHigh: false,
         _riseNs: 0n,
@@ -90,8 +93,14 @@ export function registerServo() {
     // 'angle' sets the TARGET; the slew limit stays the model's honesty —
     // a real servo does not teleport.
     control(part, state, verb, value) {
+      if (part.params?.mode === 'continuous') {
+        if (verb !== 'speed') return false;
+        state.speed = Math.max(-100, Math.min(100, Number(value) || 0));
+        state.signal = 'control';
+        return true;
+      }
       if (verb === 'angle') {
-        state.targetAngle = Math.max(0, Math.min(180, Number(value) || 0));
+        state.targetAngle = Math.max(0, Math.min(servoCalibration(part).maxAngle, Number(value) || 0));
         if (state.signal !== 'pulse') state.signal = 'control';
         return true;
       }
@@ -100,12 +109,24 @@ export function registerServo() {
 
     update(part, state, read, tNs) {
       const { minPulseUs, maxPulseUs, maxAngle } = servoCalibration(part);
+      const continuous = part.params?.mode === 'continuous';
       const slewRate = part.params?.slewRate ?? 300; // deg/s
 
       const vcc = read('vcc') || 5.0;
       if (state.externalServo) state.externalServo.powered = read('vcc') - read('gnd') >= 2;
       const vSignal = read('signal');
       const threshold = vcc * 0.5;
+
+      if (continuous) {
+        const expiry = state.signal === 'pulse' && state._lastPulseNs !== null ?
+          state._lastPulseNs + 100_000_000n : tNs;
+        const end = expiry < tNs ? expiry : tNs;
+        if (read('vcc') - read('gnd') >= 4.8 && end > state._lastTNs) {
+          const travel = Number(end - state._lastTNs) / 1e9 * (part.params?.maxSpeedDegPerSec ?? 360) * state.speed / 100;
+          state.actualAngle = ((state.actualAngle + travel) % 360 + 360) % 360;
+        }
+        if (expiry < tNs) state.speed = 0;
+      }
 
       // Edge detection
       const isHigh = vSignal > threshold;
@@ -119,16 +140,26 @@ export function registerServo() {
         const pulseUs = pulseNs / 1000;
 
         if (pulseUs >= minPulseUs * 0.8 && pulseUs <= maxPulseUs * 1.2) {
-          const frac = (pulseUs - minPulseUs) / (maxPulseUs - minPulseUs);
-          const newTarget = Math.max(0, Math.min(maxAngle, frac * maxAngle));
           state.signal = 'pulse';
-          if (Math.abs(newTarget - state.targetAngle) > 0.1) state.targetAngle = newTarget;
+          if (continuous) {
+            const neutral = part.params?.neutralPulseUs ?? 1500;
+            const offset = pulseUs - neutral;
+            const span = offset < 0 ? neutral - minPulseUs : maxPulseUs - neutral;
+            const deadband = part.params?.deadbandUs ?? 20;
+            state.speed = Math.abs(offset) <= deadband || span <= 0 ? 0 :
+              Math.max(-100, Math.min(100, 100 * offset / span));
+            state._lastPulseNs = tNs;
+          } else {
+            const frac = (pulseUs - minPulseUs) / (maxPulseUs - minPulseUs);
+            const newTarget = Math.max(0, Math.min(maxAngle, frac * maxAngle));
+            if (Math.abs(newTarget - state.targetAngle) > 0.1) state.targetAngle = newTarget;
+          }
         }
       }
       state._signalHigh = isHigh;
 
       // Slew toward target
-      if (!state.externalServo && state._lastTNs > 0n) {
+      if (!continuous && !state.externalServo && state._lastTNs > 0n) {
         const dtSec = Number(tNs - state._lastTNs) / 1e9;
         if (dtSec > 0) {
           const diff = state.targetAngle - state.actualAngle;
