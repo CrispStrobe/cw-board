@@ -59,13 +59,13 @@ image. Conflicting mounts for the same drive are refused.
 
 ## Persistent functional PC worker
 
-The opt-in `bw-board/i80386-worker.js` entry owns a functional 386
+The opt-in `cw-board/i80386-worker.js` entry owns a functional 386
 machine in one module worker. The caller supplies structured-cloneable
 adapter options and may supply the standard media slot bytes. The
 worker keeps CPU, RAM, ATA/floppy, and video device state between slices.
 
 ```js
-import {createI80386Worker} from 'bw-board/i80386-worker.js';
+import {createI80386Worker} from 'cw-board/i80386-worker.js';
 
 const pc = await createI80386Worker({
   profile: 'freedos-vga',
@@ -113,7 +113,7 @@ continues to use its phase-level solver.
 
 ### Frame-driven sessions
 
-`bw-board/i80386-worker-session.js` combines worker slices for a host frame
+`cw-board/i80386-worker-session.js` combines worker slices for a host frame
 and publishes one update. A 60 Hz host can call `session.pump()` each frame
 without piling up execution requests. The session owns the worker, queues
 keyboard and mouse input in order, and sends only the admitted prefix each

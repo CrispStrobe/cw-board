@@ -1,4 +1,4 @@
-# bw-board — handover
+# cw-board — handover
 
 ## Breadboard computers and instruments
 
@@ -94,11 +94,11 @@ demonstrated guest failure and a focused regression before downstream adoption.
 
 ## G-Pascal guest qualification for Brickwright
 
-**Status, 5 December 2026.** [#838](https://github.com/CrispStrobe/bw-board/pull/838) implements BOARD-PAS-01. [#839](https://github.com/CrispStrobe/bw-board/pull/839) implements the supplier part of BOARD-PAS-02 with an optional image that removes the CP437 bitmap and its assembler symbol. The [supplier receipt](https://github.com/CrispStrobe/bw-board/blob/1c310155c7a30d75f441486b327f8063a95d91ac/docs/receipts/gpascal-resident-compiler/serial-rom.md) gives both image digests, the exact byte edits, real guest runs and the MAX7219 row test. Both PRs await integration. The downstream import check and edited Code-to-Controller run are still open.
+**Status, 5 December 2026.** [#838](https://github.com/CrispStrobe/cw-board/pull/838) implements BOARD-PAS-01. [#839](https://github.com/CrispStrobe/cw-board/pull/839) implements the supplier part of BOARD-PAS-02 with an optional image that removes the CP437 bitmap and its assembler symbol. The [supplier receipt](https://github.com/CrispStrobe/cw-board/blob/1c310155c7a30d75f441486b327f8063a95d91ac/docs/receipts/gpascal-resident-compiler/serial-rom.md) gives both image digests, the exact byte edits, real guest runs and the MAX7219 row test. Both PRs await integration. The downstream import check and edited Code-to-Controller run are still open.
 
 This repository owns execution on the emulated board, serial I/O, ROM identity and the supplier evidence. Brickwright owns the editor, Run/Stop, project files and the Controller terminal. Record matching supplier and consumer revisions in the [Brickwright Pascal plan](https://github.com/CrispStrobe/brickwright/blob/main/PLAN.md#pascal-variants-in-the-code-tab).
 
-At intake, Brickwright's root `package.json` pinned `bw-board@b63701e58f47b949503a0779eb8453bab3262c91`. At that pin, [the supplier test](test/gpascal.test.mjs) covers the boot banner, the firmware's help response and an **assembler** source entered, assembled and run on the emulated serial port. The [installed browser check](https://github.com/CrispStrobe/brickwright/blob/main/scripts/verify-imported-machine-profiles.mjs) imports the ROM through Machine Manager and observes its banner. Inspect current tests/PRs and reuse any later Pascal compile/run transcript before starting a new fixture.
+At intake, Brickwright's root `package.json` pinned `cw-board@b63701e58f47b949503a0779eb8453bab3262c91`. At that pin, [the supplier test](test/gpascal.test.mjs) covers the boot banner, the firmware's help response and an **assembler** source entered, assembled and run on the emulated serial port. The [installed browser check](https://github.com/CrispStrobe/brickwright/blob/main/scripts/verify-imported-machine-profiles.mjs) imports the ROM through Machine Manager and observes its banner. Inspect current tests/PRs and reuse any later Pascal compile/run transcript before starting a new fixture.
 
 **Verified at that pin on 5 December 2026.** The three checked-in tests passed. A separate temporary Node harness on the same unmodified board and ROM entered `begin writeln(6 * 7) end.` with `I`, Esc, `C`, `RU` and observed `Running`, the line `42`, then `Run finished - press a key ...`. Space returned to the monitor. `DEL ALL`, `LOAD`, the changed source, Esc, `C`, `RU` produced `54` for `6 * 9`. A missing operand in `6 * )` drew a caret on line 1 with `Illegal factor`; replacing the source with `6 * 8` produced `48`. This initial supplier probe is now captured by the 34-exchange regression in #838. The installed consumer checks are tracked below.
 
@@ -231,6 +231,8 @@ See `BLOCKED.md`:
   *Implemented (2026-12-19):* `src/devices/board-kinds.js` registers pin-complete 3.3 V board surfaces for `stm32f103`/`blue_pill`, `esp32_devkit`/`esp32_devkitc`, and `esp32c3_devkit`/`esp32c3`; `src/labwired-chips.js` exports the `STM32F103`, `ESP32_DEVKIT`, and `ESP32C3_DEVKIT` descriptors and header maps using the pinned catalog YAML, wired into `LABWIRED_CHIPS` and the LabWired bridge/manifest builder. `test/boards-32.test.mjs` covers pin-complete models, 3.3 V LED/rail behavior, and blink/UART/I2C bridge fixtures for all three boards.
   *Done when:* compiled blink/UART/I2C fixtures execute on each board model and drive wired LEDs and sensors end-to-end.
 - **RENAME-CW — Final repository & package prefix rename (`bw-*` → `cw-*`):** Once active release and feature waves settle, rename `bw-board` → `cw-board` (and update sibling pins/imports atomically in one coordinated sweep).
+  *Claimed (2026-12-19):* OpenCode session on branch `feat/rename-cw` (PR #918) owns CI stabilization, package-lock alignment, pinned Linux snapshot compatibility and merge; do not start parallel RENAME-CW work.
+  *Implemented (2026-12-19):* package name, source/API docs, active README/PLAN/contributor documentation, package self-imports, and CI artifact/log prefixes now use `cw-board`. Immutable historical receipts, external tool pins and archived attribution strings retain their original `bw-board` spelling.
 
 ## Next wave: Full SPICE3 / Analog IC Solver Parity
 
@@ -254,7 +256,7 @@ Zero-dependency, browser- and Node-native SPICE3 analog engine parity alongside 
   *Done when:* multi-file vendor `.subckt` + `.lib` op-amp and MOSFET decks parse, flatten, and simulate identically to `ngspice` in both Node and browser tests.
 - **SPICE-DIAG-STREAM — Typed SPICE diagnostics, streaming simulation & `.measure` (`src/preflight.js`, `src/rcontrol.js`, `src/spice-sim.js`):** Unify typed error & diagnostic classes (`FLOATING_NODE`, `NO_DC_PATH_TO_GROUND`, `VOLTAGE_SOURCE_LOOP`, `ConvergenceError`, `SingularMatrixError`, `ParseError`, `CycleError`) with element/node IDs, add an `AsyncIterableIterator` `simulateStream()` API for incremental progress/cancellation, and support SPICE `.measure` queries (rise/fall/delay/avg/rms/min/max/bandwidth) directly over JSON-RPC and MCP.
   *Done when:* invalid decks return structured machine-actionable diagnostics without crashing, streaming runs yield progressive chunks, and `.measure` results match `ngspice` within 0.5%.
-- **SPICE-PARITY-100 — Public 100-circuit `ngspice` parity benchmark & SHA-256 report (`benchmarks/spice-parity.mjs`, `benchmarks/AGGREGATE_PARITY.md`):** Build a reproducible 100-circuit benchmark suite (resistor/RC/RLC ladders, diodes, BJT amps, Level-1/VDMOS/BSIM3 CMOS, ring oscillators, op-amp macromodels, controlled sources, subcircuits, AC filters) running the exact same netlist bytes through `bw-board` and `ngspice` with published pass/fail/unsupported counts and SHA-256 input receipts.
+- **SPICE-PARITY-100 — Public 100-circuit `ngspice` parity benchmark & SHA-256 report (`benchmarks/spice-parity.mjs`, `benchmarks/AGGREGATE_PARITY.md`):** Build a reproducible 100-circuit benchmark suite (resistor/RC/RLC ladders, diodes, BJT amps, Level-1/VDMOS/BSIM3 CMOS, ring oscillators, op-amp macromodels, controlled sources, subcircuits, AC filters) running the exact same netlist bytes through `cw-board` and `ngspice` with published pass/fail/unsupported counts and SHA-256 input receipts.
   *Done when:* `npm run bench:spice-parity` regenerates `benchmarks/AGGREGATE_PARITY.md` deterministically in CI with ≥95/100 circuits passing within strict relative/absolute tolerances.
 
 ## Next wave: Advanced Analog Analyses, Tolerance/FMEA, Solver Rescue & EDA Importers

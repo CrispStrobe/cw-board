@@ -1,7 +1,7 @@
 /**
  * esp32-bt-air — Clean-room MPL-2.0 Bluetooth Classic (BR/EDR) & BLE virtual
  * air adapter bridging esp32sim's Wasm BT queues (`esp32sim_bt_take` /
- * `esp32sim_bt_inject`) to bw-board's shared-medium `air.js` engine.
+ * `esp32sim_bt_inject`) to cw-board's shared-medium `air.js` engine.
  *
  * Spaces joined on `air.js` (default names, or suffixed with `:${band}` when a
  * band is provided for test/scene isolation):
@@ -1473,12 +1473,12 @@ export class VirtualEv3BrickPeer extends VirtualRfcommSppPeer {
 }
 
 // ---------------------------------------------------------------------------
-// Esp32BtAirAdapter — Bridges esp32sim Wasm BT queues <-> bw-board air.js
+// Esp32BtAirAdapter — Bridges esp32sim Wasm BT queues <-> cw-board air.js
 // ---------------------------------------------------------------------------
 
 /**
  * Adapter connecting an `esp32sim` instance's binary BT link queues
- * (`esp32sim_bt_take` / `esp32sim_bt_inject`) to `bw-board`'s `air.js` spaces:
+ * (`esp32sim_bt_take` / `esp32sim_bt_inject`) to `cw-board`'s `air.js` spaces:
  * `ble:adv`, `ble:gatt`, and `btc:rfcomm`.
  */
 export class Esp32BtAirAdapter {

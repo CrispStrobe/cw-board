@@ -1,4 +1,4 @@
-# bw-board workflows
+# cw-board workflows
 
 Use these workflows from an engine checkout or an application that imports
 the package. The [README](../README.md#install-and-use) has the package pin and

@@ -13,7 +13,7 @@ destinations; the coordinated changes may initially be under review.
 
 ## Ownership and current evidence
 
-`bw-board` owns instruction execution, machine state, loaders and supported
+`cw-board` owns instruction execution, machine state, loaders and supported
 hardware behaviour. CrispWright owns the editor, compile-service client and
 application-level DOS/CP/M routing. `brickwright-media-lab` owns redistributable
 samples, build recipes, hashes and captured execution evidence. A compiler
@@ -34,7 +34,7 @@ The whole language matrix and downstream adoption remain separate gates.
 ## Observed DOS Pascal standard-handle failure — 2026-11-29
 
 The [minimal trace](receipts/ack-dos-close-20261129/trace.json) records a real
-Pascal `.COM` on **unmodified `bw-board` revision
+Pascal `.COM` on **unmodified `cw-board` revision
 `7edad380200f800fd42b4fee6c859d1cf908db33`**. It prints the expected line, then
 reports `file OUTPUT: close error` and exits **103** after 5,457 runner steps.
 The 100,000-step diagnostic budget was not exhausted. This is a failed guest,
@@ -209,7 +209,7 @@ an actual unsupported-operation failure without widening the advertised support.
 - [x] Record ownership, existing evidence and ABI boundaries in this plan.
 - [ ] Consume the exact compiler revision, source fixtures, compiler arguments
   and output hashes from the coordinated ACK/media-lab work.
-- [ ] Record the precise `bw-board` commit used for execution separately from
+- [ ] Record the precise `cw-board` commit used for execution separately from
   the application's shipping pin. A moving branch is not a reproducible input.
 - [ ] Retain compiler/runtime notices with any new checked-in compiled fixture.
   Follow [the contribution guide](CONTRIBUTING.md) and [third-party notices](../THIRD-PARTY.md).

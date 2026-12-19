@@ -1,7 +1,7 @@
 # Execution slices: capacity is not wall-time pacing
 
 2026-09-12. P4 arithmetic prerequisite; no runtime consumer, new benchmark or
-performance claim. `bw-board/execution-measurement` exports the dependency-free
+performance claim. `cw-board/execution-measurement` exports the dependency-free
 pure `measureExecutionSlice` helper. It reads no clocks and stores no state.
 
 ```js

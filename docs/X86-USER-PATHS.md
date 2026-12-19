@@ -1,6 +1,6 @@
 # x86 user paths: programs, disks and debugging
 
-Source checkpoint: [bw-board 2fad5879](https://github.com/CrispStrobe/cw-board/tree/2fad58795c3f7b1e574fc684e2c6bcad344f86c9), updated 2026-10-16. This guide describes implemented routes and existing finite evidence. It introduces no new execution, timing or installed-app qualification. Start with the [loading guide](X86-LOADING-GUIDE.md) for media geometry and options.
+Source checkpoint: [cw-board 2fad5879](https://github.com/CrispStrobe/cw-board/tree/2fad58795c3f7b1e574fc684e2c6bcad344f86c9), updated 2026-10-16. This guide describes implemented routes and existing finite evidence. It introduces no new execution, timing or installed-app qualification. Start with the [loading guide](X86-LOADING-GUIDE.md) for media geometry and options.
 
 ## Choose the execution path
 

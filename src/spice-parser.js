@@ -2161,7 +2161,7 @@ function formatSourceValue(spec) {
  * ```
  */
 export class SpiceCircuit {
-  constructor(title = 'bw-board SPICE circuit') {
+  constructor(title = 'cw-board SPICE circuit') {
     this.title = title;
     /** @type {string[]} */
     this._lines = [];

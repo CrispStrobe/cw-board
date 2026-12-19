@@ -7,7 +7,7 @@ to supply their own expression evaluator, passes and directives.
 ## Assemble a listing
 
 ```js
-import {assembleZ80} from 'bw-board/z80-assemble.js';
+import {assembleZ80} from 'cw-board/z80-assemble.js';
 
 const {entry, bytes, symbols, listing} = assembleZ80(`
     LD B,6
@@ -47,7 +47,7 @@ Changing 6 to 9 changes the second emitted byte and the product to 63.
 ## Encode within a language frontend
 
 ```js
-import {parseZ80Instruction, encodeZ80} from 'bw-board/z80-asm.js';
+import {parseZ80Instruction, encodeZ80} from 'cw-board/z80-asm.js';
 
 const op = parseZ80Instruction('LD (IX-d%),value%', {line: 8, column: 3});
 // op.mode is '(IX+d),n', op.size is 4, op.expressions is ['-d%', 'value%'].

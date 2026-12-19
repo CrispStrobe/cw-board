@@ -1,7 +1,7 @@
 # bw8051_1: selected STC15 firmware and circuit lessons
 
 This corpus adds reproducible guest firmware to CrispWright's existing
-`emu8051-stc` → `bw-board` → circuit path. It qualifies a small part of
+`emu8051-stc` → `cw-board` → circuit path. It qualifies a small part of
 STC15lib, an early ElectronicHourGlassKit lesson, and a four-digit DIY clock.
 The sources, licenses, compatibility patch, Intel HEX images, symbol maps and
 teaching circuits are retained in
@@ -146,7 +146,7 @@ meaningful thermometer over the full ADC range.
 Install **SDCC 4.5.0**, including its assembler, linker, standard headers and
 libraries. Put its `bin` directory on PATH. Node and the `patch` command are
 also required. The build uses retained sources and performs no downloads.
-From the `bw-board` repository root:
+From the `cw-board` repository root:
 
 ```sh
 node test/fixtures/bw8051_1/build.mjs

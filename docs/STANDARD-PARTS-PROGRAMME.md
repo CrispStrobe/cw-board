@@ -73,14 +73,14 @@ Not "build translators" — they exist. The real gaps:
 
 ## Architecture
 
-    bw-board/src/parts-library.js      ← ONE authority: part number -> parameters
+    cw-board/src/parts-library.js      ← ONE authority: part number -> parameters
               |                    |
               |                    +-- exporters/spice.js emits its .model line
               |                    +-- importers/spice.js resolves part numbers
               |                    +-- parts-data sidecars reference it by name
               +-- mna.js resolves params from it
 
-bw-board owns it because bw-board is the engine and is now a package
+cw-board owns it because cw-board is the engine and is now a package
 bw-circuit-ui depends on.
 
 **Invariant, held by a test rather than a convention:** for every card, the

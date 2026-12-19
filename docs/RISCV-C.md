@@ -9,7 +9,7 @@ The three pieces:
 
 | repo | role | what it provides |
 |---|---|---|
-| **bw-board** (this repo, MIT) | the **engine** | the RV32IMA machine, the assembler, the in-browser C compiler, the ELF loader |
+| **cw-board** (this repo, MIT) | the **engine** | the RV32IMA machine, the assembler, the in-browser C compiler, the ELF loader |
 | **stc-compiler** (MIT wrapper) | the **hosted service** | `/compile` targets that run heavier compilers server-side, on Vercel |
 | **brickwright-lite** (BSD-3) | the **GUI** | the Code tab, the route chooser, the console |
 
@@ -89,8 +89,8 @@ rejects a program, offers a one-click retry on the server.
 ## Quick reference — booting an image from Node
 
 ```js
-import {compileRiscvC} from 'bw-board/riscv-cc-wasm.js';     // C (subset) → image
-import {createRiscV32Adapter} from 'bw-board/riscv32-adapter.js';
+import {compileRiscvC} from 'cw-board/riscv-cc-wasm.js';     // C (subset) → image
+import {createRiscV32Adapter} from 'cw-board/riscv32-adapter.js';
 
 const {image} = await compileRiscvC('int main(){ printf("hi\\n"); return 0; }');
 const {machine} = createRiscV32Adapter({image});             // loadImage + 8 MiB

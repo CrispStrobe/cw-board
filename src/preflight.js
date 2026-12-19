@@ -228,7 +228,7 @@ function expectedPowerPinsFor(part) {
   for (const t of listed) {
     if (isPositivePowerPin(t) || isGroundPowerPin(t)) pins.add(String(t));
   }
-  // MCU parts in bw-board often omit explicit vcc/gnd terminals because the
+  // MCU parts in cw-board often omit explicit vcc/gnd terminals because the
   // board supplies the MCU implicitly; only check MCU power pins if declared.
   if (part.kind === 'mcu') return [...pins];
 

@@ -68,7 +68,7 @@ export class VcdWriter {
     constructor (options = {}) {
         this.timescale = options.timescale || '1ns';
         this.timescaleNs = parseTimescaleNs(this.timescale);
-        this.version = options.version || 'CrispWright bw-board VCD writer';
+        this.version = options.version || 'CrispWright cw-board VCD writer';
         this.date = options.date || '2026-01-01T00:00:00Z';
         this.topScope = options.topScope || 'bench';
         this._signals = [];

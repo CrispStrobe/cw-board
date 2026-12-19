@@ -10,18 +10,18 @@ them fail one CI cycle at a time if you discover them the hard way.
 
 | Repo | What it is | License | How it connects |
 |---|---|---|---|
-| **bw-board** (this repo) | the emulator **engine** — CPU cores, machines, debug targets, chips, boards | MIT | consumed by lite as an **npm git-sha pin** |
-| **brickwright-lite** | the browser **GUI** (Scratch-based) | BSD-3 | pins `bw-board` + `bw-circuit-ui` by sha in `vendor-pins.json` |
+| **cw-board** (this repo) | the emulator **engine** — CPU cores, machines, debug targets, chips, boards | MIT | consumed by lite as an **npm git-sha pin** |
+| **brickwright-lite** | the browser **GUI** (Scratch-based) | BSD-3 | pins `cw-board` + `bw-circuit-ui` by sha in `vendor-pins.json` |
 | **brickwright-media-lab** | fetchable **content** (OS/language/game bundles) kept out of the app | umbrella GPL-3, per-project licenses | the app *offers* bundles by URL; nothing is imported |
 
-**Cross-repo landing order** (a feature spanning two repos): land bw-board
+**Cross-repo landing order** (a feature spanning two repos): land cw-board
 first (merge to `master`), then bump the lite pin to that sha and wire the GUI.
-The real CP/M boot and the RISC-V core both follow this shape: a bw-board
+The real CP/M boot and the RISC-V core both follow this shape: a cw-board
 factory/target lands, then a lite pin-bump + `attach` wires it.
 
 ---
 
-## bw-board — adding a CPU core
+## cw-board — adding a CPU core
 
 The per-core idiom (see `z80.js`, `m6502.js`, `i8086.js`, `riscv32.js`):
 
@@ -42,7 +42,7 @@ The per-core idiom (see `z80.js`, `m6502.js`, `i8086.js`, `riscv32.js`):
 
 ---
 
-## bw-board — registering a debug target (there are THREE contracts)
+## cw-board — registering a debug target (there are THREE contracts)
 
 Adding a `kind` to `createDebugTarget` means updating **all** of:
 
@@ -66,7 +66,7 @@ A console-only machine (no pins) can run in **adapter-only mode**: return
 
 ---
 
-## bw-board — booting an OS / RTOS image on a CPU
+## cw-board — booting an OS / RTOS image on a CPU
 
 Proven for RISC-V: a real **FreeRTOS** and **RT-Thread Nano** boot on the
 emulated SoC. The recipe (see `test/fixtures/riscv-freertos/` and
@@ -116,7 +116,7 @@ port whose trap/timer/UART match the map above (FreeRTOS, RT-Thread, and Zephyr'
 
 ---
 
-## bw-board — CI gates (`.github/workflows/ci.yml`)
+## cw-board — CI gates (`.github/workflows/ci.yml`)
 
 - Jobs: **test** (`npm test` → `test/*.test.js` + `test/*.test.mjs`, Node 22),
   **corpus**, **qualify**, **vectors**, **vectors186** (the last four are
@@ -147,16 +147,16 @@ overlay→packages) → `git add -f` any **new** packages twin. Gates:
 `test/overlay-packages-pairs.test.mjs`, `test/no-dead-overlay-modules.test.mjs`.
 Top-level `test/`, `scripts/`, `.github/` are **single-copy** (no twin).
 
-### Bumping the bw-board pin (the ~12-surface ripple)
+### Bumping the cw-board pin (the ~12-surface ripple)
 
 1. `vendor-pins.json` is **the authority**. Move it and derive
    `package.json`/lockfile in one step: `npm run pin:packages -- --set
-   bw-board=<40-hex-sha>` (runs `npm install`).
+   cw-board=<40-hex-sha>` (runs `npm install`).
 2. **Regenerate every derived surface** against the new sha. Enumerate them
    first: `grep -rln <old-sha> . | grep -v node_modules`. They are, with their
    generators:
-   - `docs/generated/bw-board-census.json` + `overlay/.../bw-matrix/census-snapshot.js`
-     → `node scripts/gen-bw-board-census.mjs --dir <a real bw-board checkout AT the sha>`.
+   - `docs/generated/cw-board-census.json` + `overlay/.../bw-matrix/census-snapshot.js`
+     → `node scripts/gen-cw-board-census.mjs --dir <a real cw-board checkout AT the sha>`.
    - `docs/generated/I8086-CAPABILITY-REPORT.md` → `gen-i8086-capability-report.mjs --dir <checkout>`.
    - `static/roms/i8086-bios.provenance.json` → `sync-i8086-bios.mjs --dir <checkout> --write`.
    - `static/roms/i8086-demos.provenance.json` → `sync-i8086-demo-roms.mjs --dir <checkout> --write`.
@@ -166,9 +166,9 @@ Top-level `test/`, `scripts/`, `.github/` are **single-copy** (no twin).
    - **Hand-edit** the `bwBoardPin` field in `static/roms/free-386-bios.provenance.json`
      and `static/dos/msdos200-base.provenance.json` (no generator; the ROMs are
      unchanged so only the sha field moves — confirm with `git diff --stat
-     <old>..<new> -- roms/ rom/` in bw-board being **empty**).
-3. **Use a real bw-board checkout at the sha for `--dir`** (a worktree checked
-   out to it) — **not** `node_modules/bw-board`, which is npm-extracted with no
+     <old>..<new> -- roms/ rom/` in cw-board being **empty**).
+3. **Use a real cw-board checkout at the sha for `--dir`** (a worktree checked
+   out to it) — **not** `node_modules/cw-board`, which is npm-extracted with no
    `.git`, so `git -C` there resolves the *lite* repo and the census refuses.
 
 ### Registries you touch to add a device / language / ROM to the GUI
@@ -220,7 +220,7 @@ Run one browser, `headless` with `--no-sandbox --disable-dev-shm-usage`,
 **No CI.** A project is `projects/<name>/`: a `README.md` (provenance), a
 `fetch.sh` (download + `sha256sum -c` verify) *or* committed binaries when the
 license permits, a `brickwright-media.json` (machine + slots + `expect` + license
-+ components), and a `LICENSE`. The **run-proof lives in bw-board's suite**
++ components), and a `LICENSE`. The **run-proof lives in cw-board's suite**
 (`runMediaBundle` / the CPU benches), not here. Docs are honest and
 **license-first**: mark *proven* vs *proposed* explicitly. See `docs/MATRIX.md`,
 `CANDIDATES.md`, `RUNNING.md` for the house style.

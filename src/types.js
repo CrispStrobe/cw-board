@@ -1,5 +1,5 @@
 /**
- * bw-board type definitions — boundary A (MCU ⇄ board) and boundary B (board ⇄ UI).
+ * cw-board type definitions — boundary A (MCU ⇄ board) and boundary B (board ⇄ UI).
  *
  * These are the contract. See /simulation-contract.md for the reasoning.
  * No implementation here — just the shapes that both sides must agree on.

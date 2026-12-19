@@ -190,7 +190,7 @@ and timing, indirect-JMP page wrap, fixed seven-cycle indexed shifts, NMOS RMW
 old-value/new-value writes, JSR operand/stack ordering, and interrupt/reset
 decimal behavior. Undocumented NMOS and CMOS-only opcodes produce errors.
 
-Run the focused tests in a full bw-board checkout:
+Run the focused tests in a full cw-board checkout:
 
 ```sh
 node --test test/kim1-*.test.mjs

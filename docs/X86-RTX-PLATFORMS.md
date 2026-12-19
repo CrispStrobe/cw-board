@@ -43,8 +43,8 @@ git archive --format=tar HEAD package.json src scripts/bench-x86-platforms.mjs \
   | tar -xf - -C x86-kaggle-bundle/source
 git rev-parse HEAD > x86-kaggle-bundle/source/source-revision.txt
 tar -C x86-kaggle-bundle/source -czf \
-  x86-kaggle-bundle/bw-board-x86-bench.tar.gz .
-sha256sum x86-kaggle-bundle/bw-board-x86-bench.tar.gz
+  x86-kaggle-bundle/cw-board-x86-bench.tar.gz .
+sha256sum x86-kaggle-bundle/cw-board-x86-bench.tar.gz
 ```
 
 Upload the directory as a Kaggle dataset with its usual `dataset-metadata.json`,
@@ -60,8 +60,8 @@ push after the source dataset and kernel metadata are ready.
 ## Kaggle receipts
 
 Both Kaggle runs used bundle revision `853c667de3f7025eb3bc6342d1c7f5f1e74b76cf`
-with Node 20.19.0 and four logical CPUs. The [CPU run](https://www.kaggle.com/code/chr1s4/bw-board-x86-rtx-cpu)
-reported a Xeon at 2.20 GHz; the [GPU-attached run](https://www.kaggle.com/code/chr1s4/bw-board-x86-rtx-gpu)
+with Node 20.19.0 and four logical CPUs. The [CPU run](https://www.kaggle.com/code/chr1s4/cw-board-x86-rtx-cpu)
+reported a Xeon at 2.20 GHz; the [GPU-attached run](https://www.kaggle.com/code/chr1s4/cw-board-x86-rtx-gpu)
 reported a Xeon at 2.00 GHz and two Tesla T4s. Raw [CPU](receipts/2026-09-28-x86-platform-kaggle-cpu.json)
 and [GPU-attached](receipts/2026-09-28-x86-platform-kaggle-gpu.json) JSON
 receipts preserve all three pass times and final guest state.

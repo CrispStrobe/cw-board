@@ -1,5 +1,5 @@
 /**
- * bw-board is consumed as a package (a git-sha npm dependency of
+ * cw-board is consumed as a package (a git-sha npm dependency of
  * brickwright-lite and bw-circuit-ui), not by copying files. Four properties
  * make that work and each of them has been silently broken at least once
  * while the copy regime hid it:
@@ -10,11 +10,11 @@
  *      the consumer re-declared both by hand.
  *   2. No import in src/ reaches through a `node_modules/` path. Such a path
  *      resolves only inside THIS checkout's layout; a consumer that installs
- *      bw-board hoists the dependency and the import reaches nothing
+ *      cw-board hoists the dependency and the import reaches nothing
  *      (cortex-m0-machine.js, until 2026-09-12).
  *   3. Every file under src/ is reachable through the package's own
  *      `exports` map by the subpath a consumer would write
- *      (`bw-board/<file>`), so deep imports need no per-consumer rewrite.
+ *      (`cw-board/<file>`), so deep imports need no per-consumer rewrite.
  *   4. The browser entry graph (static imports from src/index.js) never
  *      reaches a `node:` builtin. pin-functions.js is node-only and must
  *      stay outside that graph.
@@ -110,7 +110,7 @@ test('2. no import in src/ reaches through a node_modules/ path', () => {
   assert.ok(/(^|\/)node_modules\//.test('../node_modules/rp2040js/dist/esm/cortex-m0-core.js'));
 });
 
-test('3. every src file resolves through the exports map as bw-board/<subpath>', () => {
+test('3. every src file resolves through the exports map as cw-board/<subpath>', () => {
   const misses = [];
   for (const f of files) {
     const sub = f.replace(/^src\//, '');

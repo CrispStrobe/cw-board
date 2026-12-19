@@ -1,5 +1,5 @@
 /**
- * bw-board — the board layer between an emulated MCU and a circuit designer.
+ * cw-board — the board layer between an emulated MCU and a circuit designer.
  *
  * Netlist, component models, pin resolution, instruments, and transducers.
  * Runtime dependencies: avr8js and rp2040js (both MIT), reached only through
@@ -7,7 +7,7 @@
  * browser entry and imports nothing from `node:` (gated by
  * test/package-consumable.test.mjs).
  *
- * @module bw-board
+ * @module cw-board
  */
 
 export { BoardImpl, estimateTransientTmax, RESCUE_RUNG_ORDER } from './board.js';

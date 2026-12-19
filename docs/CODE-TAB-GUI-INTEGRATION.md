@@ -23,7 +23,7 @@ language, on the i8086 device:
 
 All three x86 routes boot the same runtime: `createI8086DosBench({bytes, format,
 variant, keys, onChar, onExit})` in `bw-debug/i8086-dos-bench.js`, which runs the
-`.COM` on the vendored `bw-board` `I8086Machine` + `createDos8086` DOS layer.
+`.COM` on the vendored `cw-board` `I8086Machine` + `createDos8086` DOS layer.
 
 ## How the new engine scripts relate
 
@@ -63,9 +63,9 @@ Both the CLI and the **real GUI bench** were exercised (2026-09-19):
 To let a learner type BASIC, pick the 8086, and Run — mirroring the C tab exactly:
 
 1. **Vendor** `scripts/basic.mjs` into lite at
-   `packages/scratch-gui/src/lib/bw-board/basic-to-asm.js` (a `src/lib` vendored
-   tree — the change originates here in bw-board and is copied down, like the
-   other `bw-board/*` files).
+   `packages/scratch-gui/src/lib/cw-board/basic-to-asm.js` (a `src/lib` vendored
+   tree — the change originates here in cw-board and is copied down, like the
+   other `cw-board/*` files).
 2. **Add** `requestBasicBuild({source, device})` to `bw-asm/assemble-route.js`,
    parallel to `requestCBuild`: `basicToAsm(source)` → `assemble(asm, {format:
    'com', variant})` → `{bytes, slotId:'com', profile:'dos', format:'com',
@@ -80,7 +80,7 @@ To let a learner type BASIC, pick the 8086, and Run — mirroring the C tab exac
 
 ### Vendor-lag blocker (must fix for 80286 in the GUI)
 
-lite's **vendored `src/lib/bw-board/i8086-asm.js` is stale**: it accepts only
+lite's **vendored `src/lib/cw-board/i8086-asm.js` is stale**: it accepts only
 `variant: '8086' | '80186'` and throws `unknown variant "80286"`. The engine
 assembler supports 80286 (the SST286 work). So the GUI is limited to 8086/80186
 until lite **re-vendors** the current `i8086-asm.js` (and `i8086-machine.js`,

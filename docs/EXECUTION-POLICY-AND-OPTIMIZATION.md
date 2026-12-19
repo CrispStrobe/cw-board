@@ -300,7 +300,7 @@ results. Arbitrary custom circuits have no promised performance ceiling.
 ## Coordination
 
 **Application adoption update:** the package-migration lane owns the concurrent migration
-from copied bw-board/bw-circuit-ui roots to pinned npm dependencies. The isolated
+from copied cw-board/bw-circuit-ui roots to pinned npm dependencies. The isolated
 old-copy adoption checkpoint `42ea32059` in Lite is **not for landing**; its
 documentation is retained, but the obsolete sync changes must not be published
 over that migration. GUI work is isolated from packaging and will integrate

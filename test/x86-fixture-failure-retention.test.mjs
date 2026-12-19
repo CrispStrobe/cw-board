@@ -146,5 +146,5 @@ test('ordinary diagnostic upload keeps original failure condition and includes r
   const workflow=readFileSync(new URL('../.github/workflows/ci.yml',import.meta.url),'utf8');
   assert.match(workflow,/if: \$\{\{ always\(\) && steps\.ordinary_tests\.outcome != 'skipped' \}\}/);
   assert.match(workflow,/BW_X86_FIXTURE_DIAGNOSTICS: \$\{\{ runner\.temp \}\}\/bw-x86-fixture-failures/);
-  assert.match(workflow,/path: \|\n\s+\$\{\{ runner\.temp \}\}\/bw-board-ci-test\.log\n\s+\$\{\{ runner\.temp \}\}\/bw-x86-fixture-failures/);
+  assert.match(workflow,/path: \|\n\s+\$\{\{ runner\.temp \}\}\/cw-board-ci-test\.log\n\s+\$\{\{ runner\.temp \}\}\/bw-x86-fixture-failures/);
 });

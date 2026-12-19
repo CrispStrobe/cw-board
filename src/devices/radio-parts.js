@@ -29,7 +29,7 @@ export function registerRadioParts() {
             // accepted step (current continuous through Le) put it back near
             // zero. That one bogus sample made a rising, falling, rising
             // triplet of crossings inside a microsecond, so a 440 Hz square
-            // read as 1759 Hz and noise (bw-board#885). Only accepted
+            // read as 1759 Hz and noise (cw-board#885). Only accepted
             // transient steps are points on the waveform; the rest are skipped.
             transientUpdateContext: true,
             init() { return initToneTracker(); },

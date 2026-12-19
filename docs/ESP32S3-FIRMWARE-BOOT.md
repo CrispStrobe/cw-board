@@ -6,12 +6,12 @@ with a merged flash image and admitted ROM bytes. The existing catalog ELF/UF2
 route remains separate and still refuses an unaddressed raw `.bin`.
 
 ```js
-import {createDebugTarget} from 'bw-board/debug-target-factory';
+import {createDebugTarget} from 'cw-board/debug-target-factory';
 import {
   ESP32S3_FLASH_BOOT_KIND,
   ESP32S3_FLASH_BOOT_ROMS,
   validateEsp32S3MergedFlash
-} from 'bw-board/labwired-firmware-boot.js';
+} from 'cw-board/labwired-firmware-boot.js';
 
 // The host has already compared each ROM's length AND SHA-256 with
 // ESP32S3_FLASH_BOOT_ROMS.irom/drom. Do this before invoking the factory.

@@ -3,7 +3,7 @@
  * dialect, which the built-in assembler speaks), so a .BAS runs on any x86
  * flavor: BASIC -> asm -> .COM -> run.
  *
- * Lives under src/ (not scripts/) so it is part of bw-board's vendorable engine
+ * Lives under src/ (not scripts/) so it is part of cw-board's vendorable engine
  * surface — the browser code tab (brickwright-lite) vendors it to compile BASIC
  * in-page, exactly as scripts/toolchains.mjs uses it on the CLI. Pure ES module,
  * no Node built-ins (no Buffer), so it runs unchanged in the browser bundle.

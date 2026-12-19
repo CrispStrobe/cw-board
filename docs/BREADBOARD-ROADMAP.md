@@ -1,4 +1,4 @@
-# Breadboard machines and experiments in bw-board
+# Breadboard machines and experiments in cw-board
 
 Planned on 17 December 2026. All items are open. This page scopes engine work for the
 [CrispWright breadboard roadmap](https://github.com/CrispStrobe/crispwright/blob/main/docs/BREADBOARD-ROADMAP.md).
@@ -271,7 +271,7 @@ complete.
 A LAB-* task counts as a circuit lab only when its evidence runs a loadable
 circuit on `BoardImpl` (real parts, netlist, pin/solver/engine state) and the
 factory is exported from `src/index.js` and the package export map
-(`bw-board/lab-benches`). A standalone JavaScript model is useful as an
+(`cw-board/lab-benches`). A standalone JavaScript model is useful as an
 independent reference/oracle, but it is **not** a breadboard or circuit-lab
 completion and must not be cited as one.
 

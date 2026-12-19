@@ -11022,7 +11022,7 @@ export class BoardImpl {
    * hang straight on a GPIO (it would draw 600 mA), so it is drawn the honest
    * way: pin -> 220 ohm -> speaker -> GND. Matching only a buzzer wired
    * straight to the pin left that speaker silent: setTone() returned false and
-   * buzzerTone() read {hz: 0} (bw-board#885). So the walk starts at each
+   * buzzerTone() read {hz: 0} (cw-board#885). So the walk starts at each
    * sounder (buzzer, speaker, earphone) terminal and follows the DRAWN net
    * through series resistors until it meets the pin on an MCU surface. Only
    * resistors are crossed, and only from a node that joins exactly two

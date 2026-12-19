@@ -23,8 +23,8 @@
 // rp2040js's `exports` map exposes only the package root, which does not
 // re-export CortexM0Core. Until 2026-09-12 this was a relative deep import
 // through `../node_modules/rp2040js/dist/esm/cortex-m0-core.js`, which
-// resolves ONLY while rp2040js sits inside bw-board's own node_modules: a
-// consumer that installs bw-board as a dependency hoists rp2040js one level
+// resolves ONLY while rp2040js sits inside cw-board's own node_modules: a
+// consumer that installs cw-board as a dependency hoists rp2040js one level
 // up and the path reaches nothing, so every consumer had to patch the line
 // (lite's vendor-rewrites.mjs) or alias it in its bundler. The class is
 // reachable through the public root instead: an RP2040 instance owns a

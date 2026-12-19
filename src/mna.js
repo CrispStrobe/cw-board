@@ -8565,7 +8565,7 @@ function stampIndependentVSource(A, b, part, nets, nodeIndex, groundNetId, vsInd
   // eight benches and the four German source-resistance lessons
   // (pc77–pc80) solved with ideal sources under documents teaching
   // exactly the loaded-terminal-voltage effect. Found by the
-  // EXPECTED-quantities gate; the bw-board `battery` DEVICE always
+  // EXPECTED-quantities gate; the cw-board `battery` DEVICE always
   // honored it (referenced-drives oracle), so the gap was this stamp.
   const rInt = Number(part.params?.rInternal) || 0;
   // A finite resistive self-short has no node incidence: +I and -I cancel.

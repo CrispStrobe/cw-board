@@ -3,7 +3,7 @@
  * High-Level SPICE Diagnostics, Streaming Simulation & `.measure` Engine
  * (`SPICE-DIAG-STREAM`).
  *
- * Bridges `src/spice-parser.js` onto `bw-board`'s own `BoardImpl`, MNA solver,
+ * Bridges `src/spice-parser.js` onto `cw-board`'s own `BoardImpl`, MNA solver,
  * and native complex sparse LU AC engine (`src/ac.js`).
  *
  * Runtime-agnostic (zero external dependencies, no `node:` imports) so it runs
@@ -350,7 +350,7 @@ export function validateSpiceNetlist(netlistOrParsed, opts = {}) {
   return { valid, diagnostics, parsed };
 }
 
-// ─── Compiler: Parsed SPICE Netlist → bw-board { parts, nets } ──────────────
+// ─── Compiler: Parsed SPICE Netlist → cw-board { parts, nets } ──────────────
 
 function buildSourceParams(el, tranHints = {}) {
   const spec = el.spec ?? { dc: 0, hasExplicitDc: true, ac: null, waveform: null };
@@ -421,7 +421,7 @@ function buildSourceParams(el, tranHints = {}) {
 }
 
 /**
- * Compile a flattened parsed SPICE netlist into `bw-board` `{ parts, nets }`
+ * Compile a flattened parsed SPICE netlist into `cw-board` `{ parts, nets }`
  * plus metadata for AC sources and controlling-source lookups.
  *
  * @param {object} parsed
@@ -495,7 +495,7 @@ export function compileSpiceToBoard(parsed, tranHints = {}) {
 
       case 'I': {
         // SPICE: I1 n+ n- val draws current from n+ to n-.
-        // bw-board isource injects current into pos and extracts from neg.
+        // cw-board isource injects current into pos and extracts from neg.
         const params = buildSourceParams(el, tranHints);
         parts.push({
           id: el.name,
@@ -718,7 +718,7 @@ export function compileSpiceToBoard(parsed, tranHints = {}) {
 
       case 'G':
         // SPICE: G1 n+ n- nc+ nc- gm draws current from n+ to n-.
-        // bw-board vccs injects +gm*(V(inp)-V(inn)) into outp, extracts from outn.
+        // cw-board vccs injects +gm*(V(inp)-V(inn)) into outp, extracts from outn.
         parts.push({
           id: el.name,
           kind: 'vccs',
@@ -761,7 +761,7 @@ export function compileSpiceToBoard(parsed, tranHints = {}) {
           );
         }
         // SPICE: F1 n+ n- Vctrl gain draws current from n+ to n-.
-        // bw-board cccs injects +beta*I_sense into outp, extracts from outn.
+        // cw-board cccs injects +beta*I_sense into outp, extracts from outn.
         parts.push({
           id: el.name,
           kind: 'cccs',

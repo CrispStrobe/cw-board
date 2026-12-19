@@ -1,4 +1,4 @@
-# bw-board
+# cw-board
 
 The circuit-simulation and emulated-board engine behind CrispWright. It connects
 a microcontroller's firmware pin activity to a netlist, solves the electrical
@@ -18,7 +18,7 @@ Use Node.js 20 or newer. Consumers install the package at an exact Git revision:
 ```json
 {
   "dependencies": {
-    "bw-board": "github:CrispStrobe/cw-board#<full-commit-sha>"
+    "cw-board": "github:CrispStrobe/cw-board#<full-commit-sha>"
   }
 }
 ```
@@ -28,7 +28,7 @@ package loads directly as JavaScript modules. It depends on `avr8js`,
 `esp8266js`, and `rp2040js`. Some targets also require external artifacts.
 
 ```js
-import { BoardImpl, inferNetlist } from 'bw-board';
+import { BoardImpl, inferNetlist } from 'cw-board';
 
 const { parts, nets } = inferNetlist({
   pins: [
@@ -104,7 +104,7 @@ x86 work — the [80386 guide](docs/I80386-EXPERIMENTAL.md), the
 
 MPL-2.0 — see [LICENSE](LICENSE) and the [third-party notices](THIRD-PARTY.md).
 
-bw-board is an independent project. It is not affiliated with, authorized by, or
+cw-board is an independent project. It is not affiliated with, authorized by, or
 endorsed by any of the companies whose processors, boards or file formats it
 models or names for compatibility (among them Arduino, Raspberry Pi and STC, and
 the circuit formats supported through cw-circuit-ui). Those names are used only

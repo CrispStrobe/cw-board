@@ -31,6 +31,8 @@ export function linuxDeviceTree(machine, {bootargs, initrd, timebaseHz = 10_000_
         chosen['linux,initrd-start'] = initrd.start >>> 0;
         chosen['linux,initrd-end'] = (initrd.start + initrd.size) >>> 0;
     }
+    // Keep the legacy device-tree model/compatible strings: the published
+    // RISC-V Linux snapshot is pinned to these guest-visible bytes.
     return {
         name: '', props: {'#address-cells': 1, '#size-cells': 1, compatible: 'bw-board,riscv32', model: 'bw-board RiscV32Machine'},
         children: [

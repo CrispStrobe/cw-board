@@ -3,7 +3,7 @@
  * Hardware-in-the-Loop Remote Control Protocol (`HIL-RCONTROL`).
  *
  * Clean-room, zero-dependency JSON-RPC 2.0 and newline-delimited JSON (NDJSON)
- * remote-control handler for `bw-board`. Designed so TCP sockets, WebSockets,
+ * remote-control handler for `cw-board`. Designed so TCP sockets, WebSockets,
  * stdio pipes, or MCP bridges can plug directly into `handleRequest(msg)` or
  * `handleLine(ndjsonLine)` without any transport coupling.
  *
@@ -69,11 +69,11 @@ function currentTimeNsBigInt(board) {
 }
 
 /**
- * Create a JSON-RPC 2.0 / NDJSON remote-control handler for a `bw-board` instance.
+ * Create a JSON-RPC 2.0 / NDJSON remote-control handler for a `cw-board` instance.
  *
  * @param {object} board - A `BoardImpl` instance (or compatible board adapter).
  * @param {object} [options]
- * @param {string} [options.architecture='bw-board'] - Reported target architecture name.
+ * @param {string} [options.architecture='cw-board'] - Reported target architecture name.
  * @param {number} [options.clockHz=16000000] - Clock frequency used to convert `cycles` to ns.
  * @param {string} [options.vcdTimescale='1ns'] - Default VCD `$timescale`.
  * @param {string} [options.vcdScope='board'] - Default VCD `$scope` name.
@@ -86,7 +86,7 @@ export function createRemoteControl(board, options = {}) {
     throw new TypeError('createRemoteControl requires a board object');
   }
 
-  const architecture = String(options.architecture || board.architecture || 'bw-board');
+  const architecture = String(options.architecture || board.architecture || 'cw-board');
   const clockHz = Number.isFinite(options.clockHz) && options.clockHz > 0
     ? Number(options.clockHz)
     : Number.isFinite(board.clockHz) && board.clockHz > 0

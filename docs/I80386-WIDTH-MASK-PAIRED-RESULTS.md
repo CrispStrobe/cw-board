@@ -6,7 +6,7 @@ succeeded. Root and independent peer original-packet audits passed.
 `bfe99d562e9b57a819ec92025faafba271b8751c` after all eight enabled checks passed.
 Measurement [PR601](https://github.com/CrispStrobe/cw-board/pull/601) merged as
 `503ab56359f4968ea59deaf77933102cd0bc7a41` after all nine enabled checks passed.
-The isolated literal-mask change is adopted on `bw-board/master` only.
+The isolated literal-mask change is adopted on `cw-board/master` only.
 The affected hosted xv6 and original full-CI checks passed. This does not update or qualify an installed consumer pin.
 
 The [published measurement source](https://github.com/CrispStrobe/cw-board/tree/f88f366207a98ad7dc7bfde6047ed295760f482f/scripts/i80386-width-mask-paired)

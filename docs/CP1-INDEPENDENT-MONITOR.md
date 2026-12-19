@@ -4,7 +4,7 @@ This monitor is an original 2 KiB Intel 8049 program for the base CP1 and CP3. I
 
 ## Build and use
 
-From the bw-board checkout:
+From the cw-board checkout:
 
 ```sh
 python3 firmware/cp1/build.py --output build/cp2

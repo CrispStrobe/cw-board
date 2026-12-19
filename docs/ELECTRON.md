@@ -5,8 +5,8 @@ owns its devices and uses the same private memory as the CPU. Keep the
 machine across calls so the screen, keys and clocks persist.
 
 ```js
-import {createElectron, electronSpan} from 'bw-board/electron.js';
-import {createNMOS6502Call} from 'bw-board/nmos6502-guest.js';
+import {createElectron, electronSpan} from 'cw-board/electron.js';
+import {createNMOS6502Call} from 'cw-board/nmos6502-guest.js';
 
 const machine = createElectron();
 const {memory} = machine;

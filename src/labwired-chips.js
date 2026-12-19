@@ -810,7 +810,7 @@ export const MICROBIT_V2 = {
   supplyTerminals: ['3v_l', '3v_r', 'gnd_l', 'gnd_r'],
   // Devices ON the micro:bit module itself, on labwired's side of the pad:
   // the 5x5 LED matrix is wired to internal nRF pins no circuit part can reach,
-  // and no bw-board model draws it. labwired-core's `led-matrix-mux` (its
+  // and no cw-board model draws it. labwired-core's `led-matrix-mux` (its
   // configs/systems/microbit-v2.yaml, wiring from codal-microbit-v2
   // MicroBitIO.cpp) integrates it from the pads, including the GPIOTE-driven
   // columns, so the bench reads the engine's picture rather than a second model.
