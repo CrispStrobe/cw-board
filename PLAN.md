@@ -9,12 +9,13 @@ positive trace and a wiring error that the engine can distinguish.
 ENG-22 continues the wired 386DX separately. Take a task when starting
 implementation. The roadmap itself reserves no code.
 
-**LAND-386-IRQ** *(CLAIMED 2026-12-19 by the cw-circuit-ui schematic agent;
-landing only)* — merge the existing `integrate/wired-386dx-irq-pico2` (timer
-interrupt over the wired 386DX bus, 8 commits of 2026-12-14, never on
-master) into master, after or together with #918 (package rename), so
-cw-circuit-ui can repin and land its matching branch. ENG-22 itself stays
-unclaimed.
+**LAND-UI-LANES** *(CLAIMED 2026-12-19 by the cw-circuit-ui schematic agent;
+landing only)* — merge three engine branches that have no PR and are not on
+master, in ONE landing PR, so cw-circuit-ui can repin and land their UI
+halves: `integrate/wired-386dx-irq-pico2` (386DX timer interrupt),
+`feat/uno-kit-nrf24-dynamic` (MFRC522, QMI8658C, DS1307, water probe, nRF24
+dynamic payloads) and `feat/orange-servo-model` (continuous servo).
+Coordinated with #918 (package rename). ENG-22 itself stays unclaimed.
 
 ## NES and Amiga native compilation — 14 December 2026
 
