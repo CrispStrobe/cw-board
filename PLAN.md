@@ -50,6 +50,12 @@ that stops before a store, side-effect-free deep-copied inspection, and the
 CALL/RET accumulator-result calling convention for TTL-07 reuse. Verified in
 `test/eng-10-toolchain-debug.test.mjs`.
 
+**ENG-13** *(CLAIMED 2026-12-19 by OpenCode on `feat/eng-13-rc2014-cards`;
+landing only)* — RC2014-style card bus fixture: compose clock, Z80 CPU, ROM,
+RAM, MC6850 ACIA and swappable 74HC244 input / 74HC374 output cards in either
+order, prove serial echo and switch-to-LED transfer, refuse overlapping output
+enables, and show removing the input card changes the guest read.
+
 **LAND-UI-LANES** *(DONE 2026-12-19, #919 at `78719c94`; cw-circuit-ui
 pinned it in #263)* — merge three engine branches that have no PR and are not on
 master, in ONE landing PR, so cw-circuit-ui can repin and land their UI
