@@ -95,12 +95,19 @@ complete.
   T4's `spu` microcode bit returns to the wrong address and leaves stack depth
   unrestored. Existing pc117/pc118 circuit fixtures were left unchanged.
 
-- [ ] **ENG-08 · P1 · Flags and memory.** Extend the existing flag and conditional jump
+- [x] **ENG-08 · P1 · Flags and memory.** Extend the existing flag and conditional jump
   examples through carry, zero, sign and overflow. Grow the address path to 256 bytes,
   then to 16 bits with external SRAM banks.
   **Done when** arithmetic boundary vectors drive both branch outcomes, writes across page
   and bank boundaries read back independently, and an open high address line exposes
   aliasing or a named fault.
+  Implemented in `test/eng-08-flags-memory.test.mjs`: two 74HC283 adders with 74HC86
+  B-inversion build the 8-bit ALU, 74HC688 detects zero, gate logic derives sign and
+  overflow, and a 74LS157 flag mux drives a 74LS161 branch/fall-through PC. Boundary
+  vectors cover carry, zero, sign, overflow and subtraction; every condition takes and
+  falls through. A 62256 SRAM fixture verifies a 256-byte address path, then a second
+  62256 bank selected by A15 via 74HC138 verifies independent writes across page and
+  bank boundaries; an open A15 is witnessed as a named bank-1-to-bank-0 alias.
 
 - [ ] **ENG-09 · P2 · Interrupts and peripherals.** After ENG-07 and ENG-08, expose
   decoded I/O, interrupt entry, masking, acknowledge and return.
