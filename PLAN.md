@@ -223,6 +223,7 @@ See `BLOCKED.md`:
   *Implemented (2026-12-19):* `src/devices/board-kinds.js` registers pin-complete 3.3 V board surfaces for `stm32f103`/`blue_pill`, `esp32_devkit`/`esp32_devkitc`, and `esp32c3_devkit`/`esp32c3`; `src/labwired-chips.js` exports the `STM32F103`, `ESP32_DEVKIT`, and `ESP32C3_DEVKIT` descriptors and header maps using the pinned catalog YAML, wired into `LABWIRED_CHIPS` and the LabWired bridge/manifest builder. `test/boards-32.test.mjs` covers pin-complete models, 3.3 V LED/rail behavior, and blink/UART/I2C bridge fixtures for all three boards.
   *Done when:* compiled blink/UART/I2C fixtures execute on each board model and drive wired LEDs and sensors end-to-end.
 - **RENAME-CW — Final repository & package prefix rename (`bw-*` → `cw-*`):** Once active release and feature waves settle, rename `bw-board` → `cw-board` (and update sibling pins/imports atomically in one coordinated sweep).
+  *Claimed (2026-12-19):* OpenCode session on branch `feat/rename-cw` (PR #918) owns CI stabilization, package-lock alignment, pinned Linux snapshot compatibility and merge; do not start parallel RENAME-CW work.
   *Implemented (2026-12-19):* package name, source/API docs, active README/PLAN/contributor documentation, package self-imports, and CI artifact/log prefixes now use `cw-board`. Immutable historical receipts, external tool pins and archived attribution strings retain their original `bw-board` spelling.
 
 ## Next wave: Full SPICE3 / Analog IC Solver Parity
