@@ -42,6 +42,12 @@ accumulator. The masked pending window is observed without service, both
 branch points of the timer are checked, and a cut IRQ line leaves the pending
 controller output high while never entering the ISR.
 
+**ENG-10** *(CLAIMED 2026-12-19 by OpenCode on `feat/eng-10-toolchain-debug`;
+landing only)* — TTL host toolchain interface: instruction encoding and
+assembler for the 4-bit microcoded machine, T1–T6 microstep boundaries with
+memory/stack/port/branch traces, breakpoints before a store, side-effect-free
+inspection and a hand-coded subroutine calling convention for TTL-07 reuse.
+
 **LAND-UI-LANES** *(DONE 2026-12-19, #919 at `78719c94`; cw-circuit-ui
 pinned it in #263)* — merge three engine branches that have no PR and are not on
 master, in ONE landing PR, so cw-circuit-ui can repin and land their UI
