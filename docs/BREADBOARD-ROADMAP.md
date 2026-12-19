@@ -79,12 +79,21 @@ complete.
   pointer and memory change on the specified edges, reset and four-bit wrap match c14, and
   disabling one count or write strobe fails the trace.
 
-- [ ] **ENG-07 · P0 · pc116 CALL and RET.** After ENG-06, replay c15 control words and
+- [x] **ENG-07 · P0 · pc116 CALL and RET.** After ENG-06, replay c15 control words and
   extend the fixture to nested calls. Place the return PC on the wired stack and load the
   target.
   **Done when** two nested calls return to the exact following instructions with the
   original stack depth, stepping and continuous execution agree, and a damaged microcode
   bit breaks the return. Preserve pc117 and pc118 observations.
+  Implemented in `test/eng-07-call-ret.test.mjs`: a wired 4-bit microcoded
+  machine with two read-only 28C256 control ROMs replays the C15 fetch/CALL/RET
+  control words (with the spare `la` bit driving the stack RAM write strobe),
+  74LS161 PC, 74LS173 MAR/IR, 74LS189 stack RAM and 74LS193 stack pointer.
+  Nested CALL 5 / CALL 9 / RET / RET returns to PC 1 after visiting 5, 9 and 6
+  with stack depth 0 -> 15 -> 14 -> 15 -> 0; manual stepping and a 1 kHz
+  function-generator clock agree at every instruction boundary; clearing RET
+  T4's `spu` microcode bit returns to the wrong address and leaves stack depth
+  unrestored. Existing pc117/pc118 circuit fixtures were left unchanged.
 
 - [ ] **ENG-08 · P1 · Flags and memory.** Extend the existing flag and conditional jump
   examples through carry, zero, sign and overflow. Grow the address path to 256 bytes,
