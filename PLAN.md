@@ -24,6 +24,15 @@ against continuous function-generator execution, and shows a damaged RET
 microcode control bit breaks the return. Existing pc117/pc118 fixtures were
 not modified.
 
+**ENG-08** *(Implemented 2026-12-19 in `test/eng-08-flags-memory.test.mjs`)* —
+wired 8-bit ALU fixture sets carry, zero, sign and overflow from boundary
+arithmetic and subtract vectors, and a 74LS157 flag mux plus 74LS161 PC takes or
+falls through both branch outcomes for all four conditions. A second fixture
+writes and reads independent 256-byte cells on a 62256 SRAM, then selects two
+32K banks on A15 through a 74HC138 and verifies page/bank boundaries
+(0x00FF/0x0100, 0x7FFF/0x8000, 0xFFFE/0xFFFF); leaving A15 open is witnessed as
+an explicit bank-1-to-bank-0 alias.
+
 **LAND-UI-LANES** *(DONE 2026-12-19, #919 at `78719c94`; cw-circuit-ui
 pinned it in #263)* — merge three engine branches that have no PR and are not on
 master, in ONE landing PR, so cw-circuit-ui can repin and land their UI
