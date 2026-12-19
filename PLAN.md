@@ -16,6 +16,12 @@ parallel ones on `feat/uno-kit-nrf24-dynamic` and `feat/orange-servo-model`
 queue draining while CE stays high, RF24 network pipes). Done when all three
 test files pass against one `src/devices/nrf24.js`. Folded into #919.
 
+**ENG-07** *(CLAIMED 2026-12-19 by OpenCode on `feat/eng-07-call-ret`; landing
+only)* — pc116 CALL/RET engine fixture: replay the c15 microcode control words
+on a wired 4-bit machine with a real stack, prove nested calls return to the
+following instructions with the original stack depth, compare stepping against
+continuous execution, and show a damaged microcode control bit breaks RET.
+
 **LAND-UI-LANES** *(DONE 2026-12-19, #919 at `78719c94`; cw-circuit-ui
 pinned it in #263)* — merge three engine branches that have no PR and are not on
 master, in ONE landing PR, so cw-circuit-ui can repin and land their UI
