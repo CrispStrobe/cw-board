@@ -42,9 +42,27 @@ table 5-1 of the datasheet above.
 RESET cancels a pending transfer, drops any latched partial read and
 recovers from a circuit input fault. It cannot undo writes already
 acknowledged by an external device. The phase caller owns clock ordering
-and the power-on delay. CLK2 pulse widths, reset self-test, idle
-electrical characteristics, a full PGA pinout, interrupt acknowledge,
-HOLD/HLDA, LOCK#, and address pipelining need separate qualification.
+and the power-on delay. CLK2 pulse widths, reset self-test, idle electrical characteristics,
+HOLD/HLDA and address pipelining need separate qualification.
+
+## Interrupt acknowledge
+
+Call `submitInterruptAcknowledge()` at an idle phase boundary to issue a
+pair of locked bus cycles. The first cycle selects address 4 and the
+second selects address 0. Both select BE0# and use the interrupt status
+encoding. There are four idle bus states between the cycles and LOCK#
+remains asserted throughout. READY# can extend each cycle independently.
+The first receipt has no vector. The second samples only D0–D7; both
+ignore BS16#. RESET releases LOCK# and cancels any remaining cycle.
+
+The bus-controller helper `decodeI80386DXInterruptAcknowledge(read)`
+decodes the start of each beat from solved ADS#, LOCK#, status, address
+and byte-enable signals. These timings follow figure 5-22 of the
+[Intel386 DX datasheet](https://media.digikey.com/pdf/Data%20Sheets/Intel%20PDFs/Intel386%20DX.pdf#page=87).
+
+Run `node --test test/i80386dx-inta.test.mjs` for the two solvers and
+the connected 8259 fixture. The same bus logic serves the
+[boot CPU's optional wired interrupt lesson](I80386DX-BOOT-CPU.md#optional-wired-cpu-interrupt-lesson).
 
 ## Verification
 

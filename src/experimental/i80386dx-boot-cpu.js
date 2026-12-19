@@ -1,5 +1,5 @@
 import {CircuitFault} from './digital-circuit.js';
-import {ExperimentalI80386, SEG_CS, SEG_DS} from './i80386.js';
+import {ExperimentalI80386, SEG_CS, SEG_DS, SEG_SS} from './i80386.js';
 import {I80386DXBus} from './i80386dx-bus.js';
 
 // Admit only the instruction forms whose external accesses this adapter can
@@ -12,6 +12,7 @@ const FORMS = new Map([
     [0xfa, {length: 1}], // CLI
     [0xb0, {length: 2}], // MOV AL, imm8
     [0xb8, {length: 3}], // MOV AX, imm16
+    [0xbc, {length: 3}], // MOV SP, imm16
     [0xba, {length: 3}], // MOV DX, imm16
     [0x66b8, {length: 6}], // MOV EAX, imm32
     [0xa0, {length: 3, kind: 'memory-read', width: 1}],
@@ -24,6 +25,9 @@ const FORMS = new Map([
     [0xe6, {length: 2}], // OUT imm8, AL
     [0xec, {length: 1, inputPort: 'dx'}], // IN AL, DX
     [0xee, {length: 1}], // OUT DX, AL
+    [0x90, {length: 1}], // NOP
+    [0xfb, {length: 1}], // STI
+    [0xcf, {length: 1, returnFrame: true}], // IRET
     [0xf4, {length: 1}]  // HLT
 ]);
 
@@ -38,8 +42,13 @@ export class I80386DXBootCPU {
     #pendingOutput = null;
     #pendingInput = null;
     #memory = null;
+    #interrupts;
+    #frame = null;
+    #interruptCount = 0;
+    #lastVector = null;
 
-    constructor({enabled = false} = {}) {
+    constructor({enabled = false, interrupts = false} = {}) {
+        this.#interrupts = interrupts;
         this.#bus = new I80386DXBus({enabled});
         const reject = () => {
             throw new CircuitFault('UNSUPPORTED_CPU_ACCESS', 'boot subset does not support this I/O operation');
@@ -47,10 +56,20 @@ export class I80386DXBootCPU {
         this.#cpu = new ExperimentalI80386({
             fetch: address => this.#takeByte(address),
             read: address => {
+                if (this.#frame) return this.#readFrameByte(address);
                 const index = this.#operandByte('memory-read', address);
                 return this.#memory.bytes[index];
             },
             write: (address, value) => {
+                if (this.#frame) {
+                    const frame = this.#frame;
+                    if (frame.stage !== 'entry' || frame.writes.length >= 6 ||
+                        address !== frame.stackAddress + frame.writes.length) {
+                        throw new CircuitFault('BOOT_FRAME_MISMATCH', 'unexpected interrupt frame write');
+                    }
+                    frame.writes.push(value);
+                    return;
+                }
                 const index = this.#operandByte('memory-write', address);
                 this.#memory.bytes[index] = value;
             },
@@ -69,7 +88,9 @@ export class I80386DXBootCPU {
     }
 
     part(id = 'cpu') {
-        return this.#bus.part(id);
+        const part = this.#bus.part(id);
+        if (this.#interrupts) part.pins.push('intr');
+        return part;
     }
 
     snapshot() {
@@ -83,8 +104,12 @@ export class I80386DXBootCPU {
             else if (this.#status === 'faulted') {
                 throw new CircuitFault('RESET_REQUIRED', 'assert RESET to recover boot CPU');
             }
-            if (this.#status === 'running' && this.#bus.canSubmit) {
-                this.#bus.submit(this.#nextTransfer());
+            if (this.#bus.canSubmit) {
+                if (this.#interrupts && this.#canTakeInterrupt() && read('intr') === 1) {
+                    this.#frame = {stage: 'inta'};
+                    this.#bus.submitInterruptAcknowledge();
+                } else if (this.#frame?.transfers?.length) this.#bus.submit(this.#frame.transfers[0]);
+                else if (this.#status === 'running') this.#bus.submit(this.#nextTransfer());
             }
             return this.#bus.beginPhase(read);
         } catch (error) {
@@ -97,7 +122,10 @@ export class I80386DXBootCPU {
         try {
             const result = this.#bus.endPhase(read);
             if (read('reset') === 1) this.#reset();
-            if (result?.kind === 'code-read') this.#acceptByte(result.value);
+            if (result?.kind === 'interrupt-acknowledge') {
+                if (result.beat === 2) this.#startInterruptEntry(result.value);
+            } else if (result && this.#frame) this.#acceptFrameTransfer(result);
+            else if (result?.kind === 'code-read') this.#acceptByte(result.value);
             else if (result?.kind === 'io-read') {
                 this.#pendingInput.value = result.value;
                 this.#execute();
@@ -109,6 +137,81 @@ export class I80386DXBootCPU {
         } catch (error) {
             this.#status = 'faulted';
             throw error;
+        }
+    }
+
+    #canTakeInterrupt() {
+        return (this.#status === 'running' || this.#status === 'halted') &&
+            (this.#cpu.eflags & 0x200) && !this.#cpu._interruptShadow &&
+            !this.#frame && !this.#bytes.length && !this.#memory && !this.#pendingOutput && !this.#pendingInput;
+    }
+
+    #stackAddress(popping) {
+        const {sp, segmentCaches} = this.#cpu;
+        const stack = segmentCaches[SEG_SS];
+        const offset = popping ? sp : (sp - 6) & 0xffff;
+        if (this.#cpu.protectedMode || stack.default32 || (offset & 1) || offset + 5 > stack.limit) {
+            throw new CircuitFault('UNSUPPORTED_BOOT_STACK', 'requires an aligned real-mode frame within SS');
+        }
+        return (stack.base + offset) >>> 0;
+    }
+
+    #startInterruptEntry(vector) {
+        const table = this.#cpu.idtr;
+        const address = (table.base + 4 * vector) >>> 0;
+        if (4 * vector + 3 > table.limit || (address & 3)) {
+            throw new CircuitFault('UNSUPPORTED_BOOT_IVT', 'requires an aligned real-mode IVT entry');
+        }
+        this.#frame = {stage: 'entry', vector, stackAddress: this.#stackAddress(false),
+            transfers: [{kind: 'memory-read', address, width: 4}], reads: [], accessed: 0, writes: []};
+    }
+
+    #startInterruptReturn() {
+        const address = this.#stackAddress(true);
+        this.#frame = {stage: 'return', reads: [], accessed: 0,
+            transfers: [0, 2, 4].map(offset => ({kind: 'memory-read', address: address + offset, width: 2}))};
+    }
+
+    #readFrameByte(address) {
+        const frame = this.#frame;
+        const byte = frame.reads[frame.accessed++];
+        if (!byte || byte.address !== address) {
+            throw new CircuitFault('BOOT_FRAME_MISMATCH', 'unexpected IVT or stack read');
+        }
+        return byte.value;
+    }
+
+    #acceptFrameTransfer(result) {
+        const frame = this.#frame;
+        const {kind, address, width} = frame.transfers.shift();
+        if (result.kind !== kind || result.address !== address || result.width !== width) {
+            throw new CircuitFault('BOOT_FRAME_MISMATCH', 'unexpected interrupt bus transfer');
+        }
+        if (kind === 'memory-read') {
+            for (let i = 0; i < width; i++) {
+                frame.reads.push({address: address + i, value: (result.value >>> (8 * i)) & 255});
+            }
+        }
+        if (frame.transfers.length) return;
+        if (frame.stage === 'entry') {
+            if (!this.#cpu.interrupt(frame.vector) || frame.accessed !== 4 || frame.writes.length !== 6) {
+                throw new CircuitFault('BOOT_FRAME_MISMATCH', 'core did not deliver the real-mode interrupt frame');
+            }
+            frame.stage = 'push';
+            // The core stages IP, CS and FLAGS in final memory order.
+            // Issue the external transfers in architectural push order.
+            frame.transfers = [4, 2, 0].map(offset => ({
+                kind: 'memory-write', address: frame.stackAddress + offset, width: 2,
+                value: frame.writes[offset] | (frame.writes[offset + 1] << 8)
+            }));
+        } else if (frame.stage === 'return') {
+            this.#execute();
+        } else {
+            this.#lastVector = frame.vector;
+            this.#interruptCount++;
+            this.#frame = null;
+            this.#status = 'running';
+            this.#publish();
         }
     }
 
@@ -148,6 +251,11 @@ export class I80386DXBootCPU {
                 `opcode 0x${opcode.toString(16).padStart(2, '0')}`);
         }
         if (this.#bytes.length < form.length) return;
+
+        if (form.returnFrame) {
+            this.#startInterruptReturn();
+            return;
+        }
 
         if (form.inputPort) {
             const address = form.inputPort === 'dx' ? this.#cpu.dx : this.#bytes[1];
@@ -206,6 +314,12 @@ export class I80386DXBootCPU {
         if (this.#pendingInput) {
             throw new CircuitFault('BOOT_OPERAND_MISMATCH', 'core did not consume the wired I/O byte');
         }
+        if (this.#frame?.stage === 'return') {
+            if (this.#frame.accessed !== 6) {
+                throw new CircuitFault('BOOT_FRAME_MISMATCH', 'core did not consume the saved interrupt frame');
+            }
+            this.#frame = null;
+        }
         this.#bytes = [];
         if (this.#pendingOutput || this.#memory?.kind === 'memory-write') return;
         this.#memory = null;
@@ -225,7 +339,8 @@ export class I80386DXBootCPU {
         const cpu = this.#cpu;
         this.#visibleState = {
             cs: cpu.cs, eip: cpu.eip, csBase: cpu.segmentCaches[SEG_CS].base,
-            eax: cpu.eax, edx: cpu.edx, eflags: cpu.eflags, retired: cpu.cycles
+            eax: cpu.eax, edx: cpu.edx, eflags: cpu.eflags, retired: cpu.cycles,
+            ...(this.#interrupts ? {sp: cpu.sp, interruptCount: this.#interruptCount, lastVector: this.#lastVector} : {})
         };
         if (cpu.halted) this.#status = 'halted';
     }
@@ -238,6 +353,9 @@ export class I80386DXBootCPU {
         this.#pendingOutput = null;
         this.#pendingInput = null;
         this.#memory = null;
+        this.#frame = null;
+        this.#interruptCount = 0;
+        this.#lastVector = null;
         this.#publish();
     }
 }

@@ -88,8 +88,11 @@ document 231630-011, SHA-256
 
 Each of the 20 VCC and 21 VSS pins must resolve to its correct logic
 level. The memory-board circuit refuses wires on NC positions and the
-package requires a driven CLK2. HLDA and LOCK# stay inactive. HOLD,
-interrupt, pipelining and coprocessor requests are refused on this subset.
+package requires a driven CLK2. HLDA stays inactive and LOCK# is
+asserted during the interrupt-acknowledge pair. HOLD,
+NMI, pipelining and coprocessor requests are refused on this subset.
+The CPU accepts maskable interrupts only with the optional wired PIC
+interrupt path.
 The caller still defines the simulated phase boundaries. A connected
 CLK2 establishes a defined input level here. Clock edges, reset latency,
 the Circuit Editor palette and graphics remain separate milestones.
@@ -152,3 +155,62 @@ The CLI sends each input byte only after the previous byte has been
 echoed, so even input larger than the UART's FIFO is echoed in order.
 Without `--com1`, the command runs the original SRAM/POST lesson and
 prints its JSON receipt.
+
+## Optional wired 8254 counter
+
+Pass `pit: true` to install counter 0 at I/O port `0x40` and its control
+register at `0x43`. This model admits binary modes 0, 2 and 3. The board
+routes byte selects, address, direction and data through the net solver.
+Register accesses commit on READY# acknowledgement. The other channels and
+8254 read-back commands are outside this board profile.
+
+The board supplies an ideal clock with a four-phase half period. Its
+CLK0 wire feeds the counter, which advances on falling edges even during
+CPU wait states or when stepping phases after HLT. GATE0 is wired high
+and OUT0 goes to an explicit probe. Inspect the solved probe and clock
+levels through `snapshot().pit` and use `editWires` to change those
+connections. Mode 2 holds OUT0 low until the next falling edge. This
+profile exposes the waveform for inspection. Add the wired PIC options
+below to route the waveform to an interrupt input.
+
+```sh
+node --test test/i80386dx-pit.test.mjs
+```
+
+## Optional wired 8259 poll lesson
+
+Pass `pic: true` to install a single 8259 command port at `0x20`
+and a data port at `0x21`. With `pit: true`, the board wires OUT0 to
+IR0 by default. The other IRQ inputs are grounded. The PIC latches a
+rising edge, retains masked requests, exposes INT through a probe, and
+supports fixed priority with explicit EOI. The polling lesson keeps INTR idle and services the request by issuing
+OCW3 and reading the poll word.
+
+```sh
+node scripts/run-i80386dx-memory-board.mjs --experimental --pga --compiled --pic
+```
+
+The ROM writes the IRQ0 poll word `0x80` to the POST latch, sends EOI and
+halts. The JSON includes the solved timer and interrupt levels, PIC
+request and in-service bits, and the interrupt mask. Changing the IRQ
+wire to another input changes the IRQ number in the poll word.
+
+## Optional wired CPU interrupt lesson
+
+Pass `interrupts: true` together with `pic: true` and `pit: true` to wire
+PIC INT to 386DX INTR and route the decoded INTA# strobe back to the PIC.
+The CPU samples maskable INTR at an instruction boundary with IF set and
+observes the STI delay. An accepted interrupt wakes HLT. The two
+acknowledge cycles yield the vector, followed by a wired IVT read and
+three acknowledged stack writes. Real-mode IRET reads the saved frame
+over the same SRAM bus.
+
+```sh
+node scripts/run-i80386dx-memory-board.mjs --experimental --pga --compiled --irq
+```
+
+The ROM installs vector 8 in SRAM, starts the PIT, and sleeps. Its
+handler writes a RAM marker, sends EOI and returns. The interrupted
+program reads the marker, reports POST `0x86` and halts with SP restored.
+This path covers maskable interrupts with an aligned 16-bit real-mode
+stack and IVT; protected-mode vectors and NMI remain separate milestones.
