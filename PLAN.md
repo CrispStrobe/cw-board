@@ -9,6 +9,13 @@ positive trace and a wiring error that the engine can distinguish.
 ENG-22 continues the wired 386DX separately. Take a task when starting
 implementation. The roadmap itself reserves no code.
 
+**LAND-386-IRQ** *(CLAIMED 2026-12-19 by the cw-circuit-ui schematic agent;
+landing only)* — merge the existing `integrate/wired-386dx-irq-pico2` (timer
+interrupt over the wired 386DX bus, 8 commits of 2026-12-14, never on
+master) into master, after or together with #918 (package rename), so
+cw-circuit-ui can repin and land its matching branch. ENG-22 itself stays
+unclaimed.
+
 ## NES and Amiga native compilation — 14 December 2026
 
 **NES-02, AMIGA-01/05, RETRO-00/02/04** — planned, unclaimed. See the [cross-repository roadmap](https://github.com/CrispStrobe/brickwright/blob/main/docs/NES-AMIGA-ROADMAP.md). Engine owns whole-machine execution, media validation and debugger interface; Brickwright owns UI, authored source and installed compiler. Keep existing retro and circuit gates. Claim a lane before implementation; audit before vendoring, never ship proprietary ROMs or test media.
