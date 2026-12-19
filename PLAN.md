@@ -9,6 +9,13 @@ positive trace and a wiring error that the engine can distinguish.
 ENG-22 continues the wired 386DX separately. Take a task when starting
 implementation. The roadmap itself reserves no code.
 
+**NRF24-RECONCILE** *(CLAIMED 2026-12-19 by the cw-circuit-ui schematic agent)*
+— one nRF24L01+ model from three: master's (ACK payloads, OBSERVE_TX), and the
+parallel ones on `feat/uno-kit-nrf24-dynamic` and `feat/orange-servo-model`
+(scheduled SETUP_RETR retries, per-packet dynamic widths, RPD carrier detect,
+queue draining while CE stays high, RF24 network pipes). Done when all three
+test files pass against one `src/devices/nrf24.js`. Folded into #919.
+
 **LAND-UI-LANES** *(CLAIMED 2026-12-19 by the cw-circuit-ui schematic agent;
 landing only)* — merge three engine branches that have no PR and are not on
 master, in ONE landing PR, so cw-circuit-ui can repin and land their UI
