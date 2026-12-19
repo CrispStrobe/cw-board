@@ -114,6 +114,12 @@ complete.
   **Done when** a timer service writes a visible pixel and a sound register, resumes the
   interrupted instruction stream with saved state restored, and a cut interrupt line
   prevents service.
+  Implemented in `test/eng-09-interrupt-io.test.mjs`: a wired 4-bit microcoded machine
+  has a one-shot 74LS161 timer, 74HC74 pending/software-mask latches, 74HC138-decoded
+  I/O to a pixel LED and sound register, interrupt entry saving PC/ACC and vectoring to
+  PC 12, acknowledge clearing pending, and RETI restoring PC/ACC. Masking is observed
+  while the timer is pending; an open IRQ line prevents service while the controller
+  output remains high.
 
 - [ ] **ENG-10 · P2 · Toolchain and debugger interface.** Supply the instruction encoding,
   microstep boundaries and memory and port trace for the host assembler, debugger and

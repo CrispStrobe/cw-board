@@ -33,11 +33,14 @@ writes and reads independent 256-byte cells on a 62256 SRAM, then selects two
 (0x00FF/0x0100, 0x7FFF/0x8000, 0xFFFE/0xFFFF); leaving A15 open is witnessed as
 an explicit bank-1-to-bank-0 alias.
 
-**ENG-09** *(CLAIMED 2026-12-19 by OpenCode on `feat/eng-09-interrupt-io`;
-landing only)* — wired interrupt/peripheral fixture: decoded I/O writes pixel
-and sound registers from a one-shot timer IRQ, software mask/pending/ack and
-RETI restore the interrupted PC and accumulator, and a cut IRQ line prevents
-service.
+**ENG-09** *(Implemented 2026-12-19 in `test/eng-09-interrupt-io.test.mjs`)* —
+wired 4-bit microcoded machine with a one-shot 74LS161 timer, 74HC74 pending
+and software-mask latches, interrupt entry saving PC/ACC and loading vector 12,
+74HC138-decoded I/O writes to a pixel LED and active buzzer sound register,
+acknowledge clearing pending, and RETI restoring the interrupted PC and
+accumulator. The masked pending window is observed without service, both
+branch points of the timer are checked, and a cut IRQ line leaves the pending
+controller output high while never entering the ISR.
 
 **LAND-UI-LANES** *(DONE 2026-12-19, #919 at `78719c94`; cw-circuit-ui
 pinned it in #263)* — merge three engine branches that have no PR and are not on
