@@ -1,6 +1,13 @@
 // nRF24L01+ goldens: full-duplex SPI (STATUS rides out under every
 // command byte), the RF24-style two-radio flow across the air, channel
 // isolation, and write-1-to-clear on the IRQ.
+//
+// Two corrections to the datasheet made when the three nRF24 models were
+// reconciled (2026-12-19): a transmitter expecting an ACK sets RX_ADDR_P0 to
+// its TX_ADDR (the ACK is heard on pipe 0; RF24's openWritingPipe does the
+// same), and MAX_RT / OBSERVE_TX are read only after the SETUP_RETR retries
+// have had their time (ARC retries, ARD apart). These tests used to read them
+// ~50 us after the CE pulse, which a real chip cannot satisfy.
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { BoardImpl } from '../src/board.js';
@@ -33,7 +40,8 @@ function rig(ids) {
     parts.push({ id: 'MCU', kind: 'mcu', params: {}, terminals: mcuTerms });
     board.setNetlist(parts, nets);
     let t = 0n;
-    const tick = () => { t += 2_000n; board.advanceTo(t); };
+    const advance = (us) => { t += BigInt(us) * 1_000n; board.advanceTo(t); };
+    const tick = () => advance(2);
     const pinName = (i, t2) => `P${i}.${['ce', 'csn', 'sck', 'mosi', 'miso', 'irq'].indexOf(t2)}`;
     const pin = (i, t2, h) => { board.setPin(pinName(i, t2), 'pushpull', h); tick(); };
     ids.forEach((_, i) => {
@@ -59,7 +67,7 @@ function rig(ids) {
         return out;
     };
     const irqLow = (i) => board.readAnalog(pinName(i, 'irq')) < 2.5;
-    return { board, xfer, pin, irqLow };
+    return { board, xfer, pin, irqLow, advance };
 }
 
 const ADDR = [0xce, 0xcc, 0xce, 0xcc, 0xce];
@@ -86,6 +94,7 @@ describe('nRF24L01+', () => {
         r.xfer(0, [0x20 | 0x00, 0x0a]);
         r.xfer(0, [0x20 | 0x05, 76]);
         r.xfer(0, [0x20 | 0x10, ...ADDR]);              // TX_ADDR
+        r.xfer(0, [0x20 | 0x0a, ...ADDR]);              // RX_ADDR_P0 = TX_ADDR (hears the ACK)
         r.xfer(0, [0xa0, ...[...'HELLO'].map((c) => c.charCodeAt(0))]);
         r.pin(0, 'ce', true); r.pin(0, 'ce', false);
 
@@ -115,6 +124,7 @@ describe('nRF24L01+', () => {
         r.xfer(0, [0x20 | 0x10, ...ADDR]);
         r.xfer(0, [0xa0, 1, 2, 3, 4, 5]);
         r.pin(0, 'ce', true); r.pin(0, 'ce', false);
+        r.advance(1500);                                // ARC=3 retries, ARD=250 us
         const [strx] = r.xfer(1, [0xff]);
         assert.equal(strx & 0x40, 0, 'nothing arrived across channels');
         const [sttx] = r.xfer(0, [0xff]);
@@ -142,6 +152,7 @@ describe('nRF24L01+', () => {
         // TX sends a 3-byte packet then an 11-byte packet.
         r.xfer(0, [0x20 | 0x00, 0x0a]);
         r.xfer(0, [0x20 | 0x10, ...ADDR]);
+        r.xfer(0, [0x20 | 0x0a, ...ADDR]);              // RX_ADDR_P0 = TX_ADDR
         r.xfer(0, [0xa0, 0x41, 0x42, 0x43]);            // "ABC" (3 bytes)
         r.pin(0, 'ce', true); r.pin(0, 'ce', false);
         r.xfer(0, [0x20 | 0x07, 0x70]);
@@ -208,6 +219,7 @@ describe('nRF24L01+', () => {
         // TX sends "PING" to ADDR.
         r.xfer(0, [0x20 | 0x00, 0x0a]);
         r.xfer(0, [0x20 | 0x10, ...ADDR]);
+        r.xfer(0, [0x20 | 0x0a, ...ADDR]);              // RX_ADDR_P0 = TX_ADDR
         r.xfer(0, [0xa0, ...[...'PING'].map((c) => c.charCodeAt(0))]);
         r.pin(0, 'ce', true); r.pin(0, 'ce', false);
 
@@ -238,6 +250,7 @@ describe('nRF24L01+', () => {
         // First failed TX → PLOS_CNT=1, ARC_CNT=5.
         r.xfer(0, [0xa0, 1, 2, 3]);
         r.pin(0, 'ce', true); r.pin(0, 'ce', false);
+        r.advance(5000);                                // ARC=5 retries, ARD=750 us
         const [, obs1] = r.xfer(0, [0x08, 0]);
         assert.equal((obs1 >> 4) & 0x0f, 1, 'PLOS_CNT incremented to 1');
         assert.equal(obs1 & 0x0f, 5, 'ARC_CNT matches SETUP_RETR ARC=5');
@@ -246,6 +259,7 @@ describe('nRF24L01+', () => {
         r.xfer(0, [0x20 | 0x07, 0x70]);
         r.xfer(0, [0xa0, 4, 5, 6]);
         r.pin(0, 'ce', true); r.pin(0, 'ce', false);
+        r.advance(5000);
         const [, obs2] = r.xfer(0, [0x08, 0]);
         assert.equal((obs2 >> 4) & 0x0f, 2, 'PLOS_CNT incremented to 2');
 
@@ -297,6 +311,7 @@ describe('nRF24L01+', () => {
         r.xfer(0, [0x20 | 0x00, 0x0a]);
         r.xfer(0, [0x20 | 0x05, 30]);
         r.xfer(0, [0x20 | 0x10, ...p2Addr]);
+        r.xfer(0, [0x20 | 0x0a, ...p2Addr]);            // RX_ADDR_P0 = TX_ADDR
         r.xfer(0, [0xa0, 0x10, 0x20, 0x30]);
         r.pin(0, 'ce', true); r.pin(0, 'ce', false);
 
