@@ -40,6 +40,11 @@ export { acSweep } from './ac.js';
 export { inferNetlist, checkWiring } from './infer-netlist.js';
 export { runTrace } from './scripted-mcu.js';
 export {
+  TTL_TRACE_SCHEMA, TTL_MICROSTEPS, TTL_MEMORY_SIZE, TTL_STACK_DEPTH,
+  TTL_OPCODES, TTL_OPCODE_NAMES, TTL_PORTS, decodeTtlInstruction,
+  encodeTtlInstruction, assembleTtl, TtlMachine, createTtlMachine,
+} from './ttl-toolchain.js';
+export {
   createLab16PacketRadioBench,
   createLab25FirstOrderBench,
   createLab26HarmonicOscillatorBench,

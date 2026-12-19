@@ -42,6 +42,14 @@ accumulator. The masked pending window is observed without service, both
 branch points of the timer are checked, and a cut IRQ line leaves the pending
 controller output high while never entering the ISR.
 
+**ENG-10** *(Implemented 2026-12-19 in `src/ttl-toolchain.js`)* — TTL host
+toolchain interface for the 4-bit microcoded machine: opcode/operand
+instruction encoding, a label-aware assembler, explicit T1–T6 microstep
+boundaries, JSON-compatible memory/stack/port/branch traces, a PC breakpoint
+that stops before a store, side-effect-free deep-copied inspection, and the
+CALL/RET accumulator-result calling convention for TTL-07 reuse. Verified in
+`test/eng-10-toolchain-debug.test.mjs`.
+
 **LAND-UI-LANES** *(DONE 2026-12-19, #919 at `78719c94`; cw-circuit-ui
 pinned it in #263)* — merge three engine branches that have no PR and are not on
 master, in ONE landing PR, so cw-circuit-ui can repin and land their UI

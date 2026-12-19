@@ -128,6 +128,12 @@ complete.
   breakpoint stops before a store, inspection leaves state unchanged and a hand-coded
   subroutine respects the calling convention. Reuse that trace for TTL-07 when the
   compiler is ready.
+  Implemented in `src/ttl-toolchain.js` and `test/eng-10-toolchain-debug.test.mjs`:
+  high-nibble opcode/low-nibble operand encoding, label-aware assembler, explicit
+  T1–T6 microsteps, JSON-compatible microstep/memory/stack/port/branch traces,
+  breakpoint-before-store debugging, copy-only inspection, and a CALL/RET calling
+  convention (SP restored, ACC carries the return value) with an exported
+  `ttl.micro-trace.v1` schema for TTL-07.
 
 ## BB-MUSIC · W65C02 tracker
 
