@@ -108,6 +108,22 @@ export function registerTier1Parts() {
     },
   });
 
+  // ELEGOO-style three-pin water-level board. Approximate its loaded
+  // analog output with a divider between the actual supply terminals.
+  registerDevice('water_level_probe', {
+    terminals: ['vcc', 'gnd', 'out'],
+    stamp(ctx, part) {
+      if (!ctx.netFor('vcc') || !ctx.netFor('gnd')) return;
+      const wetness = part.params?.wetness ?? 0;
+      // The kit specifies a maximum 4.2 V signal at 5 V. Wetness describes
+      // the simulated response across that range, independent of depth units.
+      const ratio = Number.isFinite(wetness) ? Math.min(100, Math.max(0, wetness)) * 0.0084 : 0;
+      const outputConductance = 1 / 1000;
+      ctx.conductance('out', 'gnd', (1 - ratio) * outputConductance);
+      if (ratio > 0) ctx.conductance('vcc', 'out', ratio * outputConductance);
+    },
+  });
+
   // ─── Relay DPDT ───────────────────────────────────────────────────
   // Double-pole double-throw: two independent SPDT switches controlled by one coil.
   registerDevice('relay_dpdt', {

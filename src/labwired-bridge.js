@@ -106,7 +106,7 @@ const RAIL = new Set(['vcc', 'gnd', 'battery', 'battery_9v', 'battery_aa',
  * lie about the bench rather than a loss of precision.
  */
 const ANALOG_SOURCE = new Set(['potentiometer', 'ldr', 'ntc', 'thermistor',
-  'photodiode', 'phototransistor', 'tmp36', 'joystick', 'soil_moisture',
+  'photodiode', 'phototransistor', 'tmp36', 'joystick', 'soil_moisture', 'water_level_probe',
   'force_sensor', 'flex_sensor', 'hall_analog', 'ambient_light', 'light_sensor', 'flame_sensor',
   'analog_meter', 'voltmeter', 'ammeter', 'adxl335', 'memsic2125', 'msgeq7']);
 

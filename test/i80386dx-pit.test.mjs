@@ -1,0 +1,135 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {createI80386DXBootROM, createI80386DXMemoryBoard} from '../src/experimental/i80386dx-memory-board.js';
+
+const control = 0x43;
+const counter = 0x40;
+const write = (port, byte) => [0xb0, byte, 0xe6, port];
+const programCounter = (mode, count) => [...write(control, mode), ...write(counter, count)];
+const timerROM = program => {
+    const rom = createI80386DXBootROM();
+    rom.set([...program, 0xf4], 0x100);
+    return rom;
+};
+const createBoard = (netBackend, program, options) => createI80386DXMemoryBoard({
+    enabled: true, cpuPackage: 'pga132', netBackend, pit: true, rom: timerROM(program), ...options
+});
+
+function clockToTransfer(board, kind, address, options) {
+    for (let phase = 0; phase < 400; phase++) {
+        const transfer = board.stepPhase(options);
+        if (transfer?.kind === kind && transfer.address === address) return transfer;
+    }
+    assert.fail('386DX ROM did not reach the expected bus transfer');
+}
+
+for (const backend of ['reference', 'compiled']) {
+    test(`${backend}: 386DX programs mode 2 through the byte lanes and the OUT probe sees pulses`, () => {
+        const board = createBoard(backend, programCounter(0x14, 4), {com1: true});
+        board.stepPhase({reset: true});
+        clockToTransfer(board, 'io-write', counter);
+        const waveform = [];
+        for (let phase = 0; phase < 72; phase++) {
+            const previousTicks = board.snapshot().pit.ticks;
+            board.stepPhase();
+            const {ticks, out} = board.snapshot().pit;
+            if (previousTicks !== ticks) waveform.push(out);
+        }
+        assert.equal(board.snapshot().cpu.status, 'halted');
+        const firstLow = waveform.indexOf(0);
+        assert.ok(firstLow >= 0);
+        assert.deepEqual(waveform.slice(firstLow, firstLow + 5), [0, 1, 1, 1, 0]);
+        board.stepPhase({reset: true});
+        assert.deepEqual(board.snapshot().pit, {clock: 0, ticks: 0, out: 0});
+    });
+
+    test(`${backend}: a latched count reaches POST through ordinary IN and OUT instructions`, () => {
+        const board = createBoard(backend, [
+            ...programCounter(0x10, 0xff), ...write(control, 0),
+            0xe4, counter, 0xe6, 0x80 // IN AL,40h; OUT 80h,AL
+        ]);
+        board.stepPhase({reset: true});
+        clockToTransfer(board, 'io-write', counter);
+        const startedAt = board.snapshot().pit.ticks;
+        clockToTransfer(board, 'io-write', control);
+        const elapsed = board.snapshot().pit.ticks - startedAt;
+        const input = clockToTransfer(board, 'io-read', counter);
+        assert.ok(elapsed > 0);
+        assert.equal(input.value, 255 - elapsed);
+        clockToTransfer(board, 'io-write', 0x80);
+        assert.equal(board.snapshot().postByte, input.value);
+    });
+
+    test(`${backend}: a held OUT cannot change the PIT until READY# acknowledges it`, () => {
+        const board = createBoard(backend, programCounter(0x14, 4));
+        board.stepPhase({reset: true});
+        clockToTransfer(board, 'code-read', 0xf0103);
+        for (let phase = 0; phase < 24; phase++) {
+            assert.equal(board.stepPhase({holdReady: true}), null);
+            assert.equal(board.snapshot().pit.out, 0);
+        }
+        assert.ok(board.snapshot().pit.ticks > 0);
+        const output = clockToTransfer(board, 'io-write', control);
+        assert.ok(output.waits > 0);
+        assert.equal(board.snapshot().pit.out, 1);
+    });
+
+    test(`${backend}: moving CLK0 to ground prevents countdown while the CPU executes`, () => {
+        const board = createBoard(backend, [...programCounter(0x10, 4), 0xe4, counter, 0xe6, 0x80], {
+            editWires: wires => wires.map(link => link.to !== 'pit' || link.toTerminal !== 'clk0' ? link : {
+                ...link, from: 'inputs', fromTerminal: 'gnd'
+            })
+        });
+        board.stepPhase({reset: true});
+        assert.equal(board.runPhases(240).cpu.status, 'halted');
+        assert.equal(board.snapshot().postByte, 4);
+        assert.deepEqual(board.snapshot().pit, {clock: 0, ticks: 0, out: 0});
+    });
+
+    test(`${backend}: grounding GATE0 pauses the count while the clock keeps running`, () => {
+        const board = createBoard(backend, [...programCounter(0x10, 4), 0xe4, counter, 0xe6, 0x80], {
+            editWires: wires => wires.map(link => link.to !== 'pit' || link.toTerminal !== 'gate0' ? link : {
+                ...link, fromTerminal: 'gnd'
+            })
+        });
+        board.stepPhase({reset: true});
+        assert.equal(board.runPhases(240).cpu.status, 'halted');
+        assert.equal(board.snapshot().postByte, 4);
+        assert.ok(board.snapshot().pit.ticks > 4);
+        assert.equal(board.snapshot().pit.out, 0);
+    });
+
+    test(`${backend}: removing CLK0 faults at the timer input`, () => {
+        const board = createBoard(backend, [], {
+            editWires: wires => wires.filter(link => link.to !== 'pit' || link.toTerminal !== 'clk0')
+        });
+        assert.throws(() => board.stepPhase({reset: true}), /FLOATING: pit\.clk0/);
+    });
+
+    test(`${backend}: selecting another counter faults before it changes the wired output`, () => {
+        const board = createBoard(backend, write(control, 0x54));
+        board.stepPhase({reset: true});
+        assert.throws(() => board.runPhases(240), /UNSUPPORTED_PIT_PORT/);
+        assert.equal(board.snapshot().pit.out, 0);
+    });
+
+    test(`${backend}: removing control-port lane D24 faults before the PIT changes output`, () => {
+        const board = createBoard(backend, programCounter(0x14, 4), {
+            editWires: wires => wires.filter(link => link.to !== 'pit' || link.toTerminal !== 'd24')
+        });
+        board.stepPhase({reset: true});
+        assert.throws(() => board.runPhases(240), /FLOATING: pit\.d24/);
+        assert.equal(board.snapshot().pit.out, 0);
+    });
+
+    test(`${backend}: rewiring the probe reports the solved level instead of the PIT's internal OUT`, () => {
+        const board = createBoard(backend, programCounter(0x14, 4), {
+            editWires: wires => wires.map(link => link.to !== 'pit_probe' ? link : {
+                ...link, from: 'inputs', fromTerminal: 'gnd'
+            })
+        });
+        board.stepPhase({reset: true});
+        clockToTransfer(board, 'io-write', control);
+        assert.equal(board.snapshot().pit.out, 0);
+    });
+}

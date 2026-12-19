@@ -1,6 +1,7 @@
 /**
- * DS3231 + MAX7219 — the UNO-kit's RTC and LED-matrix driver, clean-room
- * from the Maxim datasheets.
+ * DS1307 and DS3231 RTCs and the MAX7219 LED-matrix driver.
+ * DS1307 models the module with a fitted 3 V backup cell and an ideal crystal.
+ * https://www.analog.com/media/en/technical-documentation/data-sheets/ds1307.pdf
  *
  * DS3231: I2C at 0x68 on the slave engine, register-pointer semantics
  * (write sets the pointer, bytes then stream with auto-increment and
@@ -33,6 +34,10 @@ import { ambient } from '../world.js';
 
 const R_OUT = 50;
 const R_OFF = 1e9;
+const SECOND_NS = 1_000_000_000n;
+const DS1307_HALF_EDGES_PER_SECOND = [2n, 8192n, 16384n, 65536n];
+const pullLow = { vTh: 0, rTh: R_OUT };
+const release = { vTh: 0, rTh: R_OFF };
 // Input pins draw nothing here, on purpose. These models used to declare
 // `ctx.conductance(pin, null, 1 / R_INPUT)` with R_INPUT = 1e6 — a call that
 // names no second terminal, which stampTwoTerminal's air-leg guard declines,
@@ -46,6 +51,105 @@ const DAYS = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 const daysIn = (m, y) => (m === 2 && y % 4 === 0) ? 29 : DAYS[m - 1];
 
 export function registerRtcDisplay() {
+
+    registerDevice('ds1307', {
+        terminals: ['vcc', 'gnd', 'sda', 'scl', 'sqw'],
+
+        init() {
+            const state = {
+                drives: { sda: release, sqw: pullLow },
+                ptr: 0, sec: 0, min: 0, hour: 0, dow: 1, date: 1, month: 1, year: 0,
+                hour12: false, halted: true, control: 0x03,
+                ram: new Uint8Array(56), snapshot: new Uint8Array(7),
+                phaseNs: 0n, lastNs: null, first: false, busPowered: false, _wakeNs: null,
+            };
+            state.handlers = {
+                onStart() {
+                    for (let reg = 0; reg < state.snapshot.length; reg++) {
+                        state.snapshot[reg] = readCalendarReg(state, reg);
+                    }
+                    if (state.halted) state.snapshot[0] |= 0x80;
+                },
+                onAddress(address, rw) {
+                    if (address !== 0x68) return false;
+                    state.first = rw === 0;
+                    return true;
+                },
+                onWriteByte(value) {
+                    const reg = state.ptr;
+                    if (state.first) {
+                        state.first = false;
+                        state.ptr = value & 0x3f;
+                        return;
+                    }
+                    if (reg === 0) {
+                        state.halted = Boolean(value & 0x80);
+                        state.phaseNs = 0n;
+                    }
+                    if (reg < 7) writeCalendarReg(state, reg, value);
+                    else if (reg === 7) state.control = value & 0x93;
+                    else state.ram[reg - 8] = value;
+                    state.ptr = (reg + 1) & 0x3f;
+                },
+                onReadByte() {
+                    const reg = state.ptr;
+                    state.ptr = (reg + 1) & 0x3f;
+                    if (reg < 7) return state.snapshot[reg];
+                    if (reg === 7) return state.control;
+                    return state.ram[reg - 8];
+                },
+            };
+            state._i2c = createI2CSlave(state.handlers);
+            return state;
+        },
+
+        reset(part, state) {
+            state.lastNs = null;
+            state._wakeNs = null;
+            state.busPowered = false;
+            state.ptr = 0;
+            state._i2c = createI2CSlave(state.handlers);
+            state.drives.sda = release;
+        },
+
+        update(part, state, read, tNs) {
+            if (!state.halted && state.lastNs !== null) {
+                state.phaseNs += tNs - state.lastNs;
+                while (state.phaseNs >= SECOND_NS) {
+                    state.phaseNs -= SECOND_NS;
+                    tickSecond(state);
+                }
+            }
+            state.lastNs = tNs;
+
+            // Below 1.25 times the fitted cell voltage, the bus is disabled.
+            // The battery keeps the clock and RAM alive across board resets.
+            const powered = read('vcc') > 3.75;
+            if (!powered && state.busPowered) {
+                state.ptr = 0;
+                state._i2c = createI2CSlave(state.handlers);
+            }
+            state.busPowered = powered;
+            const sda = powered && feedI2CSlave(state._i2c, read('scl') >= 2.2, read('sda') >= 2.2)
+                ? pullLow : release;
+
+            let sqw = state.control & 0x80 ? release : pullLow;
+            state._wakeNs = null;
+            if (state.control & 0x10) {
+                const edges = DS1307_HALF_EDGES_PER_SECOND[state.control & 3];
+                const phase = state.phaseNs * edges / SECOND_NS;
+                sqw = phase & 1n ? release : pullLow;
+                if (!state.halted && read.connected('sqw')) {
+                    const nextPhase = ((phase + 1n) * SECOND_NS + edges - 1n) / edges;
+                    state._wakeNs = tNs + nextPhase - state.phaseNs;
+                }
+            }
+            const changed = sda !== state.drives.sda || sqw !== state.drives.sqw;
+            state.drives.sda = sda;
+            state.drives.sqw = sqw;
+            return changed;
+        },
+    });
 
     // ─── DS3231 ────────────────────────────────────────────────────────
     registerDevice('ds3231', {
@@ -186,7 +290,7 @@ function tickSecond(s) {
     s.year = (s.year + 1) % 100;
 }
 
-function readReg(part, state, reg) {
+function readCalendarReg(state, reg) {
     switch (reg) {
         case 0x00: return bcd(state.sec);
         case 0x01: return bcd(state.min);
@@ -201,6 +305,12 @@ function readReg(part, state, reg) {
         case 0x04: return bcd(state.date);
         case 0x05: return bcd(state.month);
         case 0x06: return bcd(state.year);
+    }
+}
+
+function readReg(part, state, reg) {
+    if (reg < 7) return readCalendarReg(state, reg);
+    switch (reg) {
         case 0x0f: return (state.osf ? 0x80 : 0) | (state.regs[0x0f] & 0x7f);
         case 0x11: {                                // temp MSB, two's complement
             const t = ambient(part, 'temperature', 25);
@@ -216,7 +326,7 @@ function readReg(part, state, reg) {
     }
 }
 
-function writeReg(state, reg, v) {
+function writeCalendarReg(state, reg, v) {
     switch (reg) {
         case 0x00: state.sec = unbcd(v & 0x7f); break;
         case 0x01: state.min = unbcd(v & 0x7f); break;
@@ -231,6 +341,15 @@ function writeReg(state, reg, v) {
         case 0x04: state.date = unbcd(v & 0x3f) || 1; break;
         case 0x05: state.month = unbcd(v & 0x1f) || 1; break;
         case 0x06: state.year = unbcd(v); break;
+    }
+}
+
+function writeReg(state, reg, v) {
+    if (reg < 7) {
+        writeCalendarReg(state, reg, v);
+        return;
+    }
+    switch (reg) {
         case 0x0f:
             // OSF clears only by writing it zero — RTClib's lostPower() dance.
             if (!(v & 0x80)) state.osf = false;
