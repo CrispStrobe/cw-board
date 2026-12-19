@@ -4,7 +4,7 @@ const ADDRESS = bitPins('a', 32).slice(2);
 const DATA = bitPins('d', 32);
 const ENABLE = bitPins('be', 4).map(pin => `${pin}_n`);
 const INPUTS = ['reset', 'ready_n', 'bs16_n'];
-const OUTPUTS = [...ADDRESS, ...DATA, ...ENABLE, 'ads_n', 'w_r', 'm_io', 'd_c'];
+const OUTPUTS = [...ADDRESS, ...DATA, ...ENABLE, 'ads_n', 'w_r', 'm_io', 'd_c', 'lock_n'];
 const RELEASED_DATA = Object.freeze(Object.fromEntries(DATA.map(pin => [pin, 'Z'])));
 const IDLE = Object.freeze({
     ...Object.fromEntries(ADDRESS.map(pin => [pin, 'Z'])),
@@ -12,6 +12,8 @@ const IDLE = Object.freeze({
     ...Object.fromEntries(ENABLE.map(pin => [pin, 1])),
     ads_n: 1, w_r: 0, m_io: 0, d_c: 0
 });
+const INTERRUPT_ACKNOWLEDGE = 'interrupt-acknowledge';
+const INTERRUPT_GAP_STATES = 4;
 const CYCLES = Object.freeze({
     'code-read': [0, 1, 0],
     'memory-read': [0, 1, 1],
@@ -32,6 +34,18 @@ function input(read, pin) {
     return level;
 }
 
+/** Decode the start of a locked INTA beat from bus-controller terminals. */
+export function decodeI80386DXInterruptAcknowledge(read) {
+    if (read('ads_n') !== 0 || read('lock_n') !== 0 ||
+        ['m_io', 'd_c', 'w_r'].some(pin => read(pin) !== 0)) return null;
+
+    const address = readBits(ADDRESS, read);
+    if ((address !== 0 && address !== 1) || readBits(ENABLE, read) !== 0b1110) {
+        throw new CircuitFault('INVALID_INTA_ADDRESS', 'expected address 4 or 0 and only BE0#');
+    }
+    return address === 1 ? 1 : 2;
+}
+
 /** Non-pipelined 32/16-bit bus phase model. See docs/I80386DX-BUS.md. */
 export class I80386DXBus {
     #state = 'reset-required';
@@ -39,6 +53,8 @@ export class I80386DXBus {
     #open = false;
     #cycle = null;
     #writeHold = RELEASED_DATA;
+    #interruptBeat = 0;
+    #interruptGap = 0;
 
     constructor({enabled = false} = {}) {
         if (enabled !== true) throw new CircuitFault('EXPERIMENT_DISABLED', 'enabled:true required');
@@ -66,6 +82,25 @@ export class I80386DXBus {
         if (write && (!Number.isInteger(value) || value < 0 || value >= 2 ** (8 * width))) {
             throw new RangeError('write value does not fit the byte lanes');
         }
+        this.#startCycle({kind, address, width, value, write, memory, data});
+    }
+
+    submitInterruptAcknowledge() {
+        if (!this.canSubmit) {
+            throw new CircuitFault('BUS_UNAVAILABLE', 'requires reset and the start of an idle bus period');
+        }
+        this.#startInterruptBeat(1);
+    }
+
+    #startInterruptBeat(beat) {
+        this.#interruptBeat = beat;
+        this.#startCycle({
+            kind: INTERRUPT_ACKNOWLEDGE, address: beat === 1 ? 4 : 0,
+            width: 1, write: 0, memory: 0, data: 0
+        });
+    }
+
+    #startCycle({kind, address, width, value, write, memory, data}) {
         const lane = address & 3;
         const enables = ((1 << width) - 1) << lane;
         const word = write ? value << (lane * 8) : 0;
@@ -96,7 +131,8 @@ export class I80386DXBus {
         // Hold the previous write through phase one of the following state.
         const data = this.#phase === 1 && this.#state !== 'T2'
             ? this.#writeHold : cycle?.data ?? RELEASED_DATA;
-        return {...IDLE, ...cycle?.pins, ...data, ads_n: this.#state === 'T1' ? 0 : 1};
+        return {...IDLE, ...cycle?.pins, ...data,
+            ads_n: this.#state === 'T1' ? 0 : 1, lock_n: Number(this.#interruptBeat === 0)};
     }
 
     endPhase(read) {
@@ -117,6 +153,10 @@ export class I80386DXBus {
                 this.#state = 'T2';
                 return null;
             }
+            if (this.#state === 'inta-gap') {
+                if (--this.#interruptGap === 0) this.#startInterruptBeat(2);
+                return null;
+            }
             if (this.#state !== 'T2') return null;
 
             const cycle = this.#cycle;
@@ -124,12 +164,26 @@ export class I80386DXBus {
                 cycle.waits++;
                 return null;
             }
-            return this.#acknowledge(read, cycle);
+            return this.#interruptBeat ? this.#acknowledgeInterrupt(read, cycle) : this.#acknowledge(read, cycle);
         } catch (error) {
             this.#reset();
             this.#state = 'fault';
             throw error;
         }
+    }
+
+    #acknowledgeInterrupt(read, {kind, address, width, waits}) {
+        const beat = this.#interruptBeat;
+        const value = beat === 2 ? readBits(DATA.slice(0, 8), pin => input(read, pin)) : undefined;
+        this.#cycle = null;
+        if (beat === 1) {
+            this.#state = 'inta-gap';
+            this.#interruptGap = INTERRUPT_GAP_STATES;
+        } else {
+            this.#interruptBeat = 0;
+            this.#state = 'idle';
+        }
+        return {kind, address, width, waits, beat, value};
     }
 
     #acknowledge(read, cycle) {
@@ -164,5 +218,7 @@ export class I80386DXBus {
         this.#phase = 1;
         this.#cycle = null;
         this.#writeHold = RELEASED_DATA;
+        this.#interruptBeat = 0;
+        this.#interruptGap = 0;
     }
 }

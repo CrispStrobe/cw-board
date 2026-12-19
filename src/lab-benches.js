@@ -331,8 +331,18 @@ export function createLab16PacketRadioBench({
     xfer(id, [0xa0, ...bytes]);                     // W_TX_PAYLOAD
     pin(id, 'ce', true);
     pin(id, 'ce', false);
+    // Wait as RF24's write() does: until the IRQ reports TX_DS or MAX_RT.
+    // Enhanced ShockBurst resends an unacknowledged packet every ARD until
+    // ARC retries are spent, so MAX_RT arrives only after up to
+    // 16 x 4 ms; reading STATUS at once saw a radio still retrying.
+    const deadline = now + 70_000_000n;
+    while (!irqActive(id) && now < deadline) { now += 10_000n; board.advanceTo(now); }
     const status = readStatus(id);
     const observe = readObserveTx(id);
+    // RF24's write() flushes the TX FIFO after MAX_RT: the failed payload
+    // stays at the FIFO head otherwise (datasheet 7.4.2) and the next
+    // transmit would resend it.
+    if (status.maxRt) xfer(id, [0xe1]);             // FLUSH_TX
     return { ...status, ...observe, irqActive: irqActive(id), payload: bytes };
   };
 

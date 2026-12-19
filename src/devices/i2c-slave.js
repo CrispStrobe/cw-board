@@ -13,6 +13,7 @@
  *   onAddress(addr7, rw) → boolean          claim the transfer?
  *   onWriteByte(byte)    → boolean|void     ACK this data byte? (default yes)
  *   onReadByte()         → number           next byte for a reading master
+ *   onStart()                              bus START or repeated START
  *   onStop()                                bus STOP (commit points live here)
  *
  * @module
@@ -39,6 +40,7 @@ export function feedI2CSlave(s, sclHigh, sdaHigh) {
     const h = s.handlers;
 
     if (sdaFell && sclHigh) {                       // START / repeated START
+        h.onStart?.();
         s.phase = 'addr'; s.bit = 0; s.byte = 0;
         s.ackArmed = false; s.driveLow = false;
     } else if (sdaRose && sclHigh) {                // STOP

@@ -6871,7 +6871,7 @@ export class BoardImpl {
       'gas_sensor', 'ambient_light', 'ir_transmitter',
       '74hc95', 'lm339', 'timer_556',
       // Tier 1 catalogue parts
-      'photodiode', 'soil_moisture', 'relay_dpdt', 'solar_cell', 'gearmotor',
+      'photodiode', 'soil_moisture', 'water_level_probe', 'relay_dpdt', 'solar_cell', 'gearmotor',
       '74hc75', '74hc283', 'header', 'usb_a', 'ir_remote', 'clock_display',
       'pcf8574', 'char_lcd_i2c', 'mcp4725',
       // Board kinds (multi-arch, per bw-parts 004)

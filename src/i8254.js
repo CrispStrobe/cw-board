@@ -68,7 +68,7 @@
 
 export class I8254 {
     /**
-     * @param {{ onOutput?: (channel: number, level: 0|1) => void }} [hooks]
+     * @param {{ onOutput?: (channel: number, level: 0|1) => void, holdMode2Low?: boolean }} [hooks]
      */
     constructor(hooks = {}) {
         this.hooks = hooks;
@@ -380,11 +380,20 @@ class Counter {
             }
         } else if (m === 2) {
             // Rate generator: OUT high for (N-1), low for 1, reload.
+            if (this.hooks.holdMode2Low && !this.out) {
+                this.ce = this._fullCount();
+                this._setOut(1);
+                return;
+            }
             this.ce = this._dec(this.ce);
             if (this.bcd ? this._bcdToInt(this.ce) <= 1 : this.ce <= 1) {
                 this._setOut(0);
-                this.ce = this._fullCount();
-                this._setOut(1);
+                // The wired board samples OUT between clocks. The functional
+                // PC keeps its existing callback pulse and immediate reload.
+                if (!this.hooks.holdMode2Low) {
+                    this.ce = this._fullCount();
+                    this._setOut(1);
+                }
             }
         } else if (m === 3) {
             // Square wave: toggle every (N/2) ticks.
