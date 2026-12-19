@@ -24,6 +24,12 @@ against continuous function-generator execution, and shows a damaged RET
 microcode control bit breaks the return. Existing pc117/pc118 fixtures were
 not modified.
 
+**ENG-08** *(CLAIMED 2026-12-19 by OpenCode on `feat/eng-08-flags-memory`;
+landing only)* — wired flags/memory fixture: carry, zero, sign and overflow ALU
+branches from boundary arithmetic vectors; 256-byte then 16-bit banked external
+SRAM with independent page/bank write readback and a named alias/fault witness
+when a high address line is open.
+
 **LAND-UI-LANES** *(DONE 2026-12-19, #919 at `78719c94`; cw-circuit-ui
 pinned it in #263)* — merge three engine branches that have no PR and are not on
 master, in ONE landing PR, so cw-circuit-ui can repin and land their UI
