@@ -17,6 +17,7 @@
     "./preflight": "./src/preflight.js",
     "./eda-importers": "./src/eda-importers.js",
     "./ttl-toolchain": "./src/ttl-toolchain.js",
+    "./rc2014-cards": "./src/rc2014-cards.js",
     "./spice-parser": "./src/spice-parser.js",
     "./spice-sim": "./src/spice-sim.js",
     "./stability": "./src/stability.js",

@@ -40,6 +40,9 @@ export { acSweep } from './ac.js';
 export { inferNetlist, checkWiring } from './infer-netlist.js';
 export { runTrace } from './scripted-mcu.js';
 export {
+  RC2014_CARD_NAMES, composeRc2014Circuit, circuitToNetlist,
+} from './rc2014-cards.js';
+export {
   TTL_TRACE_SCHEMA, TTL_MICROSTEPS, TTL_MEMORY_SIZE, TTL_STACK_DEPTH,
   TTL_OPCODES, TTL_OPCODE_NAMES, TTL_PORTS, decodeTtlInstruction,
   encodeTtlInstruction, assembleTtl, TtlMachine, createTtlMachine,
