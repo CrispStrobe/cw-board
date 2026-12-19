@@ -161,6 +161,12 @@ complete.
   **Done when** serial echo and switch-to-LED transfer work in two card orders,
   overlapping output enables are refused and removing the input card changes the guest
   read.
+  Implemented in `src/rc2014-cards.js` and `test/eng-13-rc2014-cards.test.mjs`:
+  card-order-independent composition of clock, Z80, ROM, RAM, MC6850 and the
+  shared $00-$7F direction-aware 74HC244 input / 74HC374 output pair; serial
+  echo and switch-to-LED transfer pass in both orders; duplicate output latches
+  are refused as port-space contention; omitting the input card changes the
+  guest read from the DIP byte to the floated $FF bus.
 
 - [x] **ENG-14 · P1 · Video port decode.** Extend extraction to the TMS9918 already
   supported by [Z80Machine](../src/z80-machine.js). After ENG-01, carry the complete
