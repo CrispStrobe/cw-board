@@ -931,3 +931,21 @@ stepping advances an attached board's clock across resets. These tests
 cover the instruction-level model and the debugger/media contract.
 Circuit Editor still needs saved circuits and controls that expose the ELF
 switches and Q output, the 8085 bus, and the MC6809 trainer console.
+
+### Wired trainer headers
+
+The Circuit model registers the cdp1802-elf, i8085-trainer and
+m6809-trainer devices. Each runs the existing instruction model from a
+saved byte list and advances on the board timeline. The RUN input
+controls execution. instructionHz determines the teaching rate.
+
+- The ELF samples EF1 through EF4 and drives Q. The depositByte control
+  accepts one byte in LOAD, and dmaByte invokes the core DMA input.
+- The 8085 maps the IN0 switch and the OUT0 and OUT1 latches to port
+  $42. RST75 and TRAP switches are edge inputs to the core. The 8085
+  external bus still needs a separate Circuit wiring model.
+- The MC6809 exposes the PIA at $A010–$A013 and the ACIA at
+  $A000–$A001. PA0 is sampled from the solver and PB0 drives the solver
+  when its DDR bit is set. The serialIn control supplies one received
+  byte while the ACIA is ready. Bytes sent by the chip are visible in
+  the serial log. This is the ACIA byte interface.

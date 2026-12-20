@@ -79,6 +79,7 @@ import { registerI2CSensors } from './devices/i2c-sensors.js';
 import { registerCp1Device } from './devices/cp1.js';
 import { registerMicrotronicDevice } from './devices/microtronic.js';
 import { registerCardiacDevice } from './devices/cardiac.js';
+import { registerClassicTrainerDevices } from './devices/classic-trainers.js';
 import { registerKim1Device } from './devices/kim1.js';
 import { registerMcp23017 } from './devices/mcp23017.js';
 import { registerSht3x } from './devices/sht3x.js';
@@ -92,6 +93,7 @@ export function registerAllDevices() {
   registerCp1Device();
   registerMicrotronicDevice();
   registerCardiacDevice();
+  registerClassicTrainerDevices();
   registerKim1Device();
   registerLogicGates();
   registerRelay();
