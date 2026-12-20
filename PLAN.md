@@ -134,11 +134,12 @@ IRQ/FIRQ vector entry and RTI with distinct frame sizes, monitor echo through
 the ACIA, configured ACIA/PIA relocation, and a broken reset vector faulting
 before startup. Verified in `test/eng-26-mc6809-trainer.test.mjs`.
 
-**ENG-33** *(CLAIMED 2026-12-20 by OpenCode on `feat/eng-33-storage-qualification`;
-landing only)* — Storage qualification fixture: exercise cassette FSK/WAV, SPI
-SD, 8-bit CompactFlash and floppy adapters independently through their exposed
-interfaces for save/reopen, malformed or missing media, and image-preserving
-refused writes.
+**ENG-33** *(Implemented 2026-12-20 in `test/eng-33-storage-qualification.test.mjs`)*
+— Storage qualification fixture: cassette FSK/WAV, SPI SD, 8-bit CompactFlash
+and uPD765 floppy adapters are each exercised independently through their
+exposed interfaces for a saved-payload reopen, malformed or missing media, and
+refused/interrupted writes preserving the last good image. Verified alongside
+the LAB-17 through LAB-20 stage tests.
 
 **LAND-UI-LANES** *(DONE 2026-12-19, #919 at `78719c94`; cw-circuit-ui
 pinned it in #263)* — merge three engine branches that have no PR and are not on
