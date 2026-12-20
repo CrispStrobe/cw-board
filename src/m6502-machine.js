@@ -19,8 +19,6 @@
 import { W65C02 } from './w65c02.js';
 import { logicalTimeDomain } from './instruction-debug-events.js';
 import { AudioBus } from './audio-bus.js';
-import { W65C22 } from './w65c22.js';
-import { W65C51 } from './w65c51.js';
 import { TMS9918 } from './tms9918.js';
 import { BbcVideo } from './bbc-video.js';
 import { MC6845 } from './mc6845.js';
@@ -28,10 +26,9 @@ import { FUNSCII } from './funscii-font.js';
 import { SimpleVGA } from './simplevga.js';
 import { TileVGA } from './tilevga.js';
 import { NS16C550 } from './ns16c550.js';
-import { MC6850 } from './mc6850.js';
 import { M6532 } from './m6532.js';
-import { M6821 } from './m6821.js';
 import { AY38912 } from './ay-3-8912.js';
+import { BUS_CHIP_REGISTERS, createBusChip } from './bus-chips.js';
 import { Latch374 } from './latch374.js';
 import { SDCardSPI } from './sdcard-spi.js';
 import {
@@ -231,43 +228,33 @@ export class M6502Machine {
             this._decode.push({ ...r, chip: null });
         }
         for (const c of config.chips) {
-            const regs = c.kind === 'via' ? 16 : c.kind === 'uart16550' ? 8
+            const regs = BUS_CHIP_REGISTERS[c.kind] ?? (c.kind === 'uart16550' ? 8
                 : c.kind === 'latch' ? 1 : c.kind === 'vdp' ? 2
                 : ['acia6850', 'crtc', 'bbcvideo'].includes(c.kind) ? 2
                 : c.kind === 'riot' ? 256
-                : c.kind === 'pia' ? 4
                 : c.kind === 'psg8912' ? 2
                 : c.kind === 'um245r' ? 1
                 : c.kind === 'console' ? 8
-                : c.kind === 'tilevga' ? 0x4000 : 4;
+                : c.kind === 'tilevga' ? 0x4000 : 4);
             const span = c.span || regs;
             if (span < regs) throw new Error(`machine config: ${c.kind} span ${span} smaller than its ${regs} registers`);
             let chip;
-            if (c.kind === 'via') {
-                chip = new W65C22({
-                    onPortChange: (port, value, ddr) => this._portChange(c.name, port, value, ddr),
-                    onPortRead: (port, ddr) => this.hooks.onViaRead?.(c.name, port, ddr, this.tMs),
-                    // CA2 read-handshake pulse → any SD card clocked the
-                    // Bad Apple way (sck: 'ca2') gets one SPI clock per
-                    // LDA PORTA.
-                    onCa2Pulse: () => {
-                        if (!this._sdCards) return;
-                        for (const e of this._sdCards) {
-                            if (e.via === c.name && e.sckCa2) e.sd.clockPulse();
-                        }
-                    },
-                });
-                // Initial input levels per config: a machine states what
-                // sits on its input pins (a missing LCD reads low, a
-                // pulled-up serial line reads high). Default stays 0xff.
-                if (c.inputs) {
-                    if (c.inputs.a != null) chip.inA = c.inputs.a & 0xff;
-                    if (c.inputs.b != null) chip.inB = c.inputs.b & 0xff;
-                }
-            } else if (c.kind === 'acia') {
-                chip = new W65C51({
-                    onTx: (byte) => { if (this.hooks.onSerial) this.hooks.onSerial(byte, this.tMs); },
-                });
+            const shared = BUS_CHIP_REGISTERS[c.kind] ? createBusChip(c, {
+                onTx: (byte) => { if (this.hooks.onSerial) this.hooks.onSerial(byte, this.tMs); },
+                onPortChange: (port, value, ddr) => this._portChange(c.name, port, value, ddr),
+                onPortRead: (port, ddr) => this.hooks.onViaRead?.(c.name, port, ddr, this.tMs),
+                // CA2 read-handshake pulse → any SD card clocked the
+                // Bad Apple way (sck: 'ca2') gets one SPI clock per
+                // LDA PORTA.
+                onCa2Pulse: () => {
+                    if (!this._sdCards) return;
+                    for (const e of this._sdCards) {
+                        if (e.via === c.name && e.sckCa2) e.sd.clockPulse();
+                    }
+                },
+            }) : null;
+            if (shared) {
+                chip = shared.chip;
             } else if (c.kind === 'psg8912') {
                 // AY-3-8912 behind the two-address decode the extractor
                 // classifies (spec-updates/ay-two-phase-select.md):
@@ -322,26 +309,6 @@ export class M6502Machine {
                 chip = new M6532({
                     onPortChange: (port, value, ddr) => this._portChange(c.name, port, value, ddr),
                     onPortRead: (port, ddr) => this.hooks.onViaRead?.(c.name, port, ddr, this.tMs),
-                });
-            } else if (c.kind === 'pia') {
-                // Motorola 6820/6821 PIA: four registers at RS1:RS0 = 00..11
-                // (ORA/DDRA, CRA, ORB/DDRB, CRB). Used by Apple-1-style
-                // terminals, where key ready is CRA7 and the display handshake
-                // is CRB7 on the CB1 input.
-                chip = new M6821({
-                    onPortChange: (port, value, ddr) => this._portChange(c.name, port, value, ddr),
-                    onPortRead: (port, ddr) => this.hooks.onViaRead?.(c.name, port, ddr, this.tMs),
-                });
-                if (c.inputs) {
-                    if (c.inputs.a != null) chip.inA = c.inputs.a & 0xff;
-                    if (c.inputs.b != null) chip.inB = c.inputs.b & 0xff;
-                }
-            } else if (c.kind === 'acia6850') {
-                // The Motorola-bus ACIA on a 6502 bus — memory-mapped
-                // ctrl/status + data, same chip class the z80 machines
-                // run. Two registers; the extractor names it acia6850.
-                chip = new MC6850({
-                    onTx: (byte) => { if (this.hooks.onSerial) this.hooks.onSerial(byte, this.tMs); },
                 });
             } else if (c.kind === 'uart16550') {
                 chip = new NS16C550({

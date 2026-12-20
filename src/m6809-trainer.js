@@ -5,13 +5,22 @@
 // implements the trainer-facing integer, load/store, indexed addressing,
 // stack, branch, LDS/LDU/LDX/LDY, JSR/RTS, RTI and interrupt paths the monitor
 // and fixture programs exercise; unsupported opcodes fault loudly.
-import { MC6850 } from './mc6850.js';
+//
+// The machine is config-driven like M6502Machine/Z80Machine: `regions` and
+// `chips` use the same config language as EATER6502, so an ACIA, PIA or VIA
+// from the shared bus-chip factory can be placed at any decoded address (and
+// the same chip model serves other machines and circuits).
+import { BUS_CHIP_REGISTERS, createBusChip } from './bus-chips.js';
 
 export const M6809_TRAINER = Object.freeze({
   clockHz: 1_000_000,
-  ram: Object.freeze({ start: 0x0000, end: 0x7fff }),
-  rom: Object.freeze({ start: 0xf000, end: 0xffff }),
-  acia: 0xa000,
+  regions: Object.freeze([
+    Object.freeze({ kind: 'ram', start: 0x0000, end: 0x7fff }),
+    Object.freeze({ kind: 'rom', start: 0xf000, end: 0xffff }),
+  ]),
+  chips: Object.freeze([
+    Object.freeze({ kind: 'acia6850', name: 'acia1', at: 0xa000 }),
+  ]),
   vectors: Object.freeze({ firq: 0xfff6, irq: 0xfff8, swi: 0xfffa, nmi: 0xfffc, reset: 0xfffe }),
 });
 
@@ -21,25 +30,74 @@ const s16 = (v) => (v & 0x8000 ? v - 0x10000 : v);
 
 export class M6809Trainer {
   /**
-   * @param {{ rom: Uint8Array, clockHz?: number, onSerial?: (byte: number) => void }} opts
+   * @param {{ rom: Uint8Array, config?: object, clockHz?: number,
+   *           onSerial?: (byte: number) => void,
+   *           onPortChange?: (chip: string, port: 'a'|'b', value: number, ddr: number) => void,
+   *           onPortRead?: (chip: string, port: 'a'|'b', ddr: number) => void }} opts
    */
   constructor(opts = {}) {
-    const rom = opts.rom;
-    if (!(rom instanceof Uint8Array) || rom.length < 2 || rom.length > 0x1000) {
-      throw new RangeError('6809 trainer ROM must be 2..4096 bytes mapped at F000-FFFF');
-    }
-    this.clockHz = opts.clockHz ?? M6809_TRAINER.clockHz;
-    this.hooks = { onSerial: opts.onSerial };
+    const config = opts.config ?? M6809_TRAINER;
+    this.config = config;
+    this.clockHz = opts.clockHz ?? config.clockHz ?? M6809_TRAINER.clockHz;
+    this.vectors = { ...M6809_TRAINER.vectors, ...(config.vectors || {}) };
+    this.hooks = {
+      onSerial: opts.onSerial,
+      onPortChange: opts.onPortChange,
+      onPortRead: opts.onPortRead,
+    };
     this.mem = new Uint8Array(0x10000);
-    this.mem.set(rom, 0xf000);
     this.serialOut = [];
-    this.acia = new MC6850({
-      onTx: (byte) => {
-        this.serialOut.push(byte);
-        this.hooks.onSerial?.(byte);
-      },
-    });
+    this.chips = {};
+    this._decode = [];
+    for (const r of config.regions || []) {
+      if (r.kind !== 'ram' && r.kind !== 'rom') {
+        throw new Error(`6809 machine config: unknown region kind ${r.kind}`);
+      }
+      this._decode.push({ ...r, chip: null });
+    }
+    const romRegion = (config.regions || []).find((r) => r.kind === 'rom');
+    if (!romRegion) throw new Error('6809 machine config: a ROM region is required');
+    for (const c of config.chips || []) {
+      const regs = BUS_CHIP_REGISTERS[c.kind];
+      if (!regs) throw new Error(`unknown chip kind in 6809 machine config: ${c.kind}`);
+      const span = c.span || regs;
+      if (span < regs) throw new Error(`machine config: ${c.kind} span ${span} smaller than its ${regs} registers`);
+      const made = createBusChip(c, {
+        onTx: (byte) => {
+          this.serialOut.push(byte);
+          this.hooks.onSerial?.(byte);
+        },
+        onPortChange: (port, value, ddr) => this.hooks.onPortChange?.(c.name, port, value, ddr),
+        onPortRead: (port, ddr) => this.hooks.onPortRead?.(c.name, port, ddr),
+      });
+      if (!made) throw new Error(`unknown chip kind in 6809 machine config: ${c.kind}`);
+      this.chips[c.name] = made.chip;
+      this._decode.push({
+        kind: c.kind, start: c.at, end: c.at + span - 1,
+        regs: made.regs, chip: made.chip,
+      });
+    }
+    const sorted = [...this._decode].sort((a, b) => a.start - b.start);
+    for (let i = 1; i < sorted.length; i++) {
+      if (sorted[i].start <= sorted[i - 1].end) {
+        throw new Error(`6809 machine config: ${sorted[i - 1].kind} and ${sorted[i].kind} overlap at $${sorted[i].start.toString(16)}`);
+      }
+    }
+    const rom = opts.rom;
+    const romCapacity = romRegion.end - romRegion.start + 1;
+    if (!(rom instanceof Uint8Array) || rom.length < 2 || rom.length > romCapacity) {
+      throw new RangeError(`6809 trainer ROM must be 2..${romCapacity} bytes mapped at ${romRegion.start.toString(16).toUpperCase()}-${romRegion.end.toString(16).toUpperCase()}`);
+    }
+    this.mem.set(rom, romRegion.start);
     this.reset();
+  }
+
+  /** Default serial chip selected by config (the 6850 or W65C51 ACIA). */
+  get acia() {
+    for (const c of this.config.chips || []) {
+      if (c.kind === 'acia6850' || c.kind === 'acia') return this.chips[c.name] ?? null;
+    }
+    return null;
   }
 
   reset() {
@@ -55,17 +113,28 @@ export class M6809Trainer {
     this.firqPending = false;
     this.interruptLog = [];
     this.serialOut.length = 0;
-    this.acia.reset();
-    this.pc = this._read16(0xfffe);
+    for (const c of this.config.chips || []) {
+      const chip = this.chips[c.name];
+      if (!chip || typeof chip.reset !== 'function') continue;
+      if (c.kind === 'acia') chip.reset(true); else chip.reset();
+    }
+    this.pc = this._read16(this.vectors.reset);
+  }
+
+  _region(addr) {
+    for (const r of this._decode) if (addr >= r.start && addr <= r.end) return r;
+    return null;
   }
 
   _read8(addr, fetch = false) {
     addr &= MASK16;
-    if (addr <= 0x7fff) return this.mem[addr];
-    if (addr >= 0xf000) return this.mem[addr];
-    if (addr === 0xa000 || addr === 0xa001) return this.acia.read(addr & 1);
-    if (fetch) throw new Error(`6809: unmapped instruction fetch at $${addr.toString(16).padStart(4, '0')}`);
-    return 0xff;
+    const r = this._region(addr);
+    if (!r) {
+      if (fetch) throw new Error(`6809: unmapped instruction fetch at $${addr.toString(16).padStart(4, '0')}`);
+      return 0xff;
+    }
+    if (r.chip) return r.chip.read((addr - r.start) % r.regs);
+    return this.mem[addr];
   }
 
   _read16(addr) {
@@ -75,9 +144,11 @@ export class M6809Trainer {
   _write8(addr, value) {
     addr &= MASK16;
     const v = value & 0xff;
-    if (addr <= 0x7fff) this.mem[addr] = v;
-    else if (addr === 0xa000 || addr === 0xa001) this.acia.write(addr & 1, v);
-    // ROM and unmapped writes vanish.
+    const r = this._region(addr);
+    if (!r) return;
+    if (r.chip) { r.chip.write((addr - r.start) % r.regs, v); return; }
+    if (r.kind === 'rom') return;            // ROM writes vanish
+    this.mem[addr] = v;
   }
 
   _write16(addr, value) {
@@ -225,10 +296,10 @@ export class M6809Trainer {
       this.cc = before.cc & ~0x80;
       this._push8('s', this.cc);
       this._push16('s', this.pc);
-      const vector = this._read16(0xfff6);
+      const vector = this._read16(this.vectors.firq);
       this.cc = (before.cc | 0x50) & ~0x80;
       this.pc = vector;
-      this.interruptLog.push({ kind: 'firq', vector: 0xfff6, target: vector, from: before.pc,
+      this.interruptLog.push({ kind: 'firq', vector: this.vectors.firq, target: vector, from: before.pc,
         frameBytes: before.sp - this.s, spBefore: before.sp, spAfter: this.s });
       return true;
     }
@@ -237,10 +308,10 @@ export class M6809Trainer {
       const before = { sp: this.s, pc: this.pc, cc: this.cc };
       this.cc = before.cc | 0x80;  // E marks the full frame stacked by IRQ
       this._pushRegs('s', 0xff);
-      const vector = this._read16(0xfff8);
+      const vector = this._read16(this.vectors.irq);
       this.cc = before.cc | 0x90;  // E marks the full frame; I masks further IRQs
       this.pc = vector;
-      this.interruptLog.push({ kind: 'irq', vector: 0xfff8, target: vector, from: before.pc,
+      this.interruptLog.push({ kind: 'irq', vector: this.vectors.irq, target: vector, from: before.pc,
         frameBytes: before.sp - this.s, spBefore: before.sp, spAfter: this.s });
       return true;
     }
@@ -397,7 +468,12 @@ export class M6809Trainer {
     return used;
   }
 
-  sendSerial(byte) { this.acia.rxPush(byte & 0xff); return true; }
+  sendSerial(byte, name) {
+    const chip = name ? this.chips[name] : this.acia;
+    if (!chip || typeof chip.rxPush !== 'function') return false;
+    chip.rxPush(byte & 0xff);
+    return true;
+  }
 
   registers() {
     return {
