@@ -292,6 +292,11 @@ complete.
   deposits advance R0 per accepted byte and reject writes in RUN, a deposited
   SEQ/REQ/BR program blinks Q, EF1 steers BN1 vs SEQ, and ready DMA input stores at R0
   while a stalled DMA transfer leaves memory and R0 unchanged.
+  The [RCA programming manual](https://bitsavers.trailing-edge.com/components/rca/cosmac/MPM-201A_User_Manual_for_the_CDP1802_COSMAC_Microprocessor_1976.pdf)
+  supplies independent expectations for the address-byte page boundary,
+  long branch byte order, subtraction and selector restoration, and INP/OUT.
+  The fixture checks instruction-level state and elapsed machine cycles.
+  A Circuit front panel and clock-edge replay remain open.
 
 - [x] **ENG-25 · P3 · Apple-1-style terminal.** Reuse the 6502 and add a
   6820/6821-compatible PIA subset.

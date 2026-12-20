@@ -14,7 +14,6 @@
 // an address wraps through that page. DMA input writes bytes at R0 and
 // advances it only while the DMA bus is not stalled.
 const MASK16 = 0xffff;
-const signed8 = (v) => (v & 0x80 ? v - 0x100 : v);
 
 export class Cdp1802Machine {
   /**
@@ -36,7 +35,8 @@ export class Cdp1802Machine {
     if (opts.ef) for (let i = 0; i < 4; i++) this.ef[i] = opts.ef[i] ? 1 : 0;
     this.p = 0;
     this.x = 0;
-    this.ie = false;
+    this.ie = true;
+    this.t = 0;
     this.waiting = false;
     this.mode = 'load';
     this.cycles = 0;
@@ -52,7 +52,7 @@ export class Cdp1802Machine {
     this.mem.fill(0);
     this.r.fill(0);
     this.d = 0; this.df = 0; this.q = 0; this.p = 0; this.x = 0;
-    this.ie = false; this.waiting = false; this.mode = 'load';
+    this.ie = true; this.t = 0; this.waiting = false; this.mode = 'load';
     this.cycles = 0; this.dmaStalled = false;
     this.qEvents.length = 0; this.outEvents.length = 0;
   }
@@ -107,7 +107,8 @@ export class Cdp1802Machine {
     }
     this._write(this.r[0], byte);
     this.r[0] = (this.r[0] + 1) & MASK16;
-    this.cycles += 8;
+    this.cycles += 1;
+    if (this.mode === 'run') this.waiting = false;
     return true;
   }
 
@@ -135,7 +136,7 @@ export class Cdp1802Machine {
     return v;
   }
 
-  _fetch16() { const lo = this._fetch8(); const hi = this._fetch8(); return lo | (hi << 8); }
+  _fetch16() { const hi = this._fetch8(); const lo = this._fetch8(); return (hi << 8) | lo; }
   _rx() { return this.x & 0xf; }
   _incRx() { const n = this._rx(); this.r[n] = (this.r[n] + 1) & MASK16; }
   _decRx() { const n = this._rx(); this.r[n] = (this.r[n] - 1) & MASK16; }
@@ -146,10 +147,10 @@ export class Cdp1802Machine {
     this.d = sum & 0xff;
   }
 
-  _sub(v, borrow = 0, store = true) {
-    const diff = this.d - v - borrow;
+  _sub(left, right, borrow = 0) {
+    const diff = left - right - borrow;
     this.df = diff >= 0 ? 1 : 0;
-    if (store) this.d = diff & 0xff;
+    this.d = diff & 0xff;
   }
 
   _branchCondition(op) {
@@ -207,10 +208,10 @@ export class Cdp1802Machine {
         this.r[this.p] = (this.r[this.p] + 1) & MASK16;
         return;
       }
-      const off = signed8(this._fetch8());
-      if (this._branchCondition(op)) {
-        this.r[this.p] = (this.r[this.p] + off) & MASK16;
-      }
+      // The operand address supplies the page, including at a page boundary.
+      const page = this.r[this.p] & 0xff00;
+      const low = this._fetch8();
+      if (this._branchCondition(op)) this.r[this.p] = page | low;
       return;
     }
     // Register transfer and arithmetic opcode map.
@@ -243,15 +244,16 @@ export class Cdp1802Machine {
       const port = op & 7;
       this.d = this.inPorts[port];
       this._write(this.r[this._rx()], this.d);
-      this._incRx();
       return;
     }
-    if (op === 0x70) {                                                         // RET
-      const n = this._rx();
-      const addr = this._read(this.r[n]) | (this._read(this.r[n] + 1) << 8);
-      this._incRx(); this.r[this.p] = addr & MASK16; this.ie = true; return;
+    if (op === 0x70 || op === 0x71) {                                         // RET / DIS
+      const selectors = this._read(this.r[this._rx()]);
+      this._incRx();
+      this.x = selectors >> 4;
+      this.p = selectors & 0xf;
+      this.ie = op === 0x70;
+      return;
     }
-    if (op === 0x71) { this.ie = false; return; }                              // DIS
     if (op === 0x72) {                                                         // LDXA
       this.d = this._read(this.r[this._rx()]); this._incRx(); return;
     }
@@ -259,24 +261,27 @@ export class Cdp1802Machine {
       this._write(this.r[this._rx()], this.d); this._decRx(); return;
     }
     if (op === 0x74) { this._add(this._read(this.r[this._rx()]), this.df); return; } // ADC
-    if (op === 0x75) { this._sub(this._read(this.r[this._rx()]), this.df ? 0 : 1); return; } // SDB
+    if (op === 0x75) { this._sub(this._read(this.r[this._rx()]), this.d, this.df ? 0 : 1); return; } // SDB
     if (op === 0x76) {                                                         // SHRC
       const cy = this.d & 1; this.d = (this.d >> 1) | (this.df << 7); this.df = cy; return;
     }
-    if (op === 0x77) { this._sub(this._read(this.r[this._rx()]), this.df ? 0 : 1); return; } // SMB
-    if (op === 0x78) { this._write(this.r[this._rx()], this.r[this._rx()] & 0xff); return; }
+    if (op === 0x77) { this._sub(this.d, this._read(this.r[this._rx()]), this.df ? 0 : 1); return; } // SMB
+    if (op === 0x78) { this._write(this.r[this._rx()], this.t); return; }        // SAV
     if (op === 0x79) {                                                         // MARK
-      this._write(this.r[2], (this.r[2] & 0xff) | ((this.x & 0xf) << 4));
-      this.x = this.r[2] & 0xf; return;
+      this.t = (this.x << 4) | this.p;
+      this._write(this.r[2], this.t);
+      this.x = this.p;
+      this.r[2] = (this.r[2] - 1) & MASK16;
+      return;
     }
     if (op === 0x7a) { this._setQ(0); return; }                                // REQ
     if (op === 0x7b) { this._setQ(1); return; }                                // SEQ
     if (op === 0x7c) { this._add(this._fetch8(), this.df); return; }           // ADCI
-    if (op === 0x7d) { this._sub(this._fetch8(), this.df ? 0 : 1); return; }   // SDBI
+    if (op === 0x7d) { this._sub(this._fetch8(), this.d, this.df ? 0 : 1); return; }   // SDBI
     if (op === 0x7e) {                                                         // SHLC
       const cy = (this.d >> 7) & 1; this.d = ((this.d << 1) | this.df) & 0xff; this.df = cy; return;
     }
-    if (op === 0x7f) { this._sub(this._fetch8(), this.df ? 0 : 1); return; }   // SMBI
+    if (op === 0x7f) { this._sub(this.d, this._fetch8(), this.df ? 0 : 1); return; }   // SMBI
     if ((op & 0xf0) === 0x80) { this.d = this.r[op & 0xf] & 0xff; return; }    // GLO Rn
     if ((op & 0xf0) === 0x90) { this.d = (this.r[op & 0xf] >> 8) & 0xff; return; } // GHI Rn
     if ((op & 0xf0) === 0xa0) {
@@ -288,7 +293,7 @@ export class Cdp1802Machine {
     if ((op & 0xf0) === 0xc0) {
       if (this._longSkipCondition(op)) {
         this.r[this.p] = (this.r[this.p] + 2) & MASK16;
-      } else {
+      } else if (op <= 0xc3 || (op >= 0xc9 && op <= 0xcb)) {
         const addr = this._fetch16();
         if (this._longBranchCondition(op)) this.r[this.p] = addr;
       }
@@ -301,21 +306,21 @@ export class Cdp1802Machine {
     if (op === 0xf2) { this.d = (this.d & this._read(this.r[this._rx()])) & 0xff; return; }
     if (op === 0xf3) { this.d = (this.d ^ this._read(this.r[this._rx()])) & 0xff; return; }
     if (op === 0xf4) { this._add(this._read(this.r[this._rx()]), 0); return; }
-    if (op === 0xf5) { this._sub(this._read(this.r[this._rx()]), 0); return; }
+    if (op === 0xf5) { this._sub(this._read(this.r[this._rx()]), this.d, 0); return; }
     if (op === 0xf6) {                                                         // SHR
       const cy = this.d & 1; this.d >>= 1; this.df = cy; return;
     }
-    if (op === 0xf7) { this._sub(this._read(this.r[this._rx()]), 0); return; }
+    if (op === 0xf7) { this._sub(this.d, this._read(this.r[this._rx()]), 0); return; }
     if (op === 0xf8) { this.d = this._fetch8(); return; }                     // LDI
     if (op === 0xf9) { this.d |= this._fetch8(); return; }                    // ORI
     if (op === 0xfa) { this.d &= this._fetch8(); return; }                    // ANI
     if (op === 0xfb) { this.d ^= this._fetch8(); return; }                    // XRI
     if (op === 0xfc) { this._add(this._fetch8(), 0); return; }                // ADI
-    if (op === 0xfd) { this._sub(this._fetch8(), 0); return; }                // SDI
+    if (op === 0xfd) { this._sub(this._fetch8(), this.d, 0); return; }                // SDI
     if (op === 0xfe) {                                                         // SHL
       const cy = (this.d >> 7) & 1; this.d = (this.d << 1) & 0xff; this.df = cy; return;
     }
-    if (op === 0xff) { this._sub(this._fetch8(), 0); return; }                // SMI
+    if (op === 0xff) { this._sub(this.d, this._fetch8(), 0); return; }                // SMI
     throw new Error(`CDP1802: unsupported opcode ${op.toString(16).padStart(2, '0')}h`);
   }
 
@@ -326,8 +331,9 @@ export class Cdp1802Machine {
     const op = this._fetch8();
     if (op === 0x00) { this.waiting = true; this.cycles += 2; return 2; }
     this._exec(op);
-    this.cycles += 2;
-    return 2;
+    const charged = (op & 0xf0) === 0xc0 ? 3 : 2;
+    this.cycles += charged;
+    return charged;
   }
 
   /** Run up to a cycle budget (bounded per call), stopping on IDL/WAIT. */
