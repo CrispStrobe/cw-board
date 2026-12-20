@@ -108,11 +108,12 @@ locations and port 42h, cuts ALE to show the stale latch disrupts addressing,
 and delivers RST 7.5 and TRAP to vectors 003Ch/0024h (RST 7.5 waits while DI).
 Verified in `test/eng-27-8085.test.mjs`.
 
-**ENG-24** *(CLAIMED 2026-12-20 by OpenCode on `feat/eng-24-cdp1802-elf`;
-landing only)* — CDP1802 ELF fixture: model front-panel LOAD deposits, RUN
-execution, DMA input, EF switches and Q output; verify R0 advances once per
-accepted byte, a deposited program blinks Q, and stalled DMA cannot alter
-memory.
+**ENG-24** *(Implemented 2026-12-20 in `src/cdp1802.js`)* — CDP1802 COSMAC ELF
+machine with LOAD deposits, RUN execution, DMA input, EF1-EF4 switches and Q
+output. Front-panel deposits advance R0 once per accepted byte and are refused
+in RUN, a deposited SEQ/REQ/BR program blinks Q, EF1 steers its branch, and
+ready DMA input stores at R0 while stalled DMA leaves memory and R0 untouched.
+Verified in `test/eng-24-cdp1802-elf.test.mjs`.
 
 **LAND-UI-LANES** *(DONE 2026-12-19, #919 at `78719c94`; cw-circuit-ui
 pinned it in #263)* — merge three engine branches that have no PR and are not on

@@ -285,9 +285,13 @@ complete.
   MC6850 echo and debug stepping work, and a wrong lane or odd word access yields the
   expected fault or missing byte.
 
-- [ ] **ENG-24 · P2 · CDP1802 ELF.** Model LOAD, RUN, DMA input, EF switches and Q.
+- [x] **ENG-24 · P2 · CDP1802 ELF.** Model LOAD, RUN, DMA input, EF switches and Q.
   **Done when** front-panel deposits advance R0 once per accepted byte, the deposited
-  program blinks Q and stalled DMA cannot alter memory.
+  program blinks Q and stalled DMA cannot alter memory. Implemented in
+  `src/cdp1802.js` (`Cdp1802Machine`) and `test/eng-24-cdp1802-elf.test.mjs`: LOAD
+  deposits advance R0 per accepted byte and reject writes in RUN, a deposited
+  SEQ/REQ/BR program blinks Q, EF1 steers BN1 vs SEQ, and ready DMA input stores at R0
+  while a stalled DMA transfer leaves memory and R0 unchanged.
 
 - [ ] **ENG-25 · P3 · Apple-1-style terminal.** Reuse the 6502 and add a
   6820/6821-compatible PIA subset.
