@@ -38,6 +38,7 @@ import { registerBoardICs } from './devices/board-ics.js';
 import { registerTier2Parts } from './devices/tier2-parts.js';
 import { registerTier3Parts } from './devices/tier3-parts.js';
 import { registerBusMemory } from './devices/bus-memory.js';
+import { registerCompactFlash8 } from './devices/compactflash8.js';
 import { registerRetroDips } from './devices/retro-dips.js';
 import { registerMax232 } from './devices/max232.js';
 import { registerResistorNetwork } from './devices/resistor-network.js';
@@ -121,6 +122,7 @@ export function registerAllDevices() {
   registerTier2Parts();
   registerTier3Parts();
   registerBusMemory();
+  registerCompactFlash8();
   registerRetroDips();
   registerMax232();
   registerResistorNetwork();

@@ -182,6 +182,31 @@ const I8284 = [   // DIP-18 (Intel 8284 clock generator — clock glue, not deco
     'csync', 'pclk', 'aen1b', 'rdy1', 'ready', 'rdy2', 'aen2b', 'clk', 'gnd', 'fcb',
     'efi', 'asyncb', 'resb', 'reset', 'osc', 'x2', 'x1', 'vcc',
 ];
+// Classic CPU families (DIP-40 teaching pin surfaces, same terminal order as
+// the bw-parts sidecars). Like the 6502/8086 surfaces these are passive; the
+// i8085/cdp1802/m6809 adapter cores execute instructions and bridge pins.
+const I8085 = [
+    'vss','x1','x2','reset_out','sod','sid','trap','rst75','rst65','rst55',
+    'intr','ready','hold','hlda','clk_out','reset','clk','ale','iom','rdb',
+    'vcc','wrb','a8','a9','a10','a11','a12','a13','a14','a15',
+    'ad7','ad6','ad5','ad4','ad3','ad2','ad1','ad0','nc1','nc2',
+];
+const CDP1802 = [
+    'vss','clk','xtal','clearb','waitb','mrdb','mwrb','tpa','tpb','sc0',
+    'sc1','q','ef1','ef2','ef3','ef4','dma_in','dma_out','intb','runb',
+    'vcc','loadb','nc1','ma0','ma1','ma2','ma3','ma4','ma5','ma6',
+    'ma7','d0','d1','d2','d3','d4','d5','d6','d7','nc2',
+];
+const M6809 = [
+    'vss','clk','resetb','rwb','a0','a1','a2','a3','a4','a5',
+    'a6','a7','a8','a9','a10','a11','a12','a13','a14','a15',
+    'vcc','d0','d1','d2','d3','d4','d5','d6','d7','nc1',
+    'nc2','nc3','nc4','nc5','nc6','nc7','nc8','nc9','nc10','nc11',
+];
+const Z80_CTC = [
+    'vss','csb','a0','a1','d0','d1','d2','d3','d4','d5','d6','d7','iorqb','intb',
+    'vcc','rdb','wrb','m1b','ce0','ce1','nc1','nc2','nc3','nc4','nc5','nc6','nc7','nc8',
+];
 const MC6850 = [   // DIP-24
     'vss', 'rxd', 'rxclk', 'txclk', 'rtsb', 'txd', 'irqb', 'cs0',
     'cs2b', 'cs1', 'rs', 'vcc', 'ctsb', 'dcdb', 'd0', 'd1',
@@ -209,7 +234,8 @@ const NE2000_CARD = [   // NE2000 16-bit ISA card, address/data side modelled he
     'csb', 'a0', 'a1', 'a2', 'a3', 'a4',
     'd0', 'd1', 'd2', 'd3', 'd4', 'd5', 'd6', 'd7',
     'irq', 'vcc', 'gnd',
-
+    // DIP-20 padding, as the circuit-ui sidecar draws it (terminal parity)
+    'nc1', 'nc2', 'nc3',
 ];
 const TMS9918 = [   // DIP-40
     'nc1', 'xtal1', 'xtal2', 'cpuclk', 'intb', 'gromclk', 'comvid', 'd7',
@@ -229,6 +255,9 @@ export function registerRetroDips() {
     registerDevice('z80', dipSurface(Z80, 5.0));
     registerDevice('i8086', dipSurface(I8086_CPU, 5.0));
     registerDevice('i8088', dipSurface(I8086_CPU, 5.0));
+    registerDevice('i8085', dipSurface(I8085, 5.0));
+    registerDevice('cdp1802', dipSurface(CDP1802, 5.0));
+    registerDevice('m6809', dipSurface(M6809, 5.0));
     registerDevice('i8255', dipSurface(I8255, 5.0));
     registerDevice('i8254', dipSurface(I8254, 5.0));
     registerDevice('i8253', dipSurface(I8254, 5.0));   // pin-identical earlier PIT
@@ -240,6 +269,7 @@ export function registerRetroDips() {
     registerDevice('mc6821', dipSurface(MC6821, 5.0));
     registerDevice('adc0809', dipSurface(ADC0809, 5.0));
     registerDevice('dac0832', dipSurface(DAC0832, 5.0));
+    registerDevice('z80_ctc', dipSurface(Z80_CTC, 5.0));
     registerDevice('tms9918', {
         ...dipSurface(TMS9918, 5.0),
         init() {

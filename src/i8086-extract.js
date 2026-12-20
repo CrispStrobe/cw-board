@@ -219,6 +219,10 @@ export function extract8086Machine(circuit) {
 
     for (const p of parts) {
         const memSpec = MEM_SELECT[p.kind];
+        if (memSpec && p.params?.programmerTarget === true) {
+            notes.push(`${p.id}: 28C256 programmer target off the CPU bus — driven through an external PPI port`);
+            continue;
+        }
         if (memSpec) {
             const pins = [];
             for (const t of memSpec.high || []) pins.push({ net: find(key(p.id, t)), want: 1, t });
