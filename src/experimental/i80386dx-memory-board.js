@@ -922,11 +922,11 @@ export function createI80386DXMemoryBoard({
     const driveCPUControl = bindBusOutput(cpuPins, I80386DX_CONTROL_PINS.map(cpuTerminal));
     const readCPUTerminal = cpuPins?.require ?? (pin => circuit.require('cpu', pin));
     const readHLDA = hold ? bindInput('cpu', cpuTerminal('hlda')) : null;
-    const hasSoleDriver = (input, driver) => {
-        if (!compiled) return false;
-        const net = circuit.root(input);
-        return circuit.root(driver) === net &&
-            [...circuit.outputs].every(pin => pin === driver || circuit.root(pin) !== net);
+    const hasSoleDriver = (input, driver, topology = compiled ? circuit : null) => {
+        if (!topology) return false;
+        const net = topology.root(input);
+        return topology.root(driver) === net &&
+            [...topology.outputs].every(pin => pin === driver || topology.root(pin) !== net);
     };
     // The bus master still reads READY# on clock edges that sample it.
     // The board's extra check is needed when wiring can change the level
@@ -1666,12 +1666,24 @@ export function createI80386DXMemoryBoard({
     }
 
     async function createNativeMemoryRegion(wasmBytes) {
-        if (phases || pga || atDMA || dma || pic || nmi || hold || floppy) {
+        if (phases || atDMA || dma || pic || nmi || hold || floppy) {
             throw new CircuitFault('UNSUPPORTED_NATIVE_REGION',
-                'requires an unclocked signal-pin board with ROM, SRAM, and optional COM1 and PIT');
+                'requires an unclocked board with ROM, SRAM, and optional COM1 and PIT');
+        }
+        if (pga) {
+            // The native bus samples the transaction pins. Admit the other
+            // package inputs only if their original fixed drivers still own
+            // those physical nets.
+            for (const [pin, signal] of Object.entries(I80386DX_PGA132)) {
+                const driver = signal === 'vss' ? 'gnd' : signal;
+                if ((signal === 'vcc' || signal === 'vss' || Object.hasOwn(packageInputs, signal)) &&
+                    !hasSoleDriver(`cpu.${pin.toLowerCase()}`, `inputs.${driver}`, circuit)) {
+                    throw new CircuitFault('UNSUPPORTED_NATIVE_REGION', `PGA ${pin} requires its fixed ${signal} driver`);
+                }
+            }
         }
         const regionCircuit = new Circuit({enabled, parts, wires: editedWires, compileEvaluators: compiled});
-        regionCircuit.drive('inputs', {reset: 0, bs16_n: 1, vcc: 1, gnd: 0});
+        regionCircuit.drive('inputs', {...packageInputs, reset: 0, bs16_n: 1, vcc: 1, gnd: 0});
         regionCircuit.drive('control', {ready_n: 1, ram_we_n: 1});
         if (timer) {
             regionCircuit.drive('pit_clock', {clk: 0});
@@ -1682,10 +1694,11 @@ export function createI80386DXMemoryBoard({
             banks: [...memories].map(([id, chip]) => ({id, kind: chip.kind,
                 contents: chip.device.params.contents, readOnly: chip.device.params.readOnly})),
             dxRegion: {
-                drivers: [...ADDRESS, ...DATA, ...I80386DX_CONTROL_PINS].map(pin => `cpu.${cpuTerminal(pin)}`)
+                drivers: [...ADDRESS, ...DATA, ...I80386DX_CONTROL_PINS].map(pin => `cpu.${cpuTerminal(pin).toLowerCase()}`)
                     .concat('inputs.reset', 'control.ready_n', 'control.ram_we_n'),
-                inputs: ['cpu.reset', 'cpu.ready_n', 'cpu.bs16_n', 'control.ads_n', 'control.w_r',
-                    'control.ram_selected', ...DATA.map(pin => `cpu.${pin}`)],
+                inputs: [...['reset', 'ready_n', 'bs16_n'].map(pin => `cpu.${cpuTerminal(pin).toLowerCase()}`),
+                    'control.ads_n', 'control.w_r', 'control.ram_selected',
+                    ...DATA.map(pin => `cpu.${cpuTerminal(pin).toLowerCase()}`)],
                 ...(uart ? {uart: {
                     drivers: DATA.map(pin => `com1.${pin}`),
                     inputs: BYTE_IO_PINS.map(pin => `com1.${pin}`)

@@ -264,6 +264,19 @@ export async function createNativeMemoryCircuit({enabled=false,circuit,banks,was
             if(!Number.isInteger(budget)||budget<1||budget>8192||typeof holdReady!=='boolean')
                 throw new RangeError('386DX memory budget 1..8192 phases and boolean READY hold');
         };
+        const batchResult=code=>{
+            const completed=Array.from({length:batch[0]},(_,i)=>decodeReceipt(receipts.subarray(i*6,(i+1)*6)));
+            try {
+                check(code);
+            } catch(error) {
+                error.completedTransfers=completed;
+                error.phases=batch[1];
+                throw error;
+            }
+            return {phases:batch[1],transfers:completed,...events(),
+                ...(result[5]&&!result[1]?{pendingTransfer:true}:{})};
+        };
+        const transferResult=()=>({phases:result[0],transfer:result[1]?decodeReceipt(receipt):null,...events()});
         dxMethods=Object.freeze({
             resetMemoryBus(){check(e.dx_region_reset());return result[0];},
             ...(dxHasUART?{
@@ -275,31 +288,41 @@ export async function createNativeMemoryCircuit({enabled=false,circuit,banks,was
                 }
             }:{}),
             submitMemory(transfer){check(e.dx_region_submit(...command(transfer)));},
+            ...(typeof e.dx_region_submit_run==='function'?{
+                submitAndRun(transfer,budget,holdReady){
+                    checkBudget(budget,holdReady);
+                    check(e.dx_region_submit_run(...command(transfer),budget,Number(holdReady)));
+                    return transferResult();
+                }
+            }:{}),
             runMemory(budget,{holdReady=false}={}){
                 checkBudget(budget,holdReady);
                 check(e.dx_region_run(budget,Number(holdReady)));
-                return {phases:result[0],transfer:result[1]?decodeReceipt(receipt):null,...events()};
+                return transferResult();
             },
             runIdle(budget){
                 checkBudget(budget,false);
                 check(e.dx_region_idle(budget));
                 return {phases:result[0],...events()};
             },
+            ...(typeof e.dx_region_fetch_code==='function'?{
+                fetchCodeTail(address,count,trace=false){
+                    if(!Number.isInteger(count)||count<2||count>15||
+                        !Number.isInteger(address)||address<0||address>0xffffffff-count+1)
+                        throw new RangeError('native code tail requires 2..15 consecutive bytes');
+                    const code=e.dx_region_fetch_code(address,count);
+                    if(code||trace)return batchResult(code);
+                    const bytes=[];
+                    for(let i=0;i<batch[0];i++)bytes.push(receipts[i*6+5]);
+                    return {phases:batch[1],bytes,...events(),
+                        ...(result[5]&&!result[1]?{pendingTransfer:true}:{})};
+                }
+            }:{}),
             runMemoryBatch(transfers){
                 if(!Array.isArray(transfers)||!transfers.length||transfers.length>1024)
                     throw new RangeError('386DX batch requires 1..1024 independent transfers');
                 for(let i=0;i<transfers.length;i++)commands.set(command(transfers[i]),i*4);
-                const code=e.dx_region_run_batch(transfers.length);
-                const completed=Array.from({length:batch[0]},(_,i)=>decodeReceipt(receipts.subarray(i*6,(i+1)*6)));
-                try {
-                    check(code);
-                } catch(error) {
-                    error.completedTransfers=completed;
-                    error.phases=batch[1];
-                    throw error;
-                }
-                return {phases:batch[1],transfers:completed,...events(),
-                    ...(result[5]&&!result[1]?{pendingTransfer:true}:{})};
+                return batchResult(e.dx_region_run_batch(transfers.length));
             }
         });
     }

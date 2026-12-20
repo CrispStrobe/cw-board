@@ -1307,6 +1307,17 @@ export class I80386DXBootCPU {
         this.#status = 'running';
     }
 
+    #nativeCodeTailCount(remaining) {
+        if (this.#nativePending || !this.#nativeRegion.fetchCodeTail) return 0;
+        // A transfer can need an alignment phase before its four bus phases.
+        const count = Math.min(this.#nextDecodeLength - this.#bytes.length, Math.floor(remaining / 5));
+        if (count < 2) return 0;
+        const offset = this.#cpu.eip + this.#bytes.length;
+        const {base, limit} = this.#cpu.segmentCaches[SEG_CS];
+        if (offset + count - 1 > limit || ((base + offset) >>> 0) > 0xffffffff - count + 1) return 0;
+        return count;
+    }
+
     runNativePhases(budget, {holdReady = false, trace = false} = {}) {
         if (!this.#nativeRegion || this.#status === 'faulted')
             throw new CircuitFault('BUS_UNAVAILABLE', 'initialize a fresh native 386DX execution region');
@@ -1317,14 +1328,44 @@ export class I80386DXBootCPU {
         let event = {};
         try {
             while (this.#status === 'running' && this.#nativePhases - initial < budget) {
+                const remaining = Math.min(budget - (this.#nativePhases - initial), 8192);
+                const tail = holdReady ? 0 : this.#nativeCodeTailCount(remaining);
+                if (tail) {
+                    let batch;
+                    try {
+                        batch = this.#nativeRegion.fetchCodeTail(this.#codeAddress(this.#bytes.length), tail, trace);
+                    } catch (error) {
+                        this.#nativePhases += error.phases ?? 0;
+                        for (const transfer of error.completedTransfers ?? []) this.#acceptReceipt(transfer);
+                        throw error;
+                    }
+                    const {phases, transfers: fetched, bytes, pendingTransfer, ...events} = batch;
+                    this.#nativePhases += phases;
+                    this.#nativePending = Boolean(pendingTransfer);
+                    if (fetched) {
+                        for (const transfer of fetched) {
+                            this.#acceptReceipt(transfer);
+                            transfers.push(transfer);
+                        }
+                    } else {
+                        for (const byte of bytes) this.#acceptByte(byte);
+                    }
+                    if (events.timerEdges || events.serialByte !== undefined) {
+                        event = events;
+                        break;
+                    }
+                    continue;
+                }
+                let result;
                 if (!this.#nativePending) {
                     const request = this.#frame?.transfers[0] ?? this.#nextTransfer();
                     if (request.locked) throw new CircuitFault('UNSUPPORTED_NATIVE_REGION', 'LOCK# requires the complete board scheduler');
-                    this.#nativeRegion.submitMemory(request);
+                    if (this.#nativeRegion.submitAndRun) result = this.#nativeRegion.submitAndRun(request, remaining, holdReady);
+                    else this.#nativeRegion.submitMemory(request);
                     this.#nativePending = true;
                 }
-                const remaining = budget - (this.#nativePhases - initial);
-                const {phases, transfer, ...events} = this.#nativeRegion.runMemory(Math.min(remaining, 8192), {holdReady});
+                const {phases, transfer, ...events} = result ??
+                    this.#nativeRegion.runMemory(remaining, {holdReady});
                 this.#nativePhases += phases;
                 if (transfer) {
                     this.#nativePending = false;

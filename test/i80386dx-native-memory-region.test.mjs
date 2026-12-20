@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {I80386DXBootCPU} from '../src/experimental/i80386dx-boot-cpu.js';
 import {createI80386DXMemoryBoard, createI80386DXBootROM, createI80386DXCOM1EchoROM} from '../src/experimental/i80386dx-memory-board.js';
 
 const wasmBytes = process.env.HARRIS_NET_WASM && new Uint8Array(readFileSync(process.env.HARRIS_NET_WASM));
@@ -32,6 +33,88 @@ regionTest('batched native memory reads the reset ROM and matches the JS board S
         assert.equal(memory.writes, expected.writes);
     }
     await assert.rejects(() => board.createNativeMemoryRegion(wasmBytes), {code: 'UNSUPPORTED_NATIVE_REGION'});
+});
+
+regionTest('native PGA region drives the full SRAM map and fences on the wired PIT', async () => {
+    const options = {enabled: true, cpuPackage: 'pga132', netBackend: 'compiled', sramBytes: 640 * 1024, pit: true};
+    const region = await createI80386DXMemoryBoard(options).createNativeMemoryRegion(wasmBytes);
+    assert.equal(region.resetMemoryBus(), 3);
+    const commands = [
+        {kind: 'memory-write', address: 0x9fffc, width: 4, value: 0x89abcdef},
+        {kind: 'memory-read', address: 0x9fffc, width: 4}
+    ];
+    const result = region.runMemoryBatch(commands);
+    assert.equal(result.phases, 8);
+    assert.equal(result.transfers[1].value, 0x89abcdef);
+    for (const [lane, expected] of [0xef, 0xcd, 0xab, 0x89].entries()) {
+        assert.equal(region.inspectMemory(16 + lane).bytes.at(-1), expected);
+    }
+    const timer = region.runMemoryBatch([{kind: 'io-write', address: 0x43, width: 1, value: 0x14}]);
+    assert.deepEqual(timer.timerEdges, [1]);
+    const rewired = createI80386DXMemoryBoard({
+        ...options,
+        editWires: wires => wires.filter(link => link.to !== 'cpu' || link.toTerminal !== 'A1')
+    });
+    await assert.rejects(() => rewired.createNativeMemoryRegion(wasmBytes),
+        {code: 'UNSUPPORTED_NATIVE_REGION', message: /PGA A1/});
+});
+
+regionTest('fused native submission preserves pending transfers and READY waits', async () => {
+    const region = await createI80386DXMemoryBoard({enabled: true}).createNativeMemoryRegion(wasmBytes);
+    if (!region.submitAndRun) return; // ABI 3 kernels without the optional fused entry still work.
+    region.resetMemoryBus();
+    const request = {kind: 'code-read', address: 0xfffffff0, width: 1};
+    assert.throws(() => region.submitAndRun(request, 0, true), RangeError);
+    assert.deepEqual(region.submitAndRun(request, 4, true), {phases: 4, transfer: null});
+    assert.throws(() => region.submitAndRun(request, 4, false), {code: 'BUS_UNAVAILABLE'});
+    assert.deepEqual(region.runMemory(16), {
+        phases: 2, transfer: {...request, value: createI80386DXBootROM()[0xfff0], waits: 1}
+    });
+});
+
+regionTest('decoded fetch tails match single-byte reads across budgets and timer edges', async () => {
+    const rom = createI80386DXBootROM();
+    rom.set([
+        0xb0, 0x14, 0xe6, 0x43,   // PIT mode 2, low-byte access
+        0xb0, 0x04, 0xe6, 0x40,   // PIT count
+        0xb8, 0x34, 0x12,         // MOV AX,1234h
+        0xa3, 0x00, 0x05,         // MOV [0500h],AX
+        0xeb, 0xf8                // Repeat.
+    ], 0x100);
+    const options = {enabled: true, cpuPackage: 'pga132', netBackend: 'compiled', rom, pit: true};
+    const region = await createI80386DXMemoryBoard(options).createNativeMemoryRegion(wasmBytes);
+    if (!region.fetchCodeTail) return;
+    const scalar = await createI80386DXMemoryBoard(options).createNativeMemoryRegion(wasmBytes);
+    let tails = 0, edges = 0;
+    const batchedCPU = new I80386DXBootCPU({enabled: true});
+    batchedCPU.initializeNativeRegion({...region, fetchCodeTail(address, count, trace) {
+        tails++;
+        return region.fetchCodeTail(address, count, trace);
+    }});
+    const scalarCPU = new I80386DXBootCPU({enabled: true});
+    scalarCPU.initializeNativeRegion({...scalar, fetchCodeTail: undefined});
+    for (let i = 0; i < 80; i++) {
+        const budget = [41, 5, 65][i % 3];
+        const flags = {trace: i % 2 === 0, holdReady: i % 11 === 7};
+        const actual = batchedCPU.runNativePhases(budget, flags);
+        assert.deepEqual(actual, scalarCPU.runNativePhases(budget, flags));
+        edges += actual.timerEdges?.length ?? 0;
+    }
+    assert.ok(tails > 0);
+    assert.ok(edges > 0);
+    assert.deepEqual(region.inspectMemory(0), scalar.inspectMemory(0));
+});
+
+regionTest('a native fetch-tail fault reports only the completed physical fetches', async () => {
+    const region = await createI80386DXMemoryBoard({enabled: true})
+        .createNativeMemoryRegion(wasmBytes);
+    if (!region.fetchCodeTail) return;
+    region.resetMemoryBus();
+    assert.throws(() => region.fetchCodeTail(0xffffe, 3), error => {
+        assert.equal(error.code, 'FLOATING');
+        assert.deepEqual(error.completedTransfers.map(transfer => transfer.address), [0xffffe, 0xfffff]);
+        return true;
+    });
 });
 
 regionTest('native memory resolves edited SRAM wires and faults on a disconnected data pin', async () => {

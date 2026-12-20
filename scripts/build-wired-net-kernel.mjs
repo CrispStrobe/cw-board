@@ -44,8 +44,8 @@ const args=['--target=wasm32','-O3','-nostdlib','-fno-builtin','-Werror','-Wall'
     ...['version','state_ptr','state_bytes','rows_ptr','drives_ptr','receipt_ptr','initialize',
         'fault','available','locked','unlock','submit','begin_inputs','begin','end_inputs',
         'phase_open','second_beat','end','run'].map(name=>`-Wl,--export=dx_bus_${name}`),
-    ...['version','result_ptr','initialize','reset','submit','run','commands_ptr',
-        'receipts_ptr','batch_ptr','run_batch','idle'].map(name=>`-Wl,--export=dx_region_${name}`),
+    ...['version','result_ptr','initialize','reset','submit','submit_run','run','commands_ptr',
+        'receipts_ptr','batch_ptr','run_batch','fetch_code','idle'].map(name=>`-Wl,--export=dx_region_${name}`),
     ...['version','state_ptr','reset','rx','read','write'].map(name=>`-Wl,--export=dx_uart_${name}`),
     ...['version','state_ptr','reset','gate','tick','read','write'].map(name=>`-Wl,--export=dx_pit_${name}`),
     '-Wl,--export-memory',...sources,'-o',output];

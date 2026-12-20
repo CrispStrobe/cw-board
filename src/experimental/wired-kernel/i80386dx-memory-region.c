@@ -8,7 +8,7 @@ extern uint32_t dx_bus_begin(uint32_t,uint32_t);
 extern uint32_t dx_bus_end(uint32_t,uint32_t,uint32_t,uint32_t);
 extern uint32_t dx_bus_end_inputs(uint32_t,uint32_t);
 extern uint32_t dx_bus_second_beat(void), dx_bus_available(void);
-extern uint32_t settle_memory_circuit(const uint32_t*,uint32_t,uint32_t*);
+extern uint32_t settle_memory_circuit_region(const uint32_t*,uint32_t,uint32_t*);
 extern uint32_t settle_owned_context(const uint32_t*);
 extern uint32_t write_owned_driver_tagged(const uint32_t*,uint32_t,uint32_t,uint32_t);
 
@@ -95,7 +95,7 @@ static uint32_t settle_nets(void) {
 
 static uint32_t settle_banks(void) {
     uint32_t fault[4];
-    const uint32_t code=settle_memory_circuit(context,8,fault);
+    const uint32_t code=settle_memory_circuit_region(context,8,fault);
     return code?fail(REGION_BANK,fault[1]):0;
 }
 
@@ -339,6 +339,14 @@ uint32_t dx_region_run(uint32_t budget,uint32_t hold_ready) {
     return 0;
 }
 
+/* Start a transfer and step the physical region across one host boundary. */
+uint32_t dx_region_submit_run(uint32_t kind, uint32_t address, uint32_t width,
+                              uint32_t value, uint32_t budget, uint32_t hold_ready) {
+    if(!budget||budget>8192)return REGION_BUS;
+    const uint32_t error=dx_region_submit(kind,address,width,value);
+    return error?error:dx_region_run(budget,hold_ready);
+}
+
 uint32_t dx_region_idle(uint32_t budget) {
     for(uint32_t i=0;i<7;i++)result[i]=0;
     if(!context||faulted||submitted||!budget||budget>8192)return fail(REGION_BUS,0);
@@ -377,4 +385,18 @@ uint32_t dx_region_run_batch(uint32_t count) {
         if(result[4]||result[5])break;
     }
     return 0;
+}
+
+/* Fetch bytes whose count the interpreter has already decoded. The batch
+ * still executes one physical code-read transaction for each byte. */
+uint32_t dx_region_fetch_code(uint32_t address, uint32_t count) {
+    if(count<2||count>15||address>UINT32_MAX-(count-1))return REGION_BUS;
+    for(uint32_t i=0;i<count;i++){
+        uint32_t *command=&commands[i*COMMAND_WORDS];
+        command[0]=1; /* code-read */
+        command[1]=address+i;
+        command[2]=1;
+        command[3]=0;
+    }
+    return dx_region_run_batch(count);
 }

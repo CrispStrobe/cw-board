@@ -1,3 +1,4 @@
+import {prepareFreeDOSShellImage} from './lib/freedos-shell-image.mjs';
 import {chsToLba, resolveGeometry} from '../src/upd765.js';
 import assert from 'node:assert/strict';
 import {constants, copyFileSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync} from 'node:fs';
@@ -96,6 +97,7 @@ if (!process.argv.includes('--experimental')) {
     const floppyBIOSWrite = process.argv.includes('--floppy-bios-write');
     const imageOptions = process.argv.filter(arg => arg === '--floppy-image' || arg.startsWith('--floppy-image='));
     const imagePath = imageOptions[0]?.slice('--floppy-image='.length);
+    const freedosShell = process.argv.includes('--freedos-shell');
     const saveOptions = process.argv.filter(arg => arg === '--save-floppy' || arg.startsWith('--save-floppy='));
     const saveFloppy = saveOptions[0]?.slice('--save-floppy='.length);
     const checkpointOutput = process.argv.filter(arg => arg === '--save-checkpoint' || arg.startsWith('--save-checkpoint='));
@@ -127,7 +129,7 @@ if (!process.argv.includes('--experimental')) {
         after: markerOptions[index]?.slice('--serial-after='.length) ?? ''
     }));
     const memoryOptions = process.argv.filter(arg => arg === '--ram-kib' || arg.startsWith('--ram-kib='));
-    const ramKiB = memoryOptions.length ? Number(memoryOptions[0].slice('--ram-kib='.length)) : 256;
+    const ramKiB = memoryOptions.length ? Number(memoryOptions[0].slice('--ram-kib='.length)) : freedosShell ? 640 : 256;
     const atDMA16 = wordOptions.length > 0;
     const channel = atDMA16 && wordOptions[0] !== '--at-dma16' ? Number(wordOptions[0].slice('--at-dma16='.length)) : 5;
     const modeOptions = process.argv.filter(arg => arg === '--dma-mode' || arg.startsWith('--dma-mode='));
@@ -138,6 +140,9 @@ if (!process.argv.includes('--experimental')) {
         process.exitCode = 1;
     } else if (imageOptions.length > 1 || (imageOptions.length && !imagePath)) {
         console.error('Use --floppy-image=path to boot one raw diskette image.');
+        process.exitCode = 1;
+    } else if (freedosShell && !imagePath) {
+        console.error('Use --freedos-shell with the original FreeDOS 1.4 --floppy-image.');
         process.exitCode = 1;
     } else if (saveOptions.length && (!imagePath || saveOptions.length > 1 || !saveFloppy)) {
         console.error('Use one --save-floppy=path with --floppy-image.');
@@ -156,8 +161,8 @@ if (!process.argv.includes('--experimental')) {
     } else if (nativePITOptions.length && (!imagePath || nativePITOptions.length > 1 || !nativePITPath)) {
         console.error('Use --native-pit=kernel.wasm with --floppy-image.');
         process.exitCode = 1;
-    } else if (nativeRegionOptions.length && (!com1 || cpuPackage !== 'signals' || nativeRegionOptions.length > 1 || !nativeRegionPath)) {
-        console.error('Use --native-region=kernel.wasm with the signal-pin --com1 ROM.');
+    } else if (nativeRegionOptions.length && (!com1 || nativeRegionOptions.length > 1 || !nativeRegionPath)) {
+        console.error('Use --native-region=kernel.wasm with the --com1 ROM.');
         process.exitCode = 1;
     } else if (terminal && (!imagePath || serialOptions.length || markerOptions.length || untilOptions.length)) {
         console.error('Use --terminal with --floppy-image for live input. Use scripted serial options in a separate run.');
@@ -202,7 +207,7 @@ if (!process.argv.includes('--experimental')) {
         runFloppyStage2(netBackend, cpuPackage, floppyInt13 || floppyTrack || floppySeek, floppyTrack, floppySeek);
     }
     else if (imagePath) await runFloppyImage(netBackend, cpuPackage, imagePath, {
-        phaseBudget, ramKiB, timing, serialReplies, serialUntil, serialMatch, saveFloppy, progressPhases,
+        phaseBudget, ramKiB, timing, serialReplies, serialUntil, serialMatch, saveFloppy, progressPhases, freedosShell,
         saveCheckpoint, resumeCheckpoint, nativeBusPath, nativeUARTPath, nativePITPath, terminal, terminalBudget: budgetOptions.length ? phaseBudget : Infinity
     });
     else if (floppyWrite || floppyBIOSWrite) runFloppyWrite(netBackend, cpuPackage, floppyBIOSWrite);
@@ -264,7 +269,7 @@ async function runFloppyTerminal(board, initial, budget, replay, capture) {
 }
 
 async function runFloppyImage(netBackend, cpuPackage, path, {
-    phaseBudget, ramKiB, timing, serialReplies, serialUntil, serialMatch, saveFloppy, progressPhases,
+    phaseBudget, ramKiB, timing, serialReplies, serialUntil, serialMatch, saveFloppy, progressPhases, freedosShell,
     saveCheckpoint, resumeCheckpoint, nativeBusPath, nativeUARTPath, nativePITPath, terminal, terminalBudget
 }) {
     const startup = timing ? performance.now() : 0;
@@ -275,6 +280,7 @@ async function runFloppyImage(netBackend, cpuPackage, path, {
         floppyGeometry = resolveGeometry(undefined, info.size);
         floppyImage = Uint8Array.from(readFileSync(path));
         if (floppyImage.length !== info.size) throw new Error('diskette size changed while reading');
+        if (freedosShell) floppyImage = prepareFreeDOSShellImage(floppyImage);
     } catch (error) {
         console.error(`Could not read the raw diskette image: ${error.message}`);
         process.exitCode = 1;

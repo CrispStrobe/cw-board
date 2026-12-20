@@ -3,8 +3,12 @@ import {readFileSync} from 'node:fs';
 import {assembleRaw} from '../src/i8086-asm.js';
 import {createI80386DXMemoryBoard, createI80386DXBootROM} from '../src/experimental/i80386dx-memory-board.js';
 
-if (process.argv.length !== 3) throw new Error('Usage: node scripts/bench-i80386dx-wired-region.mjs kernel.wasm');
-const wasmBytes = new Uint8Array(readFileSync(process.argv[2]));
+const [kernelPath, packageFlag, ...extra] = process.argv.slice(2);
+if (!kernelPath || (packageFlag !== undefined && packageFlag !== '--pga') || extra.length) {
+    throw new Error('Usage: node scripts/bench-i80386dx-wired-region.mjs kernel.wasm [--pga]');
+}
+const pga = packageFlag === '--pga';
+const wasmBytes = new Uint8Array(readFileSync(kernelPath));
 const rom = createI80386DXBootROM();
 rom.set(assembleRaw(`
     mov ax,01234h
@@ -17,7 +21,10 @@ again:
 `, 0x100), 0x100);
 
 async function run(hybrid, phases) {
-    const recipe = createI80386DXMemoryBoard({enabled: true, netBackend: 'compiled', rom});
+    const recipe = createI80386DXMemoryBoard({
+        enabled: true, netBackend: 'compiled', rom,
+        ...(pga ? {cpuPackage: 'pga132', sramBytes: 640 * 1024} : {})
+    });
     const board = hybrid ? await recipe.createNativeExecution(wasmBytes) : recipe;
     if (!hybrid) {
         board.stepPhase({reset: true});
@@ -27,7 +34,7 @@ async function run(hybrid, phases) {
     const snapshot = board.runPhases(phases);
     const wallMs = performance.now() - start;
     const {user, system} = process.cpuUsage(cpuStart);
-    const memory = Array.from({length: 4}, (_, lane) => {
+    const memory = Array.from({length: pga ? 20 : 4}, (_, lane) => {
         const {bytes, writes, cycle, pending} = board.inspectMemory(hybrid ? lane : `ram${lane}`);
         return {bytes, writes, cycle, pending};
     });
@@ -35,7 +42,7 @@ async function run(hybrid, phases) {
         state: {cpu: snapshot.cpu, phases: snapshot.totalPhases ?? snapshot.phases, memory}};
 }
 
-const phases = 524288;
+const phases = pga ? 1048576 : 524288;
 await run(false, 65536);
 await run(true, 65536);
 for (const nativeFirst of [false, true, false]) {

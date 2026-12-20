@@ -94,7 +94,7 @@ u32 memory_circuit_version(void){return 4;}
 /* fault: category (1 combinational,2 memory,3 limit,4 mapping),code,bank,pin.
  * Per-pass commit matches JS: a later settle failure does not roll back a
  * successfully committed earlier memory pass. A peer preflight failure does. */
-u32 settle_memory_circuit(const u32 *c,u32 passes,u32 *fault) {
+static u32 settle_memory(const u32 *c,u32 passes,u32 *fault,u32 region) {
     if(!passes||passes>1024){fault[0]=3;fault[1]=1;return 3;}
     if(c[31]&&admitted_memory_context!=c){fault[0]=4;fault[1]=10;return 4;}
     const u32 banks=c[18],*input_nets=U32(29),*output_ids=U32(30);
@@ -174,8 +174,15 @@ u32 settle_memory_circuit(const u32 *c,u32 passes,u32 *fault) {
         STAGE_ADD(STAGE_MEMORY_WRITER_PUBLICATIONS,publications);
         #endif
         #endif
+        const u32 unchanged=producer_work[PRODUCER_COUNT+PRODUCER_MEMORY_BANK]==prior_driver_changes;
+        /* The region owns the phase and its driver writes. With no new
+         * memory drive, the just-settled graph has no post-memory work. */
+        if(region&&unchanged){
+            if(!changed){fault[0]=0;return 0;}
+            continue;
+        }
         memory_pass_work[6]++;
-        if(producer_work[PRODUCER_COUNT+PRODUCER_MEMORY_BANK]==prior_driver_changes)memory_pass_work[7]++;
+        if(unchanged)memory_pass_work[7]++;
         #ifdef NATIVE_STAGE_PROFILE_NAMING
         result=post_memory_settle(c);
         #else
@@ -188,4 +195,12 @@ u32 settle_memory_circuit(const u32 *c,u32 passes,u32 *fault) {
         if(!changed){fault[0]=0;return 0;}
     }
     fault[0]=3;fault[1]=2;return 3;
+}
+
+u32 settle_memory_circuit(const u32 *c,u32 passes,u32 *fault) {
+    return settle_memory(c,passes,fault,0);
+}
+
+u32 settle_memory_circuit_region(const u32 *c,u32 passes,u32 *fault) {
+    return settle_memory(c,passes,fault,1);
 }

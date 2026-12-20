@@ -922,6 +922,18 @@ node scripts/run-i80386dx-memory-board.mjs --experimental --pga --compiled \
   --save-checkpoint=/path/to/shell.chk
 ```
 
+Pass `--freedos-shell` to boot straight to the shell from the original
+release image. The launcher verifies the original image, prepares the
+shell copy in memory, and defaults to 640 KiB of SRAM. Use the same flag
+and original image when resuming a checkpoint created this way.
+
+```sh
+node scripts/run-i80386dx-memory-board.mjs --experimental --pga --compiled \
+  --floppy-image=/path/to/144m/x86BOOT.img --freedos-shell --terminal \
+  --save-checkpoint=/path/to/shell.chk
+```
+
+The compiled JavaScript devices are the default for the full floppy board.
 Resume `shell.chk` with that copy of the floppy. `timing.startupMilliseconds`
 reports file I/O and board setup. Execution timing begins at the
 restored phase.
@@ -986,8 +998,9 @@ READY# level gates further sampling, so a high READY# stalls the transfer
 without sampling BS16# or the data bus.
 
 For independent transfers, `board.createNativeMemoryRegion(wasmBytes)`
-admits a fresh signal-pin board with ROM, SRAM, COM1 and the wired
-8254 timer. COM1 and the timer are optional. After `resetMemoryBus()`,
+admits a fresh signal-pin or PGA132 board with ROM, up to 640 KiB of
+SRAM, and optional COM1 and 8254 timer. PGA power and other fixed
+package inputs must retain their original sole drivers. After `resetMemoryBus()`,
 use `submitMemory(transfer)` and `runMemory(phases, {holdReady})`
 to drive the physical pins through a wait. `runIdle(phases)` advances
 the clock while the host has no transfer to submit.
@@ -1000,7 +1013,11 @@ remaining requests. Otherwise resume with the requests after the
 last receipt. The region uses the actual net map, including edited
 wires. `board.createNativeExecution(wasmBytes)` connects the existing
 CPU interpreter to those physical transactions. This hybrid runs the
-signal-pin COM1 ROM from the CLI.
+COM1 ROM from the CLI with signal pins or `--pga`. A rebuilt kernel
+batches the remaining byte reads of an already decoded instruction.
+Each fetch still clocks the physical bus, and a PIT edge can suspend
+the batch with a pending transfer. The populated floppy board uses the
+JavaScript phase scheduler for PIC interrupts and DMA.
 
 ```sh
 printf 'Wired COM1\r\n' | node scripts/run-i80386dx-memory-board.mjs \
