@@ -928,6 +928,10 @@ export function createI80386DXMemoryBoard({
         return topology.root(driver) === net &&
             [...topology.outputs].every(pin => pin === driver || topology.root(pin) !== net);
     };
+    const hasOnlyTerminals = (driver, allowed) => {
+        const net = circuit.root(driver);
+        return [...circuit.parent.keys()].every(pin => circuit.root(pin) !== net || allowed.includes(pin));
+    };
     // The bus master still reads READY# on clock edges that sample it.
     // The board's extra check is needed when wiring can change the level
     // driven by the controller.
@@ -937,6 +941,12 @@ export function createI80386DXMemoryBoard({
     const readCPUSize = bindInput('cpu', cpuTerminal('bs16_n'));
     const readDMAReady = dma && !hasSoleDriver('dma.ready_n', 'control.ready_n') ?
         bindInput('dma', 'ready_n') : null;
+    // On the stock net only the bus masters consume READY#, at closing
+    // edges after memory settlement. An extra wired consumer can observe
+    // the release earlier, so retain the original settle for that net.
+    const deferReadyRelease = !readCPUReady && !readDMAReady && hasOnlyTerminals('control.ready_n', [
+        'control.ready_n', `cpu.${cpuReadyPin.toLowerCase()}`, ...(dma ? ['dma.ready_n'] : [])
+    ]);
     const readDMASize = dma ? bindInput('dma', 'bs16_n') : null;
     const readWrite = bindInput('control', 'w_r');
     const readPOSTSelect = bindInput('control', 'post_selected');
@@ -952,6 +962,10 @@ export function createI80386DXMemoryBoard({
     // checkpoint replay. With a sole driver the published level cannot differ.
     const readTimerClock = timer && !hasSoleDriver('pit.clk0', 'pit_clock.clk') ?
         bindInput('pit', 'clk0') : null;
+    // A dedicated CLK0 net has no consumer other than the timer using
+    // the divider level below. Publish it with the next circuit settle.
+    const deferTimerClock = compiled && timer && !readTimerClock &&
+        hasOnlyTerminals('pit_clock.clk', ['pit_clock.clk', 'pit.clk0']);
     const readTimerGate = timer ? bindInput('pit', 'gate0') : null;
     const fixedTimerGate = timer && hasSoleDriver('pit.gate0', 'inputs.vcc');
     const sharedPeripheralReset = timer && controller &&
@@ -1229,7 +1243,7 @@ export function createI80386DXMemoryBoard({
             // READY# stays high between acknowledgements. On the first
             // phase (including after replay), re-establish the idle level.
             if (releaseReady) {
-                inputsChanged = driveReady(1) || inputsChanged;
+                inputsChanged = (driveReady(1) && !deferReadyRelease) || inputsChanged;
                 releaseReady = false;
             }
             // A completed write pulse releases WE# before leaving this
@@ -1316,7 +1330,7 @@ export function createI80386DXMemoryBoard({
                 timerPhases = timerReset ? 0 : (timerPhases + 1) % (2 * PIT_CLOCK_HALF_PERIOD);
                 const clockLevel = Number(timerPhases >= PIT_CLOCK_HALF_PERIOD);
                 if (clockLevel !== drivenTimerClock) {
-                    if (driveTimerClock(clockLevel)) circuit.settle();
+                    if (driveTimerClock(clockLevel) && !deferTimerClock) circuit.settle();
                     drivenTimerClock = clockLevel;
                 }
                 const clock = readTimerClock ? readTimerClock() : clockLevel;

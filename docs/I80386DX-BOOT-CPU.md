@@ -1130,6 +1130,10 @@ driver updates on divider edges. The compiled timer uses that divider
 level when it is the sole CLK0 driver and caches GATE0 when wired solely
 to VCC. When the PIT and PIC share the board's reset driver, they reuse
 one resolved sample. Other wiring uses the individual pin checks.
+When READY# connects only to its controller and the bus masters, its
+release settles with the next circuit update, before the next closing
+edge. CLK0 likewise settles with the next update when wired solely to
+the PIT. Extra consumers retain their original settling boundary.
 
 When byte peripherals share physical address and lane-select nets, the
 compiled board looks up their fixed port map using the resolved pins.

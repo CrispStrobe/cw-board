@@ -96,6 +96,24 @@ test('compiled board checks an open, rewired or contended READY# before an ackno
     }
 });
 
+test('extra PIC consumers see READY# release and CLK0 at their original sample boundary', () => {
+    for (const [part, pin] of [['control', 'ready_n'], ['pit_clock', 'clk']]) {
+        const board = boot({
+            netBackend: 'compiled', pit: true, pic: true,
+            editWires: wires => wires.map(link => link.to === 'pic' && link.toTerminal === 'ir1' ?
+                {...link, from: part, fromTerminal: pin} : link)
+        });
+        let acknowledgements = 0;
+        for (let phase = 0; phase < 48; phase++) {
+            if (board.stepPhase()) acknowledgements++;
+            const {pic, pit} = board.snapshot();
+            // The PIC runs before READY# is asserted for the closing edge.
+            assert.equal((pic.inputs >>> 1) & 1, pin === 'ready_n' ? 1 : pit.clock);
+        }
+        assert.ok(acknowledgements > 0);
+    }
+});
+
 test('a halted batch returns on a wired NMI even when ordinary bus stops are disabled', () => {
     const board = boot({netBackend: 'compiled', rom: createI80386DXNMIROM(), nmi: true});
     const halted = board.runPhases(240);
