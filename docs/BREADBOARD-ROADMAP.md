@@ -298,10 +298,15 @@ complete.
   **Done when** independent indexed-address, stack and IRQ/FIRQ vectors pass, the monitor
   echoes a byte and a broken vector prevents startup.
 
-- [ ] **ENG-27 · P3 · 8085.** Latch the multiplexed low address on ALE and qualify memory
+- [x] **ENG-27 · P3 · 8085.** Latch the multiplexed low address on ALE and qualify memory
   and I/O strobes.
   **Done when** a program writes distinct locations and a port, loss of ALE disrupts
-  addressing and a selected interrupt reaches its vector.
+  addressing and a selected interrupt reaches its vector. Implemented in
+  `src/i8085.js` (`I8085Machine`, `Latch373`) and `test/eng-27-8085.test.mjs`: every
+  cycle puts the low address byte on AD0-AD7 and latches it on ALE, memory and I/O
+  writes are trace-qualified separately, a program writes 2000h/2001h and port 42h,
+  cutting ALE holds the latch stale and disrupts addressing, and RST 7.5/TRAP reach
+  vectors 003Ch/0024h (with maskable RST 7.5 waiting while DI).
 
 - [ ] **ENG-28 · P3 · 65C816.** Extend the 65xx bus with bank capture and width state.
   **Done when** reset in emulation mode, native width changes, cross-bank accesses and a
