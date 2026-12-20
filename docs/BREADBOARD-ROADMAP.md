@@ -246,12 +246,17 @@ complete.
   when IRQ0 is masked or the wire is cut, and compares the logical I/O hook with the
   independent 8088 bus trace.
 
-- [ ] **ENG-20 · P2 · Sampling card.** After ENG-01, connect the existing ADC0809 and
+- [x] **ENG-20 · P2 · Sampling card.** After ENG-01, connect the existing ADC0809 and
   DAC0832 register models to drawn selects and solved board voltages.
   **Done when** two channels produce distinct codes, end-of-conversion changes at the
   modeled deadline, staged DAC data waits for transfer and an analogue loopback matches
   the stated quantization tolerance. Disconnect the reference or transfer line as
-  controls.
+  controls. Implemented in `test/eng-20-sampling-card.test.mjs` with
+  `src/i8086-extract.js` selecting drawn ADC0809/DAC0832 cards (including the XFER
+  connection), `src/i8086-adapter.js` feeding solved board channel/reference voltages,
+  and `src/devices/retro-dips.js` pin surfaces for the two converters. BoardImpl
+  solves the divider/reference/loopback nets; a cut reference collapses the two
+  codes and a cut XFER line leaves staged DAC data waiting.
 
 - [ ] **ENG-21 · P2 · Offline Ethernet.** After ENG-03, expose an extracted NE2000 card on
   each of two PCs using the existing [LAN](../src/net/lan.js).

@@ -75,6 +75,16 @@ acknowledges the PIC with EOI and resumes, suppresses toggles when IRQ0 is
 masked or the wire is cut, and records logical I/O and ALE-latched bus timing
 independently.
 
+**ENG-20** *(Implemented 2026-12-20 in `test/eng-20-sampling-card.test.mjs`)* —
+sampling card fixture: extracts drawn 74HC138-selected ADC0809 and DAC0832
+windows (ADC ALE/START/OE strobes, DAC /CS and XFER connectivity), feeds solved
+BoardImpl divider/reference voltages into the ADC channels and DAC reference
+through the 8086 adapter, and proves two channels produce distinct codes, EOC
+changes exactly at the modelled conversion deadline, staged DAC data waits for
+XFER, and the DAC->ADC loopback matches within one LSB. Cut-reference and
+cut-XFER controls collapse the channel distinction and hold staged data
+respectively.
+
 **LAND-UI-LANES** *(DONE 2026-12-19, #919 at `78719c94`; cw-circuit-ui
 pinned it in #263)* — merge three engine branches that have no PR and are not on
 master, in ONE landing PR, so cw-circuit-ui can repin and land their UI
