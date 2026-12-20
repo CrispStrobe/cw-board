@@ -847,7 +847,7 @@ export class I8086Machine {
             } else if (c.kind === 'adc0809') {
                 chip = new ADC0809(config.clockHz, {vref: c.vref, adcClockHz: c.adcClockHz});
             } else if (c.kind === 'dac0832') {
-                chip = new DAC0832({vref: c.vref});
+                chip = new DAC0832({vref: c.vref, transfer: c.transfer});
             } else if (c.kind === 'cga') {
                 chip = new CGACard(config.clockHz, {
                     onVSync: () => { if (this.hooks.onVSync) this.hooks.onVSync(); },

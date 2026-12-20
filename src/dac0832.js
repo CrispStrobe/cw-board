@@ -72,6 +72,9 @@ export class DAC0832 {
      */
     constructor(opts = {}) {
         this.vref = Number.isFinite(opts.vref) ? opts.vref : 5.0;
+        /** False when a drawn card left XFER floating: the second latch never
+         *  opens, so staged data waits without ever reaching the ladder. */
+        this.transferEnabled = opts.transfer !== false;
         this.reset();
     }
 
@@ -91,9 +94,11 @@ export class DAC0832 {
     write(reg, val = 0) {
         const byte = val & 0xff;
         switch (reg & 3) {
-            case 0: this.input = byte; this.dac = byte; break;   // single-buffered
+            // Single-buffered write still goes through the DAC latch; with
+            // XFER cut it loads the input register only.
+            case 0: this.input = byte; if (this.transferEnabled) this.dac = byte; break;
             case 1: this.input = byte; break;                    // staged only
-            case 2: this.dac = this.input; break;                // XFER strobe
+            case 2: if (this.transferEnabled) this.dac = this.input; break;   // XFER strobe
             default: break;                                       // 313h: not a strobe
         }
     }
@@ -118,12 +123,16 @@ export class DAC0832 {
      */
     volts() { return (this.dac & 0xff) * this.vref / STEPS; }
 
-    getState() { return { input: this.input, dac: this.dac, vref: this.vref }; }
+    getState() {
+        return { input: this.input, dac: this.dac, vref: this.vref,
+            transferEnabled: this.transferEnabled };
+    }
 
     setState(s) {
         this.input = s.input | 0;
         this.dac = s.dac | 0;
         if (Number.isFinite(s.vref)) this.vref = s.vref;
+        if (typeof s.transferEnabled === 'boolean') this.transferEnabled = s.transferEnabled;
     }
 }
 
