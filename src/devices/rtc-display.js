@@ -272,6 +272,35 @@ export function registerRtcDisplay() {
             state._clk = clk; state._cs = cs;
             return changed;
         },
+
+        // Boundary B setDeviceControl (spec-updates/set-device-control.md): the
+        // devices extension's "show image" sends a 64-character led8x8 string,
+        // row-major, one brightness digit 0-9 per LED. It is written as the
+        // registers a sketch would write: rows into digits[] (bit c = column c,
+        // the bit the renderer reads), no-decode, all eight rows scanned, display
+        // on, and the brightest digit as the global intensity (the chip has one
+        // intensity for the whole matrix). Anything else is refused.
+        control(part, state, verb, value) {
+            if (verb !== 'image') return false;
+            const s = String(value ?? '');
+            if (!/^[0-9]{64}$/.test(s)) return false;
+            let peak = 0;
+            for (let row = 0; row < 8; row++) {
+                let bits = 0;
+                for (let col = 0; col < 8; col++) {
+                    const level = s.charCodeAt(row * 8 + col) - 48;
+                    if (level > 0) bits |= 1 << col;
+                    if (level > peak) peak = level;
+                }
+                state.digits[row] = bits;
+            }
+            state.decodeMode = 0;
+            state.scanLimit = 7;
+            state.shutdown = false;
+            state.displayTest = false;
+            state.intensity = Math.round(peak * 15 / 9);
+            return true;
+        },
     });
 }
 
