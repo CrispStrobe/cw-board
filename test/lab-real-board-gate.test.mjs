@@ -13,6 +13,7 @@ import { BoardImpl } from '../src/board.js';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const REQUIRED = {
   'LAB-16': { factory: 'createLab16PacketRadioBench', kinds: ['nrf24l01', 'mcu'] },
+  'LAB-19': { factory: 'createLab19CompactFlashBench', kinds: ['compactflash8', 'mcu'] },
   'LAB-25': { factory: 'createLab25FirstOrderBench', kinds: ['opamp', 'resistor', 'capacitor'] },
   'LAB-26': { factory: 'createLab26HarmonicOscillatorBench', kinds: ['opamp', 'resistor', 'capacitor'] },
   'LAB-28': { factory: 'createLab28MotorSpeedBench', kinds: ['dc_motor_encoder', 'h_bridge', 'switch', 'resistor', 'mcu'] },
@@ -44,6 +45,7 @@ test('LAB gate: real-board factories are exported and each builds a loadable Boa
     }
   }
   assert.equal(index.REAL_LAB_BENCHES['LAB-16'].hardware.includes('air.js'), true);
+  assert.equal(index.REAL_LAB_BENCHES['LAB-19'].hardware.includes('compactflash8'), true);
   assert.equal(index.REAL_LAB_BENCHES['LAB-29'].hardware.includes('ThermalPlant'), true);
 });
 

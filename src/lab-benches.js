@@ -27,6 +27,7 @@ import { registerAllDevices } from './register-all.js';
 import { resetAir } from './air.js';
 import { ThermalPlant } from './devices/thermal-plant.js';
 import { PidController } from './pid-controller.js';
+import { CompactFlash8, CF_COMMAND, CF_ERROR, CF_PORT, CF_SECTOR_BYTES, CF_STATUS } from './compactflash.js';
 
 let devicesReady = false;
 function ensureDevices() {
@@ -387,6 +388,178 @@ export function createLab16PacketRadioBench({
     readPayload,
     receivePayload,
     dispose,
+  };
+}
+
+// ─── LAB-19: real 8-bit CompactFlash card on a BoardImpl bus ──────────────
+
+/**
+ * LAB-19 real circuit bench: an MCU bit-banging an 8-bit CompactFlash card's
+ * task-file pins on a BoardImpl. Every register access goes through the
+ * drawn /CS, /RD, /WE, A0-A2 and D0-D7 nets; the compactflash8 device model
+ * runs the shared CompactFlash8 sector/LBA/media state machine.
+ */
+export function createLab19CompactFlashBench({
+  railVolts = 5.0,
+  sectors = 8,
+  image = null,
+  present = true,
+} = {}) {
+  ensureDevices();
+  finite('railVolts', railVolts, { positive: true });
+  if (!Number.isInteger(sectors) || sectors < 1 || sectors > 0x10000) {
+    throw new RangeError('sectors must be an integer 1..65536');
+  }
+  if (image !== null && image !== undefined) {
+    if (!(image instanceof Uint8Array) && !Array.isArray(image)) {
+      throw new TypeError('image must be a byte array or null');
+    }
+  }
+  const mcuTerms = ['CS', 'RD', 'WR', 'A0', 'A1', 'A2', ...Array.from({ length: 8 }, (_, i) => `D${i}`)];
+  const cfTerms = ['vcc', 'vss', 'csb', 'rdb', 'wrb', 'a0', 'a1', 'a2', ...Array.from({ length: 8 }, (_, i) => `d${i}`)];
+  const parts = [
+    { id: 'VCC', kind: 'vcc', params: {}, terminals: ['vcc'] },
+    { id: 'GND', kind: 'gnd', params: {}, terminals: ['gnd'] },
+    { id: 'MCU', kind: 'mcu', params: {}, terminals: mcuTerms },
+    { id: 'CF', kind: 'compactflash8', params: { sectors, present, ...(image !== null ? { image } : {}) }, terminals: cfTerms },
+  ];
+  const nets = [
+    net('vcc', ['VCC', 'vcc'], ['CF', 'vcc']),
+    net('gnd', ['GND', 'gnd'], ['CF', 'vss']),
+    net('cs', ['MCU', 'CS'], ['CF', 'csb']),
+    net('rd', ['MCU', 'RD'], ['CF', 'rdb']),
+    net('wr', ['MCU', 'WR'], ['CF', 'wrb']),
+  ];
+  for (let i = 0; i < 3; i++) nets.push(net(`addr${i}`, ['MCU', `A${i}`], ['CF', `a${i}`]));
+  for (let i = 0; i < 8; i++) nets.push(net(`data${i}`, ['MCU', `D${i}`], ['CF', `d${i}`]));
+
+  const circuit = circuitOf(railVolts, parts, nets);
+  const board = boardFromCircuit(circuit);
+  board.setPower(true);
+  let now = board.timeNs;
+  const tick = () => { now += 2000n; board.advanceTo(now); };
+  const pin = (name, high) => board.setPin(name, 'pushpull', !!high);
+  const setAddr = reg => {
+    for (let i = 0; i < 3; i++) pin(`A${i}`, (reg >> i) & 1);
+  };
+  const driveData = value => {
+    for (let i = 0; i < 8; i++) pin(`D${i}`, (value >> i) & 1);
+  };
+  const releaseData = () => {
+    for (let i = 0; i < 8; i++) board.setPin(`D${i}`, 'input', false);
+  };
+  pin('CS', true);
+  pin('RD', true);
+  pin('WR', true);
+  setAddr(0);
+  releaseData();
+  tick();
+
+  const card = () => board.getDeviceState('CF').card;
+
+  const readPort = port => {
+    if (!Number.isInteger(port) || port < 0 || port > 7) throw new RangeError('CompactFlash register must be 0..7');
+    setAddr(port);
+    releaseData();
+    tick();
+    pin('CS', false);
+    pin('RD', false);
+    tick();
+    tick();
+    let value = 0;
+    for (let i = 0; i < 8; i++) {
+      if (board.nodeVoltage(`data${i}`) > railVolts / 2) value |= 1 << i;
+    }
+    pin('RD', true);
+    pin('CS', true);
+    tick();
+    return value;
+  };
+
+  const writePort = (port, value) => {
+    if (!Number.isInteger(port) || port < 0 || port > 7) throw new RangeError('CompactFlash register must be 0..7');
+    requireByte(value, 'CompactFlash data');
+    setAddr(port);
+    driveData(value);
+    tick();
+    pin('CS', false);
+    pin('WR', false);
+    tick();
+    pin('WR', true);
+    pin('CS', true);
+    tick();
+    releaseData();
+    tick();
+  };
+
+  const setLba = lba => {
+    if (!Number.isInteger(lba) || lba < 0 || lba > 0xffffff) throw new RangeError('LBA must be 0..0xffffff');
+    writePort(CF_PORT.LBA0, lba & 0xff);
+    writePort(CF_PORT.LBA1, (lba >> 8) & 0xff);
+    writePort(CF_PORT.LBA2, (lba >> 16) & 0xff);
+  };
+
+  const command = cmd => {
+    writePort(CF_PORT.STATUS_COMMAND, cmd);
+    return readPort(CF_PORT.STATUS_COMMAND);
+  };
+
+  const writeSector = (lba, bytes) => {
+    if (!bytes || bytes.length !== CF_SECTOR_BYTES) {
+      throw new RangeError(`sector payload must be ${CF_SECTOR_BYTES} bytes`);
+    }
+    setLba(lba);
+    const status = command(CF_COMMAND.WRITE_SECTORS);
+    if (status & CF_STATUS.ERR) {
+      return { ok: false, status, error: readPort(CF_PORT.ERROR), errorText: card().error };
+    }
+    for (const byte of bytes) writePort(CF_PORT.DATA, byte);
+    const done = readPort(CF_PORT.STATUS_COMMAND);
+    const ok = (done & CF_STATUS.ERR) === 0;
+    return { ok, status: done, error: readPort(CF_PORT.ERROR), errorText: card().error };
+  };
+
+  const readSector = lba => {
+    setLba(lba);
+    const status = command(CF_COMMAND.READ_SECTORS);
+    if (status & CF_STATUS.ERR) {
+      return { ok: false, status, error: readPort(CF_PORT.ERROR), errorText: card().error, data: null };
+    }
+    const data = new Uint8Array(CF_SECTOR_BYTES);
+    for (let i = 0; i < data.length; i++) data[i] = readPort(CF_PORT.DATA);
+    const done = readPort(CF_PORT.STATUS_COMMAND);
+    const ok = (done & CF_STATUS.ERR) === 0;
+    return { ok, status: done, error: readPort(CF_PORT.ERROR), errorText: card().error, data };
+  };
+
+  const read = () => {
+    const statusPort = readPort(CF_PORT.STATUS_COMMAND);
+    return {
+      present: card().present,
+      status: card().status,
+      error: card().error,
+      errorRegister: card().lastErrorRegister,
+      statusPort,
+    };
+  };
+
+  return {
+    board,
+    circuit: circuitOf(railVolts, parts, nets),
+    toCircuit: () => circuitOf(railVolts, parts, nets),
+    railVolts,
+    sectors,
+    readPort,
+    writePort,
+    setLba,
+    command,
+    writeSector,
+    readSector,
+    read,
+    card,
+    image: () => card().image.slice(),
+    eject() { card().eject(); tick(); return read(); },
+    insert() { card().insert(); tick(); return read(); },
   };
 }
 
@@ -1839,6 +2012,7 @@ export function createLab30PlcBench({
 
 export const REAL_LAB_BENCHES = Object.freeze({
   'LAB-16': Object.freeze({ factory: 'createLab16PacketRadioBench', hardware: ['nrf24l01', 'mcu', 'air.js'] }),
+  'LAB-19': Object.freeze({ factory: 'createLab19CompactFlashBench', hardware: ['compactflash8', 'mcu'] }),
   'LAB-25': Object.freeze({ factory: 'createLab25FirstOrderBench', hardware: ['opamp', 'resistor', 'capacitor'] }),
   'LAB-26': Object.freeze({ factory: 'createLab26HarmonicOscillatorBench', hardware: ['opamp', 'resistor', 'capacitor'] }),
   'LAB-28': Object.freeze({ factory: 'createLab28MotorSpeedBench', hardware: ['dc_motor_encoder', 'h_bridge', 'switch', 'mcu'] }),

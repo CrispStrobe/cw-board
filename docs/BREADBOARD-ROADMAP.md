@@ -364,6 +364,10 @@ completion and must not be cited as one.
 
 - **LAB-16** — `createLab16PacketRadioBench`: three nRF24L01+ parts on MCU SPI
   pins over `src/air.js`; verified by `test/lab16-real-nrf24.test.mjs`.
+- **LAB-19** — `createLab19CompactFlashBench`: an MCU bit-banging an 8-bit
+  CompactFlash card's /CS, /RD, /WE, A0-A2 and D0-D7 nets through the
+  board-level `compactflash8` device model; verified by
+  `test/lab19-real-compactflash.test.mjs`.
 - **LAB-25** — `createLab25FirstOrderBench`: op-amp + R + C MNA leaky
   integrator with seeded feedback capacitor; verified by
   `test/lab25-real-opamp-integrator.test.mjs`.
@@ -395,7 +399,7 @@ while circuit integration remains open):
 - LAB-16 `src/packet-radio.js` (`test/lab16-packet-radio.test.mjs`) — CRC and
   endpoint oracle, not the nRF24/air bench.
 - LAB-19 `src/compactflash.js` (`test/lab19-compactflash.test.mjs`) — port
-  protocol/removable-media oracle; no BoardImpl CF bench yet.
+  protocol/removable-media oracle, shared with the real board model.
 - LAB-22 `src/rpn-calculator.js`, LAB-23 `src/floating-calculator.js`,
   LAB-24 `src/mechanical-calculator.js` — calculator oracles only.
 - LAB-25 `src/differential-solver.js`, LAB-26 `src/harmonic-oscillator.js`,
@@ -467,11 +471,15 @@ while circuit integration remains open):
   `encodeCassetteWav`/`decodeCassetteWav`); `test/lab17-cassette-loader.test.mjs` saves
   and replays a small Z80 program, executes the recovered bytes to two memory stores,
   and rejects truncated well-formed and damaged WAV recordings with `CassetteLoadError`.
-  LAB-19 is currently **behavioral-only**: `src/compactflash.js` provides the 8-bit
-  task-file port oracle (`CompactFlash8`) with data/status ports, LBA registers,
-  READ/WRITE SECTORS staging, bounds errors and removable-card handling, covered by
-  `test/lab19-compactflash.test.mjs`. It is not a BoardImpl circuit lab; a real CF
-  controller/bus bench remains open. Floppy adapter stage implemented for LAB-20:
+  LAB-19 `src/compactflash.js` provides the 8-bit task-file port oracle
+  (`CompactFlash8`) with data/status ports, LBA registers, READ/WRITE SECTORS
+  staging, bounds errors and removable-card handling, covered by
+  `test/lab19-compactflash.test.mjs`. The same state machine is now exposed as
+  the board-level `compactflash8` device (`src/devices/compactflash8.js`) and
+  `createLab19CompactFlashBench` (`src/lab-benches.js`, exported from
+  `src/index.js`/`./lab-benches`), tested by `test/lab19-real-compactflash.test.mjs`
+  through physical /CS, /RD, /WE, address and data nets. Floppy adapter stage
+  implemented for LAB-20:
   `test/lab20-floppy-controller.test.mjs` drives the uPD765 register window to seek/read a
   known sector, write a scratch copy and verify it after remount, and checks write
   protection, missing/ejected media and invalid-track seek/read errors with recovery.

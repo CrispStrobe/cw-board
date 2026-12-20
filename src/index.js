@@ -61,6 +61,7 @@ export {
 } from './ttl-toolchain.js';
 export {
   createLab16PacketRadioBench,
+  createLab19CompactFlashBench,
   createLab25FirstOrderBench,
   createLab26HarmonicOscillatorBench,
   createLab28MotorSpeedBench,
