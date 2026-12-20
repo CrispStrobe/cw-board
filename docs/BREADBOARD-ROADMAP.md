@@ -949,3 +949,19 @@ controls execution. instructionHz determines the teaching rate.
   when its DDR bit is set. The serialIn control supplies one received
   byte while the ACIA is ready. Bytes sent by the chip are visible in
   the serial log. This is the ACIA byte interface.
+
+### Placed 8085 latch and SRAM
+
+The i8085-bus-trainer uses the same instruction decoder as the debugger.
+It yields each bus request to the Circuit solver. AD carries the low address
+while ALE is high. After the latch closes, the trainer asserts one read or
+write strobe. The CPU releases AD for memory reads, and the placed 62256
+drives the read byte. On writes the CPU drives AD until /WE rises. A placed
+74HC32 combines A15 and IO/M to select the SRAM only below $8000 on memory
+cycles. The trainer's port $42 latch remains inside the trainer module.
+
+The wired checks observe both SRAM locations, a fetch from placed SRAM,
+readback, a deselected $8000 write, and a port write with the SRAM disabled.
+Opening the ALE link holds the 74HC373 outputs and changes the effective
+addresses. The phase intervals are instructional. This fixture qualifies
+signal order and bus ownership at those boundaries.

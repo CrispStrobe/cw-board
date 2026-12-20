@@ -80,6 +80,7 @@ import { registerCp1Device } from './devices/cp1.js';
 import { registerMicrotronicDevice } from './devices/microtronic.js';
 import { registerCardiacDevice } from './devices/cardiac.js';
 import { registerClassicTrainerDevices } from './devices/classic-trainers.js';
+import { registerI8085BusTrainer } from './devices/i8085-bus-trainer.js';
 import { registerKim1Device } from './devices/kim1.js';
 import { registerMcp23017 } from './devices/mcp23017.js';
 import { registerSht3x } from './devices/sht3x.js';
@@ -94,6 +95,7 @@ export function registerAllDevices() {
   registerMicrotronicDevice();
   registerCardiacDevice();
   registerClassicTrainerDevices();
+  registerI8085BusTrainer();
   registerKim1Device();
   registerLogicGates();
   registerRelay();
