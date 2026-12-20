@@ -194,7 +194,7 @@ export function createLabwiredDebugTarget (opts) {
   const haltOnFirmwareExit = () => {
     const code = exitCode();
     if (code === null) return false;
-    halted('exit', { exitCode: code, summary: `Firmware exited with status ${code}` });
+    halted('exited', { exitCode: code, summary: `Firmware exited with status ${code}` });
     return true;
   };
 

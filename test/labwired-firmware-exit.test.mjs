@@ -25,7 +25,7 @@ for (const mode of ['batch', 'bounded batch', 'single step']) {
         if (mode === 'single step') target.step('insn');
         else target.run();
         assert.equal(target.runFor(100_000n), 'halted');
-        assert.equal(stops[0].cause, 'exit');
+        assert.equal(stops[0].cause, 'exited');
         assert.equal(stops[0].exitCode, 0);
         assert.equal(stops[0].pc, 0x102);
         assert.equal(pumped, 1, 'drain console output before the halt');
