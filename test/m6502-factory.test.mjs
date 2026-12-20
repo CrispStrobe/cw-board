@@ -222,7 +222,7 @@ test('getTargetKinds is exactly the list we mean, and says which one moved', () 
   // right, the list is a contract — but now the failure says WHICH, so the
   // fix is one word rather than an investigation.
   const EXPECTED = [
-    'cp1', 'cardiac', 'emulator', 'avr8js', 'atmega2560', 'attiny85', 'z80', 'riscv32', 'i8086', 'i80286',
+    'cp1', 'cardiac', 'i8085', 'cdp1802', 'm6809', 'emulator', 'avr8js', 'atmega2560', 'attiny85', 'z80', 'riscv32', 'i8086', 'i80286',
     'i80386', 'attiny88', 'eater6502', 'rp2040js', 'stm32f0', 'stm32g0', 'esp8266', 'serial',
   ];
   const kinds = getTargetKinds().map(k => k.kind);

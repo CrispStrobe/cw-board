@@ -168,7 +168,10 @@ describe('createDebugTarget: missing options', () => {
 describe('getTargetKinds', () => {
   it('returns all target kinds', () => {
     const kinds = getTargetKinds();
-    assert.equal(kinds.length, 18);
+    assert.equal(kinds.length, 21);
+    assert.ok(kinds.some(k => k.kind === 'i8085'));
+    assert.ok(kinds.some(k => k.kind === 'cdp1802'));
+    assert.ok(kinds.some(k => k.kind === 'm6809'));
     assert.ok(kinds.some(k => k.kind === 'cardiac'));
     assert.ok(kinds.find(k => k.kind === 'cp1'));
     assert.ok(kinds.find(k => k.kind === 'esp8266'));
