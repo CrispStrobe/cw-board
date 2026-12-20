@@ -106,14 +106,20 @@ explicit external 74HC373 low-address latch on ALE and separate memory/I/O
 strobes. The fixture runs a classic 8085 program writing distinct memory
 locations and port 42h, cuts ALE to show the stale latch disrupts addressing,
 and delivers RST 7.5 and TRAP to vectors 003Ch/0024h (RST 7.5 waits while DI).
-Verified in `test/eng-27-8085.test.mjs`.
+Exposed through `createDebugTarget('i8085', { rom })` with a 64K adapter,
+step/run/breakpoint/memory contract, target-picker metadata and `rom` media
+slot. Verified in `test/eng-27-8085.test.mjs` and
+`test/classic-cpu-debug.test.mjs`.
 
 **ENG-24** *(Implemented 2026-12-20 in `src/cdp1802.js`)* — CDP1802 COSMAC ELF
 machine with LOAD deposits, RUN execution, DMA input, EF1-EF4 switches and Q
 output. Front-panel deposits advance R0 once per accepted byte and are refused
 in RUN, a deposited SEQ/REQ/BR program blinks Q, EF1 steers its branch, and
 ready DMA input stores at R0 while stalled DMA leaves memory and R0 untouched.
-Verified in `test/eng-24-cdp1802-elf.test.mjs`.
+Exposed through `createDebugTarget('cdp1802', { rom })` with front-panel
+register state, IDL stop, target-picker metadata and a `rom` media slot.
+Verified in `test/eng-24-cdp1802-elf.test.mjs` and
+`test/classic-cpu-debug.test.mjs`.
 
 **ENG-25** *(Implemented 2026-12-20 in `src/m6821.js`)* — Apple-1-style
 terminal using a new 6820/6821-compatible PIA subset wired as a `pia` chip on
@@ -132,7 +138,10 @@ allows ACIA/PIA/VIA chips to be relocated or attached at declared addresses.
 Fixture tests cover X/Y/U/S indexed addressing, PSHS/PULS stack frames,
 IRQ/FIRQ vector entry and RTI with distinct frame sizes, monitor echo through
 the ACIA, configured ACIA/PIA relocation, and a broken reset vector faulting
-before startup. Verified in `test/eng-26-mc6809-trainer.test.mjs`.
+before startup. Exposed through `createDebugTarget('m6809', { rom })` with
+serial adapter forwarding, target-picker metadata and a `rom` media slot.
+Verified in `test/eng-26-mc6809-trainer.test.mjs` and
+`test/classic-cpu-debug.test.mjs`.
 
 **ENG-33** *(Implemented 2026-12-20 in `test/eng-33-storage-qualification.test.mjs`)*
 — Storage qualification fixture: cassette FSK/WAV, SPI SD, 8-bit CompactFlash

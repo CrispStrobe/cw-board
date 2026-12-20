@@ -13,10 +13,16 @@
 export { BoardImpl, estimateTransientTmax, RESCUE_RUNG_ORDER } from './board.js';
 export { createM68kMachine, M68K_BENCH } from './m68k-machine.js';
 export { I8085Machine, Latch373 } from './i8085.js';
+export { createI8085Adapter } from './i8085-adapter.js';
+export { createI8085DebugTarget } from './i8085-debug.js';
 export { Cdp1802Machine } from './cdp1802.js';
+export { createCdp1802Adapter } from './cdp1802-adapter.js';
+export { createCdp1802DebugTarget } from './cdp1802-debug.js';
 export { M6821 } from './m6821.js';
 export { BUS_CHIP_REGISTERS, createBusChip } from './bus-chips.js';
 export { M6809Trainer, M6809_TRAINER } from './m6809-trainer.js';
+export { createM6809Adapter } from './m6809-adapter.js';
+export { createM6809DebugTarget } from './m6809-debug.js';
 export { Tms1600, TMS1600_RAM_SIZE, TMS1600_ROM_SIZE, TMS1600_RESET_ADDRESS } from './tms1600.js';
 export { extractCp1Machine } from './cp1-extract.js';
 export { registerCp1Device, CP1_TERMINALS } from './devices/cp1.js';
