@@ -1016,8 +1016,9 @@ CPU interpreter to those physical transactions. This hybrid runs the
 COM1 ROM from the CLI with signal pins or `--pga`. A rebuilt kernel
 batches the remaining byte reads of an already decoded instruction.
 Each fetch still clocks the physical bus, and a PIT edge can suspend
-the batch with a pending transfer. The populated floppy board uses the
-JavaScript phase scheduler for PIC interrupts and DMA.
+the batch with a pending transfer. The host writes batch commands into
+Wasm memory and reads receipts from it directly. The populated floppy
+board uses the JavaScript phase scheduler for PIC interrupts and DMA.
 
 ```sh
 printf 'Wired COM1\r\n' | node scripts/run-i80386dx-memory-board.mjs \

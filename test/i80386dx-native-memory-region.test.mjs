@@ -59,6 +59,23 @@ regionTest('native PGA region drives the full SRAM map and fences on the wired P
         {code: 'UNSUPPORTED_NATIVE_REGION', message: /PGA A1/});
 });
 
+regionTest('native batch validates every request before driving the bus', async () => {
+    const region = await createI80386DXMemoryBoard({enabled: true})
+        .createNativeMemoryRegion(wasmBytes);
+    region.resetMemoryBus();
+    const write = {kind: 'memory-write', address: 0x500, width: 1, value: 0xa5};
+    const read = {kind: 'memory-read', address: write.address, width: 1};
+    const original = region.inspectMemory(0);
+    assert.throws(() => region.runMemoryBatch([write, {...read, address: 0x503, width: 2}]), RangeError);
+    assert.deepEqual(region.inspectMemory(0), original);
+
+    const result = region.runMemoryBatch([write, read]);
+    assert.deepEqual(result.transfers, [
+        {...write, value: undefined, waits: 0},
+        {...read, value: write.value, waits: 0}
+    ]);
+});
+
 regionTest('fused native submission preserves pending transfers and READY waits', async () => {
     const region = await createI80386DXMemoryBoard({enabled: true}).createNativeMemoryRegion(wasmBytes);
     if (!region.submitAndRun) return; // ABI 3 kernels without the optional fused entry still work.

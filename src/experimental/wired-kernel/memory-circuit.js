@@ -243,7 +243,7 @@ export async function createNativeMemoryCircuit({enabled=false,circuit,banks,was
         const commands=new Uint32Array(e.memory.buffer,e.dx_region_commands_ptr(),1024*4);
         const receipts=new Uint32Array(e.memory.buffer,e.dx_region_receipts_ptr(),1024*6);
         const batch=new Uint32Array(e.memory.buffer,e.dx_region_batch_ptr(),2);
-        const command=({kind,address,width,value=0})=>{
+        const commandId=(kind,address,width,value)=>{
             const id=kinds.indexOf(kind);
             const comPort=dxHasUART&&address>=0x3f8&&address<=0x3ff;
             const pitPort=dxHasPIT&&(address===0x40||(id===5&&address===0x43));
@@ -252,10 +252,13 @@ export async function createNativeMemoryCircuit({enabled=false,circuit,banks,was
                 (id>=4&&(width!==1||(!comPort&&!pitPort)))||
                 (writing(id)&&(!Number.isInteger(value)||value<0||value>=2**(8*width))))
                 throw new RangeError('aligned-word 386DX memory or admitted byte port transfer required');
-            return [id,address,width,value];
+            return id;
         };
-        const decodeReceipt=([id,address,width,waits,,read])=>
-            ({kind:kinds[id],address,width,waits,value:writing(id)?undefined:read});
+        const decodeReceipt=(data,offset=0)=>{
+            const id=data[offset];
+            return {kind:kinds[id],address:data[offset+1],width:data[offset+2],
+                waits:data[offset+3],value:writing(id)?undefined:data[offset+5]};
+        };
         const events=()=>({
             ...(result[4]?{serialByte:result[4]-1}:{}),
             ...(result[5]?{timerEdges:Array.from({length:result[5]},(_,i)=>(result[6]>>>i)&1)}:{})
@@ -265,7 +268,8 @@ export async function createNativeMemoryCircuit({enabled=false,circuit,banks,was
                 throw new RangeError('386DX memory budget 1..8192 phases and boolean READY hold');
         };
         const batchResult=code=>{
-            const completed=Array.from({length:batch[0]},(_,i)=>decodeReceipt(receipts.subarray(i*6,(i+1)*6)));
+            const completed=[];
+            for(let i=0;i<batch[0];i++)completed.push(decodeReceipt(receipts,i*6));
             try {
                 check(code);
             } catch(error) {
@@ -287,11 +291,15 @@ export async function createNativeMemoryCircuit({enabled=false,circuit,banks,was
                     return true;
                 }
             }:{}),
-            submitMemory(transfer){check(e.dx_region_submit(...command(transfer)));},
+            submitMemory({kind,address,width,value=0}){
+                check(e.dx_region_submit(commandId(kind,address,width,value),address,width,value));
+            },
             ...(typeof e.dx_region_submit_run==='function'?{
                 submitAndRun(transfer,budget,holdReady){
                     checkBudget(budget,holdReady);
-                    check(e.dx_region_submit_run(...command(transfer),budget,Number(holdReady)));
+                    const {kind,address,width,value=0}=transfer;
+                    const id=commandId(kind,address,width,value);
+                    check(e.dx_region_submit_run(id,address,width,value,budget,Number(holdReady)));
                     return transferResult();
                 }
             }:{}),
@@ -321,7 +329,13 @@ export async function createNativeMemoryCircuit({enabled=false,circuit,banks,was
             runMemoryBatch(transfers){
                 if(!Array.isArray(transfers)||!transfers.length||transfers.length>1024)
                     throw new RangeError('386DX batch requires 1..1024 independent transfers');
-                for(let i=0;i<transfers.length;i++)commands.set(command(transfers[i]),i*4);
+                for(let i=0;i<transfers.length;i++){
+                    const {kind,address,width,value=0}=transfers[i],offset=i*4;
+                    commands[offset]=commandId(kind,address,width,value);
+                    commands[offset+1]=address;
+                    commands[offset+2]=width;
+                    commands[offset+3]=value;
+                }
                 return batchResult(e.dx_region_run_batch(transfers.length));
             }
         });
