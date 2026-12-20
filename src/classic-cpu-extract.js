@@ -327,17 +327,10 @@ export function extractCdp1802Machine (circuit) {
             break;
         }
     }
-    if (find(key(ram.id, 'csb')) === find(key(ram.id, 'csb'))) {
-        const csNet = find(key(ram.id, 'csb'));
-        const drivers = [];
-        for (const p of parts) {
-            if (p.kind === 'vcc' && find(key(p.id, 'vcc')) === csNet) drivers.push('vcc');
-            if (p.kind === 'gnd' && find(key(p.id, 'gnd')) === csNet) drivers.push('gnd');
-        }
-        if (drivers.length !== 1) {
-            reasons.push(`${ram.id}.csb must be tied low for the ELF's 256-byte page`);
-        }
-    }
+    const csNet = find(key(ram.id, 'csb'));
+    const low = parts.some(p => p.kind === 'gnd' && find(key(p.id, 'gnd')) === csNet);
+    const high = parts.some(p => p.kind === 'vcc' && find(key(p.id, 'vcc')) === csNet);
+    if (!low || high) reasons.push(ram.id + ".csb must be tied low for the ELF's 256-byte page");
     if (reasons.length) return { ok: false, notes, reasons };
     const regions = [{ kind: 'ram', start: 0, end: 0xff, part: ram.id }];
     const lines = [

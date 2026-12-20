@@ -111,6 +111,17 @@ test('CDP1802 extractor maps the 256-byte ELF page and checks the latch wiring',
         ['ram', 0x0000, 0x00ff],
     ]);
     assert.equal(result.config.memoryBytes, 256);
+
+    const addressWires = wires.slice(0, -1);
+    for (const selectWires of [
+        [],
+        [W('ram1', 'csb', 'vcc1', 'vcc')],
+        [wires.at(-1), W('ram1', 'csb', 'vcc1', 'vcc')]
+    ]) {
+        const refused = extractCdp1802Machine({parts, wires: [...addressWires, ...selectWires]});
+        assert.equal(refused.ok, false);
+        assert.match(refused.reasons.join('; '), /csb must be tied low/);
+    }
 });
 
 test('CDP1802 adapter drives Q and samples EF1 on an attached front panel', () => {
