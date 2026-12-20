@@ -101,11 +101,12 @@ programming-versus-verification address swap each produce a mismatch. The bus
 memory model and fixture declare the timing approximation: no millisecond write
 cycle, /DATA polling or toggle-bit busy delay is modelled.
 
-**ENG-27** *(CLAIMED 2026-12-20 by OpenCode on `feat/eng-27-8085`; landing
-only)* — 8085 fixture: latch the multiplexed low address on ALE, qualify
-memory and I/O strobes, run a program writing distinct locations and a port,
-show loss of ALE disrupts addressing, and deliver a selected interrupt to its
-vector.
+**ENG-27** *(Implemented 2026-12-20 in `src/i8085.js`)* — 8085 machine with an
+explicit external 74HC373 low-address latch on ALE and separate memory/I/O
+strobes. The fixture runs a classic 8085 program writing distinct memory
+locations and port 42h, cuts ALE to show the stale latch disrupts addressing,
+and delivers RST 7.5 and TRAP to vectors 003Ch/0024h (RST 7.5 waits while DI).
+Verified in `test/eng-27-8085.test.mjs`.
 
 **LAND-UI-LANES** *(DONE 2026-12-19, #919 at `78719c94`; cw-circuit-ui
 pinned it in #263)* — merge three engine branches that have no PR and are not on
