@@ -240,7 +240,8 @@ const NE2000_CARD = [   // NE2000 16-bit ISA card, address/data side modelled he
     'csb', 'a0', 'a1', 'a2', 'a3', 'a4',
     'd0', 'd1', 'd2', 'd3', 'd4', 'd5', 'd6', 'd7',
     'irq', 'vcc', 'gnd',
-
+    // DIP-20 padding, as the circuit-ui sidecar draws it (terminal parity)
+    'nc1', 'nc2', 'nc3',
 ];
 const TMS9918 = [   // DIP-40
     'nc1', 'xtal1', 'xtal2', 'cpuclk', 'intb', 'gromclk', 'comvid', 'd7',
