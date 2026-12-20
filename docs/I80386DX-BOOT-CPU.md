@@ -1079,6 +1079,11 @@ turnaround and discards notifications from before the first active write.
 If a preview requests no further sample and leaves the board-owned
 data drivers unchanged, the solver can finish without another net pass.
 
+The compiled board compares the CPU's address, data and control vectors
+between phases. It sends a group to the pin drivers only when its value
+or release mask changes. The first phase publishes all three groups,
+including after checkpoint replay.
+
 Direct board callers can use `serialIn(byte, {waitForRoom: true})` to
 retry a full receive buffer. Calling `serialIn(byte)` models immediate
 arrival, including UART overrun.

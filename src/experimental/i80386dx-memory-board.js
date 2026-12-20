@@ -1305,10 +1305,17 @@ export function createI80386DXMemoryBoard({
                 if (driveCascadeHold(cascadeLines.hold)) circuit.settle();
             }
             if (cpuPins) {
+                // Capture the previous levels before beginPhase reuses the
+                // vector. Only changed groups need a pin-driver update.
+                const {address: previousAddress, data: previousData,
+                    controlValue: previousControl, controlZ: previousRelease} = cpuVector;
                 const {address, data, controlValue, controlZ} = cpu.beginPhase(readCPUTerminal, 'vector', cpuVector);
-                const addressChanged = driveAddress(address ?? 0, address === null ? 0x3fffffff : 0);
-                const dataChanged = driveData(data ?? 0, data === null ? 0xffffffff : 0);
-                const controlChanged = driveCPUControl(controlValue, controlZ);
+                const addressChanged = address !== previousAddress &&
+                    driveAddress(address ?? 0, address === null ? 0x3fffffff : 0);
+                const dataChanged = data !== previousData &&
+                    driveData(data ?? 0, data === null ? 0xffffffff : 0);
+                const controlChanged = (controlValue !== previousControl || controlZ !== previousRelease) &&
+                    driveCPUControl(controlValue, controlZ);
                 if (addressChanged || dataChanged || controlChanged) circuit.settle();
             } else {
                 circuit.drive('cpu', cpu.beginPhase(readCPUTerminal));
