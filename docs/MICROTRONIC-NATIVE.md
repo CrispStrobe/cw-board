@@ -1,4 +1,4 @@
-# Brickwright Microtronic TMS1600 monitor
+# CrispWright Microtronic TMS1600 monitor
 
 Choose **TMS1600** on a Busch Microtronic 2090 in Circuits Instruments. The
 selection is stored with the trainer and travels with the circuit. Existing
@@ -24,7 +24,7 @@ node scripts/build-microtronic-native-rom.mjs /path/to/microtronic-native.rom
 The first revision uses an instruction-level standard-decode TMS1600 and a
 [simulated pin protocol](MICROTRONIC-NATIVE-PINS.md). The [original board
 wiring](MICROTRONIC-NATIVE-CONTRACT.md) is documented separately. This ROM targets
-Brickwright's simulated peripherals. Operation on a stock 2090, the original
+CrispWright's simulated peripherals. Operation on a stock 2090, the original
 output PLA and electrical bus, and cycle-by-cycle equivalence remain
 unqualified. PGM 0, 1, 2 and 7 report unavailable. PGM 3/4 set and show the
 clock. PGM 5/6 fill program RAM. Connect CLOCK to IN4 for timekeeping.
@@ -32,7 +32,7 @@ clock. PGM 5/6 fill program RAM. Connect CLOCK to IN4 for timekeeping.
 ## Independent authorship and checks
 
 The firmware author received the [behavioral contract](MICROTRONIC-NATIVE-CONTRACT.md)
-and Brickwright's CPU and assembler interfaces. The author worked in an
+and CrispWright's CPU and assembler interfaces. The author worked in an
 isolated directory without access to the historical firmware or emulator
 source. CPU implementation used the TI [programmer's reference](https://www.citylan.it/images/e/ee/TMS1000_series_programmer%27s_reference_manual.pdf.pdf)
 and [MicroSystems Designers Handbook](https://www.blunham.com/Misc/Texas/Software990/MicroSystemsDesignersHandbook.pdf).
@@ -44,7 +44,7 @@ The first ten steps of HELLO and the first two of CALC agreed on PC, flags
 and output. In POWERS, entering 3 into KIN stored 3 in working register 6
 in both. The historical display reported PC 03 while waiting for the key,
 and this monitor held PC 02 until accepting the key. Working F was initially
-F in the sampled browser runs and 0 after a Brickwright reset. The remaining
+F in the sampled browser runs and 0 after a CrispWright reset. The remaining
 programs and later interactions need further qualification. Historical ROM,
 emulator implementation and program files stay outside the shipped source
 and ROM.

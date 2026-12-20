@@ -1,4 +1,4 @@
-# bw-board workflows
+# cw-board workflows
 
 Use these workflows from an engine checkout or an application that imports
 the package. The [README](../README.md#install-and-use) has the package pin and
@@ -17,7 +17,7 @@ first LED example.
 4. Save the original netlist, source changes, timestamps and readings when
    comparing a result. The [divider and inductor test cases](../test/transient-probe.test.js)
    show explicit netlists and time stepping. Use the
-   [instrument CLI](https://github.com/CrispStrobe/bw-circuit-ui/blob/master/docs/CLI-INSTRUMENTS.md)
+   [instrument CLI](https://github.com/CrispStrobe/cw-circuit-ui/blob/master/docs/CLI-INSTRUMENTS.md)
    when starting from a circuit file.
 
 For a new device model, check the [device census](../DEVICE-CENSUS.md) and

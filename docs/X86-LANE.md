@@ -28,7 +28,7 @@ A [finite native PF ownership/ledger source policy](I80386-PAGED-PAGEFAULT-NATIV
 passed six manufactured controls. A [concrete fault-admitted runtime/provider and differential driver source](../scripts/bochs-cpu3-native-paged-pagefault/NATIVE-DRIVER-SOURCE.md) now retains an initial seven-pass/one-fixture-failure capture and a separate passing affected-case repair. Its production acceptance remains strict. The first fresh PF static build (run 37262460989, new DSO `14bc8ef0`) passed independent audits without loading an addon. The source-owned READY binding and counted 4 MiB manifest reader retain an initial two-pass/two-header-failure epoch and two repaired affected passes, with 106 current/Git inputs. [Exact compact receipts](receipts/i80386-paged-pagefault-ready-driver-source-20261005/index.json) preserve both epochs. The original zero-instruction reset failure remains unchanged; the corrected 107-input counter-type driver passed in the separate actual run linked above. Independent native eight versus JS eleven A/D tapes are retained without order forcing, and whole RAM is compared by hash.
 These small owned programs do not qualify the addon as a general OS loader.
 
-Two first evidence attempts remain failures. The [owned paged INT/IRET run](https://github.com/CrispStrobe/bw-board/actions/runs/37242883561) initialized the native addon, then failed while persisting an oversized receipt; no capture or divergence survived, so instruction execution, parity and closure are unknown. The [native-symbol observation](https://github.com/CrispStrobe/bw-board/actions/runs/37243459679) returned an observer failure and could not upload its root-owned output directory; no artifact exists, and the original observer cause and worker/native extent are unknown. Those first failures remain unchanged. A separately source-qualified INT/IRET observation now passed with lossless compressed evidence; see the result above. The evidence-export attempt is a separate profiling checkpoint. See the [preserved profiling failure](receipts/i80386-native-symbol-first-export-failure-20261004/index.json) and [manufactured export controls](receipts/i80386-native-symbol-evidence-export-controls-20261004/index.json). These diagnostics use owned fixtures and freely licensed inputs, and provide no new speed or broader software-compatibility result.
+Two first evidence attempts remain failures. The [owned paged INT/IRET run](https://github.com/CrispStrobe/cw-board/actions/runs/37242883561) initialized the native addon, then failed while persisting an oversized receipt; no capture or divergence survived, so instruction execution, parity and closure are unknown. The [native-symbol observation](https://github.com/CrispStrobe/cw-board/actions/runs/37243459679) returned an observer failure and could not upload its root-owned output directory; no artifact exists, and the original observer cause and worker/native extent are unknown. Those first failures remain unchanged. A separately source-qualified INT/IRET observation now passed with lossless compressed evidence; see the result above. The evidence-export attempt is a separate profiling checkpoint. See the [preserved profiling failure](receipts/i80386-native-symbol-first-export-failure-20261004/index.json) and [manufactured export controls](receipts/i80386-native-symbol-evidence-export-controls-20261004/index.json). These diagnostics use owned fixtures and freely licensed inputs, and provide no new speed or broader software-compatibility result.
 
 The latest [compact-progress paired benchmark](I80386-COLD-PAIRED-RESULTS.md#compact-progress-candidate-keep-plain-js) keeps JavaScript as baseline. On a GitHub AMD EPYC 9V74 runner exposing four logical CPUs, mean execution CPU/wall were 0.296865714/0.141994227 s for JS and 1.305389571/1.046778696 s for native. Native used 4.397239 times the execution CPU and 7.371981 times the wall time; all seven measured pairs lost while all eighteen terminal proofs passed. Configured virtual-time/mean-wall ratios were 2.229400498 and 0.302415402, not physical 16-MHz calibration or VPS/Kaggle comparisons. This did not measure old scalar native against compact native. The original pre-guest binding failure remains retained; one separate corrected-source dispatch produced this result.
 
@@ -42,9 +42,9 @@ private archive linked above.
 ## Historical AT boot through applications (2026-09-20)
 
 The historical qualified implementation was `74c47bbe250bb96c7a65f17539c2bbae935025ad`,
-merged to master. Its [CI](https://github.com/CrispStrobe/bw-board/actions/runs/35490696573),
-[CPU qualification](https://github.com/CrispStrobe/bw-board/actions/runs/35490696554)
-and [native qualification](https://github.com/CrispStrobe/bw-board/actions/runs/35490696525)
+merged to master. Its [CI](https://github.com/CrispStrobe/cw-board/actions/runs/35490696573),
+[CPU qualification](https://github.com/CrispStrobe/cw-board/actions/runs/35490696554)
+and [native qualification](https://github.com/CrispStrobe/cw-board/actions/runs/35490696525)
 passed. The
 [application receipt](receipts/2026-09-20-x86-application-persistence.json)
 records exact source/input hashes and the retained failed diagnostics. These are bounded experimental milestones.
@@ -132,7 +132,7 @@ to the state at each earlier increment.
 The initial qualified implementation was `84842a8678ef08766a6447618e0662c0f7cd40f2`;
 `acb68f2` corrects documentation only. Both independent fast286 and Harris
 semantic adapters passed 1,477,997 real-mode vectors (three revoked) in
-[run 35438804417](https://github.com/CrispStrobe/bw-board/actions/runs/35438804417).
+[run 35438804417](https://github.com/CrispStrobe/cw-board/actions/runs/35438804417).
 This does not establish protected mode or application compatibility.
 
 Reference wired Harris has a fresh DOS-prompt receipt; compiled/scheduled wired

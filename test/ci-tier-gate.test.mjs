@@ -32,7 +32,7 @@ else console.log(fs.readFileSync(process.env.FAKE_BODY, 'utf8').trim());
                 PATH: join(temp, 'bin') + ':' + process.env.PATH,
                 RUNNER_TEMP: temp,
                 GH_TOKEN: 'fixture-no-network',
-                REPO: 'CrispStrobe/bw-board',
+                REPO: 'CrispStrobe/cw-board',
                 PR: '733',
                 EXPECTED_HEAD: head,
                 HAS_FULL: hasFull,

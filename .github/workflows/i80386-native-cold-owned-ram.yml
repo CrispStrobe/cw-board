@@ -49,7 +49,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          gh run download 37260140804 --repo CrispStrobe/bw-board \
+          gh run download 37260140804 --repo CrispStrobe/cw-board \
             --name cold-compact-progress-build-only-37260140804-1 \
             --dir "$RUNNER_TEMP/owned-ram-actual/earlier-build"
           addon="$RUNNER_TEMP/owned-ram-actual/earlier-build/cold-compact-progress-build-evidence/bw_direct.node"

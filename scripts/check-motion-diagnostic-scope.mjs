@@ -24,8 +24,8 @@ export function admitMotionDiagnosticScope ({before, after, files, expectedHead,
     for (const pull of [before, after]) {
         assert.equal(pull.state, 'open', 'open PR required');
         assert.equal(pull.head?.sha, expectedHead, 'same head before/after file enumeration');
-        assert.equal(pull.head?.repo?.full_name, 'CrispStrobe/bw-board', 'owned head');
-        assert.equal(pull.base?.repo?.full_name, 'CrispStrobe/bw-board', 'owned base');
+        assert.equal(pull.head?.repo?.full_name, 'CrispStrobe/cw-board', 'owned head');
+        assert.equal(pull.base?.repo?.full_name, 'CrispStrobe/cw-board', 'owned base');
         assert.equal(pull.base?.ref, 'master', 'canonical base');
         assert.ok(typeof pull.base?.sha === 'string' && /^[a-f0-9]{40}$/.test(pull.base.sha), 'exact base identity');
         assert.ok(Number.isSafeInteger(pull.changed_files) && pull.changed_files > 0, 'nonempty file count');

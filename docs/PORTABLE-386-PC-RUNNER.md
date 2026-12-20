@@ -1,7 +1,7 @@
 # Headless functional 386 PC
 
 Run the 386 machine from a local checkout with Node.js. The command uses the
-same functional Worker as Brickwright. It accepts media supplied by the
+same functional Worker as CrispWright. It accepts media supplied by the
 caller and starts with the normal x86 reset vector. Run
 `npm run pc:run -- --demo --serial-in 4:88` for a media-free AT/CGA demo
 whose guest echoes the COM1 byte. The player's **Run demo** button boots the

@@ -690,6 +690,50 @@ export function createZ80DebugTarget(adapter, opts = {}) {
       }
     },
 
+    /**
+     * Passive snapshot of a Z80 bench peripheral for host status faces.
+     * Never performs a port read: reports the CRTC register file/geometry and
+     * the last captured PS/2 byte directly from the chips/devices.
+     */
+    peripheralState(kind) {
+      if (kind === 'crtc') {
+        const entry = (machine.config?.ports || []).find((p) => p.kind === 'crtc');
+        const chip = entry && machine.chips?.[entry.name];
+        if (!chip) return null;
+        const cells = chip.vram ? Array.from(chip.vram.subarray(0, 8)) : [];
+        return {
+          name: entry.name,
+          cols: chip.cols,
+          rows: chip.rows,
+          charH: chip.charH,
+          frame: chip.frame,
+          fontMissing: !!chip.fontMissing,
+          startAddr: chip.startAddr,
+          cursorAddr: chip.cursorAddr,
+          firstCellAddr: chip.displayAddress(0, 0),
+          lastCellAddr: chip.displayAddress(chip.cols - 1, chip.rows - 1),
+          scanRow: Array.from({ length: Math.min(8, chip.cols) },
+            (_, c) => chip.scanCell(c, 0, 0)),
+          regs: Array.from(chip.regs),
+          cells,
+        };
+      }
+      if (kind === 'ps2') {
+        const entry = (machine.config?.peripherals || []).find((p) => p.kind === 'ps2');
+        if (!entry) return null;
+        const cap = machine.devices?.[`ps2_${entry.name}`];
+        if (!cap) return null;
+        return {
+          name: entry.name,
+          buffer: entry.buffer || null,
+          byte: (cap.byte ?? 0) & 0xff,
+          parityOk: cap.parityOk !== false,
+          da: cap.da ? 1 : 0,
+        };
+      }
+      return null;
+    },
+
     readMem(space, addr, len) {
       if (space !== 'mem') return { unsupported: `no space '${space}' on z80` };
       const rd = machine.readBus ?? ((a) => machine.mem[a & 0xffff]);

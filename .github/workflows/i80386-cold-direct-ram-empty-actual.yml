@@ -80,7 +80,7 @@ jobs:
           set -euo pipefail
           ulimit -c 0
           evidence="$RUNNER_TEMP/cold-direct-empty-evidence"
-          timeout 180s gh api /repos/CrispStrobe/bw-board/actions/artifacts/11474662523/zip \
+          timeout 180s gh api /repos/CrispStrobe/cw-board/actions/artifacts/11474662523/zip \
             > "$RUNNER_TEMP/cold-direct-empty-original.zip"
           timeout 60s python3 -B harness/scripts/bochs-cpu3-native-cold-direct-ram-empty/reference.py \
             "$RUNNER_TEMP/cold-direct-empty-original.zip" "$evidence" \

@@ -11,7 +11,7 @@ zero failures, 11 reported skips, and actual 4 MiB filesystem, 14 MiB boot and
 forktest scenarios. The exact 244-path current census and separate metadata fixture
 are permanent controls; original native 243-row proofs remain unchanged. Next,
 complete reviewed source projection and original-capture issuance for the frozen
-paired benchmark. The [allocation candidate](https://github.com/CrispStrobe/bw-board/pull/557)
+paired benchmark. The [allocation candidate](https://github.com/CrispStrobe/cw-board/pull/557)
 has no measured gain or performance adoption; keep current guest qualification
 separate and refresh its exact source before any newer experiment.
 
@@ -23,12 +23,12 @@ Updated 2026-10-14. This is the handoff for the x86 lane, not a claim of complet
 - The native [owned paged page-fault recovery fixture](I80386-PAGED-PAGEFAULT-RESULTS.md) passes: 57 attempted instructions, 56 completed quanta, one PF14/error2 at CR2 `8000`, handler PTE repair, CR3 reload, error discard, IRET, one retry, and final readback. Actual full-state records, ten complete memory pages, board state and independent memory-effect tapes are retained. This finite same-CPL16 fixture does not qualify an OS or every protected-mode mechanism.
 - The [code32 REP STOSL page-fault fixture](I80386-CODE32-REP-PF-RESULTS.md) passes its finite JS capture and independent QEMU 8.2.2 486 trace/readback: one PF14/error2 after two completed stores, handler PTE repair and IRETD, then two remaining stores exactly once. The capture retains instruction attempts, full relevant state and memory effects; it does not qualify IRQ delivery or the native CPU3 code32 path.
 - The historical [compact native paired result](I80386-COLD-PAIRED-RESULTS.md) passes terminal semantics but fails the speed gate. On the same GitHub runner, AMD EPYC 9V74 with four logical CPUs, native uses **4.397239× execution CPU** and **7.371981× execution wall time** relative to JS. All seven measured pairs favor JS. Configured-clock RTx is **JS 2.229400 / native 0.302415**; it is not a calibrated physical 16 MHz 386DX result.
-- The [companion native owned-RAM profile](I80386-COLD-OWNED-RAM-RESULTS.md) landed in [PR417](https://github.com/CrispStrobe/bw-board/pull/417) and passed a local full cold guest comparison against the unchanged callback path: 316,562 N/Q, 16,524 resumes, 16,475 ordered PIO events, full reset/last/final 166-word native state, complete final board and whole RAM hash. Its admission correction proves that malformed clock/page/scalar callbacks and forbidden PIC ACK cannot acknowledge a pending write before refusal; the full guest retained exact parity. CPU3 still calls JS for every memory effect, which then calls the companion addon. This is a coherence checkpoint, with no direct CPU3 memory path or measured speed improvement. The recorded 167,123 fused memory entries are counts, not measured cost shares.
-- The [ABI 5 same-DSO direct-RAM profile](I80386-COLD-DIRECT-RAM-RESULTS.md), published in [PR420](https://github.com/CrispStrobe/bw-board/pull/420), passes actual full cold direct/companion/callback parity at source `acdb5dcef438c0ac7bc3c7794d43af4371d6e0d1` in run 37605762900. Independent raw audits replay all 91,958 writes from the initial 16 MiB RAM and reproduce the final hash; actual CPU/owner/provider/board sessions close cleanly. JavaScript physical-memory entries are zero, but 233,122 clock transfers remain. The PAGE clock/admission conflation was fixed and both prior failures retained. Its separate [paired timing](I80386-COLD-DIRECT-RAM-PAIRED-RESULTS.md) passes all 36 children but fails adoption: direct/JS execution CPU 5.035176× and wall 9.870393× on EPYC 9V45 with four logical CPUs; 0/7 CPU pairs favor direct. The companion comparison is mixed and descriptive. This finite ROM-only result has no broader OS claim. Lane 2 has a separate, unconnected clock-authority model.
+- The [companion native owned-RAM profile](I80386-COLD-OWNED-RAM-RESULTS.md) landed in [PR417](https://github.com/CrispStrobe/cw-board/pull/417) and passed a local full cold guest comparison against the unchanged callback path: 316,562 N/Q, 16,524 resumes, 16,475 ordered PIO events, full reset/last/final 166-word native state, complete final board and whole RAM hash. Its admission correction proves that malformed clock/page/scalar callbacks and forbidden PIC ACK cannot acknowledge a pending write before refusal; the full guest retained exact parity. CPU3 still calls JS for every memory effect, which then calls the companion addon. This is a coherence checkpoint, with no direct CPU3 memory path or measured speed improvement. The recorded 167,123 fused memory entries are counts, not measured cost shares.
+- The [ABI 5 same-DSO direct-RAM profile](I80386-COLD-DIRECT-RAM-RESULTS.md), published in [PR420](https://github.com/CrispStrobe/cw-board/pull/420), passes actual full cold direct/companion/callback parity at source `acdb5dcef438c0ac7bc3c7794d43af4371d6e0d1` in run 37605762900. Independent raw audits replay all 91,958 writes from the initial 16 MiB RAM and reproduce the final hash; actual CPU/owner/provider/board sessions close cleanly. JavaScript physical-memory entries are zero, but 233,122 clock transfers remain. The PAGE clock/admission conflation was fixed and both prior failures retained. Its separate [paired timing](I80386-COLD-DIRECT-RAM-PAIRED-RESULTS.md) passes all 36 children but fails adoption: direct/JS execution CPU 5.035176× and wall 9.870393× on EPYC 9V45 with four logical CPUs; 0/7 CPU pairs favor direct. The companion comparison is mixed and descriptive. This finite ROM-only result has no broader OS claim. Lane 2 has a separate, unconnected clock-authority model.
 - The [authenticated direct-RAM sampling diagnostic](I80386-COLD-DIRECT-RAM-SAMPLING-RESULTS.md) passes nine semantic children and six profile audits. Reconciliation is a sample hotspot; blank native/builtin leaves remain unresolved. The [empty-journal Map correctness result](I80386-COLD-DIRECT-RAM-EMPTY-RESULTS.md) passes actual run 37623392361 at `74ed000b13800725c9f33baa1213ebaf84d3ded6`, with independent full-state and 16 MiB write-replay audits. Its [separate paired timing](I80386-COLD-DIRECT-RAM-EMPTY-PAIRED-RESULTS.md) now passes 36 semantic children but fails native adoption: 2.9052% lower execution CPU than unchanged direct, yet 5.4971× execution CPU and 10.3769× execution wall time versus ordinary JS. Stop the cold native performance experiment; retain ordinary JS.
-- The [386 debugger VGA read correction](https://github.com/CrispStrobe/bw-board/pull/416) landed separately. `readMem('mem', ...)` observes the 386 VGA aperture without changing VGA latches and preserves high physical address handling. The separate VGA debugger-write semantics remain open in lane 5.
-- Lite's historical [Widgets FreeDOS browser acceptance](https://github.com/CrispStrobe/brickwright/blob/main/docs/I80386-FREEDOS-INTERACTION.md) passed at tested source `8cdb766042d5fec01afa167bf53b0c9c95e9c90b` in run 37588422649. It covers boot, C: listing, keyboard make/break, guest hardware mouse packets, resize/fullscreen and continued guest activity through Circuits/Code tab switches. A separate [direct-Circuits input result](https://github.com/CrispStrobe/brickwright/blob/main/docs/I80386-FREEDOS-CIRCUITS-DIRECT-RESULTS.md) passed at tested source `327143c40bfd0e0655395ec7c6cdb940de72c305` in run 37679932133: focused physical keys produced accepted scan codes, changed rendered canvas pixels and printed the owned guest response. Browser-reserved keys, drag capture outside the canvas and a real INT33 mouse-driver application remain unqualified. That historical Lite checkpoint retained bw-board pin `a1126312288867127343c2f9bbdfcd2856a18508`; later engine changes and this native profile are not automatically adopted.
-- Stock xv6 full usertests have historical JS-path acceptance with later PSE/APIC extensions. Keep that evidence separate from strict 386DX behavior and native qualification. Broader OS/application acceptance remains unfinished. The [paired JS accelerator result](I80386-XV6-JS-PAIRED-RESULTS.md) passes actual run 37627659600 at tested source `22ca742ed60e1350ed96110986a09b2ce84620ac`, with two independent original-packet audits: all 18 reported outcomes agree, and all seven measured CPU pairs favor the existing protected32 dispatcher. Whole-child dispatcher/ordinary ratios are 0.762593 CPU and 0.674137 wall on EPYC 9V45/four logical CPUs/Node 20.20.2, approximately 1.31x CPU and 1.48x wall speedup for this free xv6 `forktest`. These include startup/report generation, are not physical 386DX RTx, and do not change the default. The [functional sampling](I80386-XV6-JS-SAMPLING-RESULTS.md) is complete; a [one-array instruction-snapshot experiment](I80386-XV6-JS-SNAPSHOT-RESULTS.md) preserved 18 guest outcomes but failed its paired CPU gate at 1.001349 candidate/baseline and 3/7 favorable pairs. Keep that candidate out of master. The two [rollback support attempts](I80386-XV6-JS-ROLLBACK-PROFILE-PLAN.md) refused before guest execution. The [direct V8 sampler and native lifetime witness](I80386-XV6-JS-ROLLBACK-DIRECT-V8-PLAN.md) now have source-only drafts PR471/PR473. The [first original preflight](receipts/2026-10-09-direct-v8-preflight/README.md) failed header closure before runtime probes. The [original data-only census](receipts/2026-10-09-direct-v8-header-census/README.md) completed and independently identifies the aggregate cap as the first refusal; complete reported regular data is 49,002,796 bytes. The separately named [draft PR477 shared-64-MiB authority preflight](https://github.com/CrispStrobe/bw-board/pull/477) passed all ten enabled checks before its single [original run37919948310](receipts/2026-10-09-direct-v8-64m-preflight-failure/README.md) reported matching headers/Node versions and refused silent `cc1plus --version` output. Root and independent original audits passed within that failure boundary. The separate [draft PR479 tool census](https://github.com/CrispStrobe/bw-board/pull/479) is published at source `8ffca01b8ca675fcd2a3980ffd0697665b080771`: eight new paths, 34 admitted source roles, root/independent source and pure-control review passed; all ten enabled exact-head checks passed with only the two declared optional skips, before its single [original run37945340430](receipts/2026-10-09-direct-v8-tool-census-failure/README.md) retained cc1plus identity and refused collect2 split-output. Root and independent audits pass within that failure boundary. The separate [draft PR482 complete-tool-roster/split-output profile](https://github.com/CrispStrobe/bw-board/pull/482), reviewed source `174767b449b1be4b3e76f41c6e44ffd46ba2edfd`, is now published: eight new paths, 42 admitted roles, root/independent source and CPU-free controls passed. All five tool identities precede compiler-tool version probes; collect2 delegation remains explicitly unverified, with named-ld hashes and direct stdout consistency only. All ten enabled exact-head checks passed before the single [original run37953289876](receipts/2026-10-09-direct-v8-tool-roster/README.md), whose root and independent audits passed within the report-only boundary. The separate [draft PR484 pinned first-build source](https://github.com/CrispStrobe/bw-board/pull/484), reviewed `77fd5fbbc132d48622eb0790c0b2d66a6e66a5a4`, is published with nine new paths / 51 roles, all 42 held unchanged, and passing root/independent source and pure controls. It executes the rechecked compiler target under a closed environment and retains all five post-tool observations on compile failure. All ten enabled exact-head checks passed, with only two declared optional skips. Its single [first-build original](receipts/2026-10-09-direct-v8-first-build-failure/README.md) failed after a complete exit-1 compiler return (zero stdout, 8,146 stderr bytes); root and independent original audits passed within the failure boundary. All five post-compile tool observations matched, but no addon was reported. The diagnostics support a narrow missing-`v8-profiler.h` correction; further compilation and delegated-subprocess behavior remain unqualified. The separate [draft PR485 profiler-header correction](https://github.com/CrispStrobe/bw-board/pull/485), reviewed `b8ce3eb36d6022eb82415c80fdbcf9b37e23284f`, adds nine paths / 60 roles, all 51 inherited roles unchanged, and only one include to its derived addon. Root and independent source review and three CPU-free controls passed. The final workflow-only change uses the bounded launch label `xv6-js-rollback-direct-v8-profiler-header-build`; native and runner bytes are unchanged. The one-shot launch guard and prospective original-result reader also passed root and independent CPU-free review. All ten enabled exact-head checks passed, with only the two declared optional skips. The label was applied once; [corrected unloaded-build run37979252708](receipts/2026-10-09-direct-v8-profiler-header-build/README.md) completed successfully and passes two original-packet audits. It reports a complete exit-zero compile and an explicitly unloaded 33,896-byte addon; no load or sampler support is qualified. Do not remove/reapply its label or dispatch a duplicate. After an audited unloaded build, a separate same-run build-and-load support gate must materialize and reverify the pinned Node executable, rehash the newly built addon, and run four fresh minor/major baseline/enabled children with bounded raw profiles, callback facts and a closed report-only inventory before any unchanged-workload xv6 sampling. Preserve the completed tool-roster authority and the earlier strict-refusal originals. The separate [draft PR488 corrected four-case support source](https://github.com/CrispStrobe/bw-board/pull/488), reviewed `ff8038de317569de3df8e7f6743a901a1f530c97`, publishes ten paths / seventy roles with all sixty held unchanged and passing coordinator/independent source review and four CPU-free controls. It requires same-run build, pinned runtime/addon leases and a closed raw-report inventory, retaining attempted/unknown/verified load state correctly. The standalone prospective reader and one-shot launch guard passed coordinator and independent CPU-free review. All ten enabled exact-head checks passed before the label was applied once. Its [original run38023609973](receipts/2026-10-10-direct-v8-support-failure/README.md) failed in the first minor-baseline child after a complete exit-zero build; both original audits pass within that failure boundary. One selected factory-ancestry sample survives despite 64 designated weak callbacks. Next, prepare a separately named dedicated-allocation-site fixture and full source/lease/raw-grade admission; preserve all four-case lifetime predicates and the original failure. No later child or guest ran; do not rerun or relabel this attempt. No allocation hotspot or new speedup is established. Investigate register/state-copy CPU work separately if evidence points there, inspect segment-cache updates only if observed, and review rollback ownership before selecting another change.
+- The [386 debugger VGA read correction](https://github.com/CrispStrobe/cw-board/pull/416) landed separately. `readMem('mem', ...)` observes the 386 VGA aperture without changing VGA latches and preserves high physical address handling. The separate VGA debugger-write semantics remain open in lane 5.
+- Lite's historical [Widgets FreeDOS browser acceptance](https://github.com/CrispStrobe/crispwright/blob/main/docs/I80386-FREEDOS-INTERACTION.md) passed at tested source `8cdb766042d5fec01afa167bf53b0c9c95e9c90b` in run 37588422649. It covers boot, C: listing, keyboard make/break, guest hardware mouse packets, resize/fullscreen and continued guest activity through Circuits/Code tab switches. A separate [direct-Circuits input result](https://github.com/CrispStrobe/crispwright/blob/main/docs/I80386-FREEDOS-CIRCUITS-DIRECT-RESULTS.md) passed at tested source `327143c40bfd0e0655395ec7c6cdb940de72c305` in run 37679932133: focused physical keys produced accepted scan codes, changed rendered canvas pixels and printed the owned guest response. Browser-reserved keys, drag capture outside the canvas and a real INT33 mouse-driver application remain unqualified. That historical Lite checkpoint retained cw-board pin `a1126312288867127343c2f9bbdfcd2856a18508`; later engine changes and this native profile are not automatically adopted.
+- Stock xv6 full usertests have historical JS-path acceptance with later PSE/APIC extensions. Keep that evidence separate from strict 386DX behavior and native qualification. Broader OS/application acceptance remains unfinished. The [paired JS accelerator result](I80386-XV6-JS-PAIRED-RESULTS.md) passes actual run 37627659600 at tested source `22ca742ed60e1350ed96110986a09b2ce84620ac`, with two independent original-packet audits: all 18 reported outcomes agree, and all seven measured CPU pairs favor the existing protected32 dispatcher. Whole-child dispatcher/ordinary ratios are 0.762593 CPU and 0.674137 wall on EPYC 9V45/four logical CPUs/Node 20.20.2, approximately 1.31x CPU and 1.48x wall speedup for this free xv6 `forktest`. These include startup/report generation, are not physical 386DX RTx, and do not change the default. The [functional sampling](I80386-XV6-JS-SAMPLING-RESULTS.md) is complete; a [one-array instruction-snapshot experiment](I80386-XV6-JS-SNAPSHOT-RESULTS.md) preserved 18 guest outcomes but failed its paired CPU gate at 1.001349 candidate/baseline and 3/7 favorable pairs. Keep that candidate out of master. The two [rollback support attempts](I80386-XV6-JS-ROLLBACK-PROFILE-PLAN.md) refused before guest execution. The [direct V8 sampler and native lifetime witness](I80386-XV6-JS-ROLLBACK-DIRECT-V8-PLAN.md) now have source-only drafts PR471/PR473. The [first original preflight](receipts/2026-10-09-direct-v8-preflight/README.md) failed header closure before runtime probes. The [original data-only census](receipts/2026-10-09-direct-v8-header-census/README.md) completed and independently identifies the aggregate cap as the first refusal; complete reported regular data is 49,002,796 bytes. The separately named [draft PR477 shared-64-MiB authority preflight](https://github.com/CrispStrobe/cw-board/pull/477) passed all ten enabled checks before its single [original run37919948310](receipts/2026-10-09-direct-v8-64m-preflight-failure/README.md) reported matching headers/Node versions and refused silent `cc1plus --version` output. Root and independent original audits passed within that failure boundary. The separate [draft PR479 tool census](https://github.com/CrispStrobe/cw-board/pull/479) is published at source `8ffca01b8ca675fcd2a3980ffd0697665b080771`: eight new paths, 34 admitted source roles, root/independent source and pure-control review passed; all ten enabled exact-head checks passed with only the two declared optional skips, before its single [original run37945340430](receipts/2026-10-09-direct-v8-tool-census-failure/README.md) retained cc1plus identity and refused collect2 split-output. Root and independent audits pass within that failure boundary. The separate [draft PR482 complete-tool-roster/split-output profile](https://github.com/CrispStrobe/cw-board/pull/482), reviewed source `174767b449b1be4b3e76f41c6e44ffd46ba2edfd`, is now published: eight new paths, 42 admitted roles, root/independent source and CPU-free controls passed. All five tool identities precede compiler-tool version probes; collect2 delegation remains explicitly unverified, with named-ld hashes and direct stdout consistency only. All ten enabled exact-head checks passed before the single [original run37953289876](receipts/2026-10-09-direct-v8-tool-roster/README.md), whose root and independent audits passed within the report-only boundary. The separate [draft PR484 pinned first-build source](https://github.com/CrispStrobe/cw-board/pull/484), reviewed `77fd5fbbc132d48622eb0790c0b2d66a6e66a5a4`, is published with nine new paths / 51 roles, all 42 held unchanged, and passing root/independent source and pure controls. It executes the rechecked compiler target under a closed environment and retains all five post-tool observations on compile failure. All ten enabled exact-head checks passed, with only two declared optional skips. Its single [first-build original](receipts/2026-10-09-direct-v8-first-build-failure/README.md) failed after a complete exit-1 compiler return (zero stdout, 8,146 stderr bytes); root and independent original audits passed within the failure boundary. All five post-compile tool observations matched, but no addon was reported. The diagnostics support a narrow missing-`v8-profiler.h` correction; further compilation and delegated-subprocess behavior remain unqualified. The separate [draft PR485 profiler-header correction](https://github.com/CrispStrobe/cw-board/pull/485), reviewed `b8ce3eb36d6022eb82415c80fdbcf9b37e23284f`, adds nine paths / 60 roles, all 51 inherited roles unchanged, and only one include to its derived addon. Root and independent source review and three CPU-free controls passed. The final workflow-only change uses the bounded launch label `xv6-js-rollback-direct-v8-profiler-header-build`; native and runner bytes are unchanged. The one-shot launch guard and prospective original-result reader also passed root and independent CPU-free review. All ten enabled exact-head checks passed, with only the two declared optional skips. The label was applied once; [corrected unloaded-build run37979252708](receipts/2026-10-09-direct-v8-profiler-header-build/README.md) completed successfully and passes two original-packet audits. It reports a complete exit-zero compile and an explicitly unloaded 33,896-byte addon; no load or sampler support is qualified. Do not remove/reapply its label or dispatch a duplicate. After an audited unloaded build, a separate same-run build-and-load support gate must materialize and reverify the pinned Node executable, rehash the newly built addon, and run four fresh minor/major baseline/enabled children with bounded raw profiles, callback facts and a closed report-only inventory before any unchanged-workload xv6 sampling. Preserve the completed tool-roster authority and the earlier strict-refusal originals. The separate [draft PR488 corrected four-case support source](https://github.com/CrispStrobe/cw-board/pull/488), reviewed `ff8038de317569de3df8e7f6743a901a1f530c97`, publishes ten paths / seventy roles with all sixty held unchanged and passing coordinator/independent source review and four CPU-free controls. It requires same-run build, pinned runtime/addon leases and a closed raw-report inventory, retaining attempted/unknown/verified load state correctly. The standalone prospective reader and one-shot launch guard passed coordinator and independent CPU-free review. All ten enabled exact-head checks passed before the label was applied once. Its [original run38023609973](receipts/2026-10-10-direct-v8-support-failure/README.md) failed in the first minor-baseline child after a complete exit-zero build; both original audits pass within that failure boundary. One selected factory-ancestry sample survives despite 64 designated weak callbacks. Next, prepare a separately named dedicated-allocation-site fixture and full source/lease/raw-grade admission; preserve all four-case lifetime predicates and the original failure. No later child or guest ran; do not rerun or relabel this attempt. No allocation hotspot or new speedup is established. Investigate register/state-copy CPU work separately if evidence points there, inspect segment-cache updates only if observed, and review rollback ownership before selecting another change.
 - The [owned DOS/32A LE client](I80386-DOS32A-OWNED-LE-RESULTS.md) passed a finite FreeDOS and independent QEMU application gate at source `f8748bcf8dc5c20b37fe62340b7ea42a048cb144` in run 37648932918. The AT observed 32-bit protected entry, arithmetic, DOS print, zero exit and returned shell; QEMU produced the same output and return files. This does not qualify mouse, DPMI, strict 386 hardware, complete machine-state parity or speed.
 
 ## How to take a lane
@@ -37,7 +37,7 @@ Each lane below has an initial deliverable and a completion gate. Work in an iso
 
 ### 1. Native RAM ownership and coherence
 
-**Repository:** bw-board. **Reached:** both the [companion profile](I80386-COLD-OWNED-RAM-RESULTS.md) and the [ABI 5 same-DSO direct profile](I80386-COLD-DIRECT-RAM-RESULTS.md) passed their actual finite cold parity gates. Direct tested source is `acdb5dcef438c0ac7bc3c7794d43af4371d6e0d1`; its original source, failed attempts and actual artifact remain immutable evidence. **Timing reached:** both the [original direct paired gate](I80386-COLD-DIRECT-RAM-PAIRED-RESULTS.md) and the [empty-journal paired gate](I80386-COLD-DIRECT-RAM-EMPTY-PAIRED-RESULTS.md) pass semantics but fail adoption against ordinary JS. The latter measured a 2.9052% execution-CPU reduction from one provider change on its host, while candidate/JS remained 5.4971×. Keep ordinary JS and stop this cold native performance lane. Preserve its correctness oracle, source identities and raw failures; do not expand the cold native interface or repeat an unchanged guest merely to refresh documentation. The source-only clock-authority model in lane 2 remains separate and unintegrated.
+**Repository:** cw-board. **Reached:** both the [companion profile](I80386-COLD-OWNED-RAM-RESULTS.md) and the [ABI 5 same-DSO direct profile](I80386-COLD-DIRECT-RAM-RESULTS.md) passed their actual finite cold parity gates. Direct tested source is `acdb5dcef438c0ac7bc3c7794d43af4371d6e0d1`; its original source, failed attempts and actual artifact remain immutable evidence. **Timing reached:** both the [original direct paired gate](I80386-COLD-DIRECT-RAM-PAIRED-RESULTS.md) and the [empty-journal paired gate](I80386-COLD-DIRECT-RAM-EMPTY-PAIRED-RESULTS.md) pass semantics but fail adoption against ordinary JS. The latter measured a 2.9052% execution-CPU reduction from one provider change on its host, while candidate/JS remained 5.4971×. Keep ordinary JS and stop this cold native performance lane. Preserve its correctness oracle, source identities and raw failures; do not expand the cold native interface or repeat an unchanged guest merely to refresh documentation. The source-only clock-authority model in lane 2 remains separate and unintegrated.
 
 Start at `scripts/bochs-cpu3-native-cold-direct-ram/`, its result receipt, and the separate `scripts/cold-direct-ram-paired/` timing harness. The direct profile copies one RAM/ROM session into the CPU3 addon and routes physical RAM/ROM/open-bus effects to C++ without a JS memory callback or shared pointer to a second DSO. It preserves compact progress and the existing JS clock, ROM-page, PIO and device callbacks, transferring the clock tape before a memory effect. It remains fixed-A20, ordinary-memory and ROM-execution-only; MMIO ownership, paging, DMA, executed RAM writes and a clock lease are outside this profile. Its PAGE clock flush and actual page callback have separate boundary kinds; retain that regression and strict page tickets.
 
@@ -51,7 +51,7 @@ Preserve the implemented distinct, authenticated ABI and addon identity. ABI4's 
 
 ### 2. Reduce crossings with explicit clock authority
 
-**Repository:** bw-board. **Dependency:** lane 1 coherence qualification is reached for the finite cold-ROM profile; its paired timing passed semantics and failed adoption against ordinary JS. Preserve that profile and failed result; introduce clock authority separately.
+**Repository:** cw-board. **Dependency:** lane 1 coherence qualification is reached for the finite cold-ROM profile; its paired timing passed semantics and failed adoption against ordinary JS. Preserve that profile and failed result; introduce clock authority separately.
 
 Read the MEMORY fusion runtime and `scripts/cold-native-compact-progress-performance/README.md`. Introduce a distinct owned-slice clock lease carrying N/Q, the six-clocks-per-Q ledger, earliest device deadline, mapping/A20 epoch and IRQ state. Do not fabricate the older seven-word JS pre-effect reply or silently skip its callback contract.
 
@@ -61,7 +61,7 @@ Stop at deadline/event, PIO, IRQ eligibility/delivery, HLT, fault, code write, m
 
 ### 3. Extend protected-mode differential coverage
 
-**Repository:** bw-board. **Ready to start:** independent of the cold speed lane.
+**Repository:** cw-board. **Ready to start:** independent of the cold speed lane.
 
 The [finite paged IRQ0/IRET result](I80386-PAGED-IRQ-RESULTS.md) passes actual run 37622795990 at `8f1be780b191176ff1d3789b38e2c73e48041198`, with independent original-packet audits. It covers same-CPL0 code16 delivery, one genuine zero-Q IRQ cut, handler marker, IRET and one interrupted store, with ten-page replay. Four original failures and two unmatched memory phases remain preserved. Do not repeat that unchanged fixture. Next add one privilege-changing interrupt/IRET or restart fixture, keeping code16/code32 frames explicit; TSS, VM86 and task interactions remain separate gates.
 
@@ -73,10 +73,10 @@ Compare returned CPU/cache fields, complete selected pages and board state; inde
 
 ### Ordinary-JS ring-changing INT/IRETD fixture
 
-**Status — 2026-10-26:** ownership claim [PR643](https://github.com/CrispStrobe/bw-board/pull/643)
-and implementation [PR645](https://github.com/CrispStrobe/bw-board/pull/645)
+**Status — 2026-10-26:** ownership claim [PR643](https://github.com/CrispStrobe/cw-board/pull/643)
+and implementation [PR645](https://github.com/CrispStrobe/cw-board/pull/645)
 are merged. PR645 landed as
-[`b51be2c6`](https://github.com/CrispStrobe/bw-board/commit/b51be2c62ee57214350bd00db667c147a25748f3).
+[`b51be2c6`](https://github.com/CrispStrobe/cw-board/commit/b51be2c62ee57214350bd00db667c147a25748f3).
 The current default branch contains the source, independent readers and inactive
 same-job V3 cleanup route. Use those adapters rather than reconstructing them.
 **VM86 common-context fixture — 2026-10-27:** a separate lane owns
@@ -96,7 +96,7 @@ Source landing does not resolve either failure or qualify the whole 386.
 bounded runner and original-only validation, dropped preparation and bootstrap
 adapters, immutable request/event admission, fixed Git blob transport and
 fresh readonly installation. The
-[subsequent prerequisite checkpoint](https://github.com/CrispStrobe/bw-board/commit/e99d28c7dd29e5a73059df039564c4242c875a8d)
+[subsequent prerequisite checkpoint](https://github.com/CrispStrobe/cw-board/commit/e99d28c7dd29e5a73059df039564c4242c875a8d)
 connects fresh setup to a separate independently implemented readonly observer,
 then drops to the invoker identity before fixed original retention, independent
 prerequisite admission and bounded versioned log publication. The seven-mode
@@ -107,7 +107,7 @@ installed inputs and all five resource groups; write-only kill controls are
 metadata-only. Its mocked peak is eleven descriptors under the unchanged cap.
 These are mocked source-boundary results, not actual resource ownership.
 
-The [runtime source checkpoint](https://github.com/CrispStrobe/bw-board/commit/337c8169)
+The [runtime source checkpoint](https://github.com/CrispStrobe/cw-board/commit/337c8169)
 adds an immutable external superset gate before and after runtime discovery,
 independent stable-graph admission and a separate fixed metadata inventory
 endpoint. Its source and workflow guards remain false. The runtime expectation
@@ -116,7 +116,7 @@ is versioned separately from raw ASLR-bearing observations, which remain retaine
 methods pass; the prior 198 runner bodies are held. Seventeen additional runtime
 source mutations are detected. None of these mocked controls is a hosted result.
 
-The [execution-delivery checkpoint](https://github.com/CrispStrobe/bw-board/commit/ba90a2ea)
+The [execution-delivery checkpoint](https://github.com/CrispStrobe/cw-board/commit/ba90a2ea)
 connects the admitted runtime to concrete preparation, bootstrap and controller
 descriptors, explicit phase v4 and an independent V8 original reader. The guarded
 `actual` job selects `--hosted-runtime-actual`, sets up the existing selected Node
@@ -135,7 +135,7 @@ Both inventory and actual remain source/workflow disabled at this checkpoint.
 Fixed Git/checkout/setup/sudo and pre-admission interpreter startup are trusted
 hosted platform boundaries, not complete executable or whole-host attestation.
 
-The [metadata-only activation](https://github.com/CrispStrobe/bw-board/commit/a33eef32)
+The [metadata-only activation](https://github.com/CrispStrobe/cw-board/commit/a33eef32)
 enables only the inventory reader guard and inventory job. Actual source/job
 remain false. All reader function bodies and actual-job bytes are unchanged;
 seven runtime controls and three targeted activation mutations pass. An exact
@@ -146,7 +146,7 @@ consumed event or original acquisition.
 The first metadata event is consumed for source
 `dff8f6b0d5374afd41eb73b7ae4506f81c1651c3` and request digest
 `ca83b600c7c5ca72e169031df94076da0c37ac662e30bd97f1cf5e8a2060e525`:
-[run 39108893671](https://github.com/CrispStrobe/bw-board/actions/runs/39108893671).
+[run 39108893671](https://github.com/CrispStrobe/cw-board/actions/runs/39108893671).
 The run failed before any completed executable-file fact or tool probe:
 `bounded inventory regular file and mode`. Its sole official original has been
 acquired and independently audited; do not repeat its label or download. The
@@ -155,7 +155,7 @@ an already-enabled parent controller set at that finite instant, without
 establishing a continuous ownership lease. It contains no rejected-file stat or
 path, so neither its precise cause nor QEMU readiness is established.
 
-The [failure-diagnostic checkpoint](https://github.com/CrispStrobe/bw-board/commit/6c521914)
+The [failure-diagnostic checkpoint](https://github.com/CrispStrobe/cw-board/commit/6c521914)
 adds failure-only `inventory.rejectedFiles` with available named/held stat,
 readback and close observations. It preserves the regular-file, extent and
 non-group/world-writable guards and refuses before content/tool execution when
@@ -164,7 +164,7 @@ mutations; successful inventory schemas and actual guards remain held. These
 source controls do not repair or qualify the earlier failed inventory.
 
 Start with the immutable
-[source README](https://github.com/CrispStrobe/bw-board/blob/ba90a2ea/scripts/i80386-ring3-int-iret/README.md)
+[source README](https://github.com/CrispStrobe/cw-board/blob/ba90a2ea/scripts/i80386-ring3-int-iret/README.md)
 and the existing adapters in `scripts/i80386-ring3-int-iret/run.py`.
 The remaining tasks below stay within the owned fixture paths. A CPU/device,
 unrelated workflow or dependency change needs a separately reviewed scope.
@@ -372,9 +372,9 @@ physical timing, performance or an installed consumer.
 
 ### 4. CLI and GUI media/package handling
 
-**Repositories:** bw-board first for shared parsing/adapter behavior; brickwright-lite for UI and exact dependency-pin adoption. **Ready to start:** frontend work can proceed independently of native optimization.
+**Repositories:** cw-board first for shared parsing/adapter behavior; brickwright-lite for UI and exact dependency-pin adoption. **Ready to start:** frontend work can proceed independently of native optimization.
 
-Use `scripts/run-dos.mjs`, `scripts/run-i80386-at-console.mjs`, [loading guide](X86-LOADING-GUIDE.md), and [Brickwright GUI guide](https://github.com/CrispStrobe/brickwright/blob/main/docs/I80386-GUI.md). Preserve the distinction between direct DOS services and BIOS disk boot. Audit existing media/config parsers before adding another loader.
+Use `scripts/run-dos.mjs`, `scripts/run-i80386-at-console.mjs`, [loading guide](X86-LOADING-GUIDE.md), and [CrispWright GUI guide](https://github.com/CrispStrobe/crispwright/blob/main/docs/I80386-GUI.md). Preserve the distinction between direct DOS services and BIOS disk boot. Audit existing media/config parsers before adding another loader.
 
 First unify DOSBox relative-path resolution and raw-disk geometry validation across CLI and GUI. Then add bounded ZIP/package admission: size/count caps, path traversal rejection, deterministic config/media selection, unsupported-command reporting and no host-shell execution. ISO loading needs an actual CD-ROM/ATAPI device and firmware/guest path; report it as unsupported until that exists. Add explicit disk writeback/export separately, with original images preserved.
 
@@ -382,11 +382,11 @@ First unify DOSBox relative-path resolution and raw-disk geometry validation acr
 
 ### 5. Console, VGA, mouse and large Widgets acceptance
 
-**Repositories:** brickwright-lite UI; bw-board only for shared target/input fixes. **Ready to start:** independent frontend lane; coordinate adapter changes with lane 4.
+**Repositories:** brickwright-lite UI; cw-board only for shared target/input fixes. **Ready to start:** independent frontend lane; coordinate adapter changes with lane 4.
 
 Read Lite `docs/I80386-GUI.md`, `docs/I80386-FREEDOS-INTERACTION.md`, `docs/X86-LOADING-SCOPE.md`, and `docs/generated/LANGUAGE-DEVICE-MATRIX.md`. The bounded actual FreeDOS browser scenario above is reached; preserve its source, dependency pin, screen/input records and previous failed harness evidence.
 
-**Next deliverable:** exercise direct Circuits guest input, drag capture outside the pane, reserved browser keys, restart/error handling and a real guest mouse-driver/application response. [Lite PR707](https://github.com/CrispStrobe/brickwright/pull/707) owns the direct Circuits input gate. Its first two attempts stopped before guest launch on installed-source origin and build-identity checks. The [third run 37632115411](https://github.com/CrispStrobe/brickwright/actions/runs/37632115411) reached guest boot, listing and PS/2 setup, then failed because the Controller canvas covered the VDP parent click point; it did not prove direct guest keys. The fourth [run 37640159639](https://github.com/CrispStrobe/brickwright/actions/runs/37640159639) at source `2befc3bd` physically selected Debugger and focused the VDP, then failed its prior-output pixel assertion before sending Circuit keys. Its screenshot visibly retains `PS2 DONE`; investigate the pixel observer against the actual renderer rather than replacing it with guest-memory acceptance. Corrections retain exact repository/commit/package-byte admission; direct Circuits guest input remains unqualified until an actual result passes. Do not infer acceptance from its source controls. Preserve Widgets fullscreen/resize and Code tab behavior. For CLI, separately exercise live TTY input, redraw/exit, restored host terminal state and mouse-capable terminal handling. Do not infer those results from tab switching, synthetic DOM input or a hardware mouse packet alone.
+**Next deliverable:** exercise direct Circuits guest input, drag capture outside the pane, reserved browser keys, restart/error handling and a real guest mouse-driver/application response. [Lite PR707](https://github.com/CrispStrobe/crispwright/pull/707) owns the direct Circuits input gate. Its first two attempts stopped before guest launch on installed-source origin and build-identity checks. The [third run 37632115411](https://github.com/CrispStrobe/crispwright/actions/runs/37632115411) reached guest boot, listing and PS/2 setup, then failed because the Controller canvas covered the VDP parent click point; it did not prove direct guest keys. The fourth [run 37640159639](https://github.com/CrispStrobe/crispwright/actions/runs/37640159639) at source `2befc3bd` physically selected Debugger and focused the VDP, then failed its prior-output pixel assertion before sending Circuit keys. Its screenshot visibly retains `PS2 DONE`; investigate the pixel observer against the actual renderer rather than replacing it with guest-memory acceptance. Corrections retain exact repository/commit/package-byte admission; direct Circuits guest input remains unqualified until an actual result passes. Do not infer acceptance from its source controls. Preserve Widgets fullscreen/resize and Code tab behavior. For CLI, separately exercise live TTY input, redraw/exit, restored host terminal state and mouse-capable terminal handling. Do not infer those results from tab switching, synthetic DOM input or a hardware mouse packet alone.
 
 **Completion gate:** one reproducible free-media scenario with an observable guest response for each newly claimed interaction. Publish the exact dependency pin and browser build; update generated matrix inputs through their generator rather than manually asserting support. Engine fixes require explicit consumer adoption and installed/browser qualification.
 
@@ -394,7 +394,7 @@ Read Lite `docs/I80386-GUI.md`, `docs/I80386-FREEDOS-INTERACTION.md`, `docs/X86-
 
 ### 6. Free OS and application acceptance
 
-**Repository:** bw-board for guests; brickwright-lite for frontend acceptance. **Ready to start:** one bounded guest at a time.
+**Repository:** cw-board for guests; brickwright-lite for frontend acceptance. **Ready to start:** one bounded guest at a time.
 
 Read [guest acceptance](X86-GUEST-ACCEPTANCE.md), [compatibility roadmap](X86-COMPATIBILITY-ROADMAP.md), and the reached [owned LE application result](I80386-DOS32A-OWNED-LE-RESULTS.md). The owned DPMI client has reached the finite gates below. Next qualify its selected allocation frame and a free application with an observed input/device response, then ELKS and appropriate freely licensed small-Unix fixtures. Revisit MINIX only after verifying the exact release's redistributability and required hardware; the historical `scripts/probe-16bit-os.mjs` probe is not an automatic qualification of every CPU/profile. Treat xv6 as the explicit later-feature machine profile.
 
@@ -403,7 +403,7 @@ For each image, record license/provenance/hash, CPU/board profile, BIOS, geometr
 The next free/owned application suite is a sequence of distinct gates, not a present compatibility claim:
 
 1. The **owned minimal 32-bit LE client** reached a [finite FreeDOS and QEMU DOS/32A gate](I80386-DOS32A-OWNED-LE-RESULTS.md): protected entry, arithmetic, DOS output, zero exit and shell return were observed. The extender `binw/dos32a.exe` at revision `06d8e3a0b2397d872205d6c99a7de0d6b8628bcc` has SHA-256 `d189be603e72f79d3c2f68114eb34d0cab8bd9744ef0f327497d57bcd8e16817`; it was acquired and executed with its license and acknowledgment retained in the evidence, but **not bundled** here. Allocation above 1 MiB and timer service remain separate gates. DOS/32A compatibility does not itself prove original DOS/4GW compatibility.
-2. The separate owned DJGPP/CWSDPMI client reached a bounded [AT completion result](I80386-DPMI-AT-COMPLETION-RESULTS.md): checked allocation/readback, one simulated timer call, exact output, zero exit and shell return. Its source [PR456](https://github.com/CrispStrobe/bw-board/pull/456) is closed without a PR merge; its exact head is integrated into master history. The separate new client passed its first [QEMU high-linear-memory and advancing-timer gate](I80386-DPMI-HIGHMEM-QEMU-RESULTS.md) at the source of closed [PR458](https://github.com/CrispStrobe/bw-board/pull/458). The same client then passed its first [finite AT high-linear-memory/timer gate](I80386-DPMI-HIGHMEM-AT-RESULTS.md) at the source of closed [PR459](https://github.com/CrispStrobe/bw-board/pull/459); the [contract](I80386-DPMI-HIGHMEM-TIMER-PLAN.md) links the [next single-allocation frame-attribution lane](I80386-DPMI-FRAME-ATTRIBUTION-LANE.md). Neither finite result establishes physical placement, calibrated RTx or interrupt/callback ownership. The subsequent [owned 0501 task-core outcome](receipts/2026-10-09-0501-task-outcome/README.md) records normal return into ring0 while preserving the frame guard refusal; exact original task/frame resumption remains the next bounded diagnostic. The [task-excursion CPU prerequisite](receipts/2026-10-09-task-excursion-cpu/README.md) passed three finite xv6 regressions and 94 focused controls at draft PR472; the separate same-machine diagnostic source is published in draft PR474, whose 12 enabled checks passed before the single [diagnostic run37907258126](https://github.com/CrispStrobe/bw-board/actions/runs/37907258126) was launched. The [original diagnostic](receipts/2026-10-09-task-excursion-at/README.md) captured two committed task transfers before its protected-only observer refused after PE cleared; original-task resumption and owned frame return remain unqualified. The separate mode-recorder CPU source is published in [draft PR476](https://github.com/CrispStrobe/bw-board/pull/476), with 14 new authored controls. Its [first CPU-control failure](receipts/2026-10-09-task-mode-cpu-failure/README.md) preceded xv6 build; the test-only in-range fixture correction is pushed and the [corrected original hosted CPU/xv6 result](receipts/2026-10-09-task-mode-cpu-success/README.md) passes root and independent audit; all twelve enabled exact-head checks passed with only the two declared optional skips. The separately named bounded guest diagnostic is published in [draft PR478](https://github.com/CrispStrobe/bw-board/pull/478), reviewed source `f2fb33f921bf99b23d1e88ee889512d5d4ee6318`: ten new paths, 215 admitted roles, 64 import-graph nodes and passing pure controls. All ten enabled checks passed with only two declared optional skips before the [independently audited original run37938657230](receipts/2026-10-09-task-mode-at/README.md). It records two task transfers and source-attributed PE clear/set changes, then refuses an unhooked CS-context reload; original-task resumption and frame return remain unqualified. The bounded CS-transfer source is now published in the source of closed [PR480](https://github.com/CrispStrobe/bw-board/pull/480), reviewed `33a8f62a8ac3613007e80f2f3ee066d6ea987edf`: three paths, source/syntax review passed, 17 new authored controls; the [first original hosted run37940838674](receipts/2026-10-09-far-attribution-cpu-failure/README.md) failed 16 fixture setup cases before xv6 build/boot. The test-only correction `6191a70650142ea46552c2d417eb7eb62aa08e38` preserves CPU bytes. The [first corrected original run37942619141](receipts/2026-10-09-far-attribution-cpu-success/README.md) passed independent and root audits: 131 focused controls and three finite xv6 scenarios. All twelve enabled exact-head checks passed with only two declared optional skips. The separate [closed PR483 connected far-reload source](https://github.com/CrispStrobe/bw-board/pull/483), reviewed `72d0b32e8bd7d658447745129119e2300ad6bec1`, is published: eight new paths / 224 roles / 64 recursive JS nodes, root/independent source and CPU-free controls passed. Its bounded grader joins two committed task transfers, decoded PE clear/set and the adjacent source-issued CS ticket with full context agreement, while preserving strict frame refusal and null return. All ten enabled exact-head checks passed, with only two declared optional skips. Its single [far-reload original](receipts/2026-10-09-far-attribution-at-failure/README.md) failed with the frozen exact-two attribution grader refusing a bounded 15-transfer/15-mode-change tape; root and independent original audits passed within that failure boundary. The MOV CR0 steps 47/442 and source-issued EA step 443 are an observed prefix, not whole-tape qualification. Strict frame refusal and null return remain. The separate retained-original prefix audit now confirms all five source-record-consistent CR0/far triplets without qualifying the whole task-return chain. A later uncommitted step-1859 vector-14 fault fact does not establish servicing, cause or a CPU defect; the separately admitted fault-outcome connection is next after its CPU prerequisite qualifies. The frozen PR478 runner must not be reused for this changed source. Preserve frozen earlier results and strict frame rules.
+2. The separate owned DJGPP/CWSDPMI client reached a bounded [AT completion result](I80386-DPMI-AT-COMPLETION-RESULTS.md): checked allocation/readback, one simulated timer call, exact output, zero exit and shell return. Its source [PR456](https://github.com/CrispStrobe/cw-board/pull/456) is closed without a PR merge; its exact head is integrated into master history. The separate new client passed its first [QEMU high-linear-memory and advancing-timer gate](I80386-DPMI-HIGHMEM-QEMU-RESULTS.md) at the source of closed [PR458](https://github.com/CrispStrobe/cw-board/pull/458). The same client then passed its first [finite AT high-linear-memory/timer gate](I80386-DPMI-HIGHMEM-AT-RESULTS.md) at the source of closed [PR459](https://github.com/CrispStrobe/cw-board/pull/459); the [contract](I80386-DPMI-HIGHMEM-TIMER-PLAN.md) links the [next single-allocation frame-attribution lane](I80386-DPMI-FRAME-ATTRIBUTION-LANE.md). Neither finite result establishes physical placement, calibrated RTx or interrupt/callback ownership. The subsequent [owned 0501 task-core outcome](receipts/2026-10-09-0501-task-outcome/README.md) records normal return into ring0 while preserving the frame guard refusal; exact original task/frame resumption remains the next bounded diagnostic. The [task-excursion CPU prerequisite](receipts/2026-10-09-task-excursion-cpu/README.md) passed three finite xv6 regressions and 94 focused controls at draft PR472; the separate same-machine diagnostic source is published in draft PR474, whose 12 enabled checks passed before the single [diagnostic run37907258126](https://github.com/CrispStrobe/cw-board/actions/runs/37907258126) was launched. The [original diagnostic](receipts/2026-10-09-task-excursion-at/README.md) captured two committed task transfers before its protected-only observer refused after PE cleared; original-task resumption and owned frame return remain unqualified. The separate mode-recorder CPU source is published in [draft PR476](https://github.com/CrispStrobe/cw-board/pull/476), with 14 new authored controls. Its [first CPU-control failure](receipts/2026-10-09-task-mode-cpu-failure/README.md) preceded xv6 build; the test-only in-range fixture correction is pushed and the [corrected original hosted CPU/xv6 result](receipts/2026-10-09-task-mode-cpu-success/README.md) passes root and independent audit; all twelve enabled exact-head checks passed with only the two declared optional skips. The separately named bounded guest diagnostic is published in [draft PR478](https://github.com/CrispStrobe/cw-board/pull/478), reviewed source `f2fb33f921bf99b23d1e88ee889512d5d4ee6318`: ten new paths, 215 admitted roles, 64 import-graph nodes and passing pure controls. All ten enabled checks passed with only two declared optional skips before the [independently audited original run37938657230](receipts/2026-10-09-task-mode-at/README.md). It records two task transfers and source-attributed PE clear/set changes, then refuses an unhooked CS-context reload; original-task resumption and frame return remain unqualified. The bounded CS-transfer source is now published in the source of closed [PR480](https://github.com/CrispStrobe/cw-board/pull/480), reviewed `33a8f62a8ac3613007e80f2f3ee066d6ea987edf`: three paths, source/syntax review passed, 17 new authored controls; the [first original hosted run37940838674](receipts/2026-10-09-far-attribution-cpu-failure/README.md) failed 16 fixture setup cases before xv6 build/boot. The test-only correction `6191a70650142ea46552c2d417eb7eb62aa08e38` preserves CPU bytes. The [first corrected original run37942619141](receipts/2026-10-09-far-attribution-cpu-success/README.md) passed independent and root audits: 131 focused controls and three finite xv6 scenarios. All twelve enabled exact-head checks passed with only two declared optional skips. The separate [closed PR483 connected far-reload source](https://github.com/CrispStrobe/cw-board/pull/483), reviewed `72d0b32e8bd7d658447745129119e2300ad6bec1`, is published: eight new paths / 224 roles / 64 recursive JS nodes, root/independent source and CPU-free controls passed. Its bounded grader joins two committed task transfers, decoded PE clear/set and the adjacent source-issued CS ticket with full context agreement, while preserving strict frame refusal and null return. All ten enabled exact-head checks passed, with only two declared optional skips. Its single [far-reload original](receipts/2026-10-09-far-attribution-at-failure/README.md) failed with the frozen exact-two attribution grader refusing a bounded 15-transfer/15-mode-change tape; root and independent original audits passed within that failure boundary. The MOV CR0 steps 47/442 and source-issued EA step 443 are an observed prefix, not whole-tape qualification. Strict frame refusal and null return remain. The separate retained-original prefix audit now confirms all five source-record-consistent CR0/far triplets without qualifying the whole task-return chain. A later uncommitted step-1859 vector-14 fault fact does not establish servicing, cause or a CPU defect; the separately admitted fault-outcome connection is next after its CPU prerequisite qualifies. The frozen PR478 runner must not be reused for this changed source. Preserve frozen earlier results and strict frame rules.
    **Source-status refresh — 2026-10-26:** PR456, PR458, PR459, PR480 and PR483
    closed without merging as PRs. Their exact heads are ancestors of master
    `2d5a1b521a612546feadeed4ed253700490b97dc`; this records integration into
@@ -420,7 +420,7 @@ The next free/owned application suite is a sequence of distinct gates, not a pre
 
 ### 7. Comparable RTx and physical calibration
 
-**Repository:** bw-board. **Dependency:** an unchanged qualified workload/profile; can measure the JS baseline now.
+**Repository:** cw-board. **Dependency:** an unchanged qualified workload/profile; can measure the JS baseline now.
 
 Read [RTx platform scope](X86-RTX-PLATFORMS.md) and [10× performance plan](I80386-10X-PERFORMANCE.md). Measure VPS and GitHub CPU runs separately with exact host/CPU allocation, Node/toolchain, source, media and timing windows. CPU emulation does not acquire a GPU speedup merely by running on a GPU host. Additional platforms need an actual run; never fill their cells from a different host's results.
 
@@ -437,10 +437,10 @@ These are the same EPYC 9V45/four-logical-CPU, Node 20.20.2 GitHub measurements;
 
 ## Suggested dispatch
 
-The lane 1 cold native performance decision is reached and fails adoption; lane 3 finite paged IRQ is reached. Assign one worker to measured functional-JS application costs and the free/owned extender suite, and one to direct GUI input and live CLI acceptance; a coordinator reviews exact source, invariants and original evidence. The [lane 2 clock-authority draft](https://github.com/CrispStrobe/bw-board/pull/423) remains an unconnected source-only model, with no performance integration authorized by the failed native gate. Frontend workers can take lanes 4–5 with explicit file ownership. Each accepted guest in lane 6 supplies a concrete regression workload. Stop each change at its own completion gate, publish the result and refresh this handoff rather than letting a long-running branch's SHAs become implicit authority.
+The lane 1 cold native performance decision is reached and fails adoption; lane 3 finite paged IRQ is reached. Assign one worker to measured functional-JS application costs and the free/owned extender suite, and one to direct GUI input and live CLI acceptance; a coordinator reviews exact source, invariants and original evidence. The [lane 2 clock-authority draft](https://github.com/CrispStrobe/cw-board/pull/423) remains an unconnected source-only model, with no performance integration authorized by the failed native gate. Frontend workers can take lanes 4–5 with explicit file ownership. Each accepted guest in lane 6 supplies a concrete regression workload. Stop each change at its own completion gate, publish the result and refresh this handoff rather than letting a long-running branch's SHAs become implicit authority.
 
 
-The DPMI fault-outcome prerequisite is now [draft PR486](https://github.com/CrispStrobe/bw-board/pull/486)
+The DPMI fault-outcome prerequisite is now [draft PR486](https://github.com/CrispStrobe/cw-board/pull/486)
 at reviewed `33d53542aa4375f9eb4c3c508ecf9bc8b1bba0d9`: a separate default-off
 recorder, twenty authored tests and a diagnostic README, with root/independent
 static review passed. The [original hosted qualification](receipts/2026-10-09-pf-outcome-cpu/README.md)
@@ -449,7 +449,7 @@ controls and three finite free xv6 scenarios. All twelve enabled exact-head
 checks passed, with only the two declared optional skips. Its next worker must
 follow the [fault-outcome connection contract](I80386-DPMI-TASK-EXCURSION-LANE.md#separate-page-fault-delivery-outcome-source),
 including the explicit pre-continuation arm gate and distinct attempted/committed
-counter binding. The separately named [draft PR487 connection](https://github.com/CrispStrobe/bw-board/pull/487),
+counter binding. The separately named [draft PR487 connection](https://github.com/CrispStrobe/cw-board/pull/487),
 reviewed `6c342303f619035b5037426cef335d059628e3dc`, adds twelve paths with
 238 admitted Git roles and 71 recursive JavaScript nodes. Coordinator and
 independent source review and Python controls passed; JavaScript mock controls
@@ -465,19 +465,19 @@ ordering in a separately named hosted control-only gate, then develop a new
 source-admitted connected profile. Do not rerun or relabel the original. No PF
 report or frame-return result exists.
 
-The next admitted profiles are [PR492](https://github.com/CrispStrobe/bw-board/pull/492) (PF mock-corrected, four new files / 243 roles / 71 import nodes) and [PR491](https://github.com/CrispStrobe/bw-board/pull/491) (target-site support, ten new files / 84 roles, 74 held). Both pass coordinator/independent source review and CPU-free controls. The PF mocks have separate hosted control-only qualification; both profiles have independently reviewed prospective readers and one-shot guards. The PF guard also binds the prior hosted-mock audit receipts. Require all enabled exact-head checks before their distinct labels are applied once. At that prepared-source checkpoint, neither new profile had an actual result; preserve the failed originals and their unqualified boundaries.
+The next admitted profiles are [PR492](https://github.com/CrispStrobe/cw-board/pull/492) (PF mock-corrected, four new files / 243 roles / 71 import nodes) and [PR491](https://github.com/CrispStrobe/cw-board/pull/491) (target-site support, ten new files / 84 roles, 74 held). Both pass coordinator/independent source review and CPU-free controls. The PF mocks have separate hosted control-only qualification; both profiles have independently reviewed prospective readers and one-shot guards. The PF guard also binds the prior hosted-mock audit receipts. Require all enabled exact-head checks before their distinct labels are applied once. At that prepared-source checkpoint, neither new profile had an actual result; preserve the failed originals and their unqualified boundaries.
 
 The next DPMI worker must follow the [conditional post-PF implementation gate](I80386-DPMI-TASK-EXCURSION-LANE.md#next-implementation-gate-after-the-connected-pf-result): correct a pre-guest failure narrowly, or audit the same-session PF call before developing a separately qualified post-PF continuation observer. The existing runner drains its private token; a returned report cannot authorize extra guest steps. The CPU-only prerequisite is now published below; the connected continuation and frame return remain proposed.
 
-The prepared originals have now completed: [PR492 PF call](receipts/2026-10-11-pf-mock-fixed-call/README.md) establishes a finite returned, non-shutdown delivery call under preserved strict failure; [PR491 target-site support](receipts/2026-10-11-target-site-support-failure/README.md) fails its first minor case with no observed weak callbacks. Both pass independent original-byte audits within these boundaries. Next source lanes are the default-off private post-PF handoff prerequisite and a separately named zero-prior-GC sampler fixture. The post-PF CPU prerequisite is published in [draft PR494](https://github.com/CrispStrobe/bw-board/pull/494), source `b9fe9370ff61472a310587fc311bf6004a0a5742`, with coordinator/independent static reviews passed. Its [first hosted result](receipts/2026-10-11-post-pf-cpu-first-failure/README.md) failed six IRQ fixture controls before xv6; the test-only incoming-task IF repair is pushed. Its [corrected original38145633988](receipts/2026-10-11-post-pf-cpu-corrected-success/README.md) passes both original-byte audits, current/historical controls and three finite free xv6 regressions; all twelve enabled exact-head source checks now pass, opening the separately reviewed connection source preparation. Follow its [source checkpoint and next acceptance gate](I80386-DPMI-TASK-EXCURSION-LANE.md#post-pf-cpu-source-prerequisite-checkpoint). Actual post-PF guest continuation and the sampler fixture remain unqualified.
+The prepared originals have now completed: [PR492 PF call](receipts/2026-10-11-pf-mock-fixed-call/README.md) establishes a finite returned, non-shutdown delivery call under preserved strict failure; [PR491 target-site support](receipts/2026-10-11-target-site-support-failure/README.md) fails its first minor case with no observed weak callbacks. Both pass independent original-byte audits within these boundaries. Next source lanes are the default-off private post-PF handoff prerequisite and a separately named zero-prior-GC sampler fixture. The post-PF CPU prerequisite is published in [draft PR494](https://github.com/CrispStrobe/cw-board/pull/494), source `b9fe9370ff61472a310587fc311bf6004a0a5742`, with coordinator/independent static reviews passed. Its [first hosted result](receipts/2026-10-11-post-pf-cpu-first-failure/README.md) failed six IRQ fixture controls before xv6; the test-only incoming-task IF repair is pushed. Its [corrected original38145633988](receipts/2026-10-11-post-pf-cpu-corrected-success/README.md) passes both original-byte audits, current/historical controls and three finite free xv6 regressions; all twelve enabled exact-head source checks now pass, opening the separately reviewed connection source preparation. Follow its [source checkpoint and next acceptance gate](I80386-DPMI-TASK-EXCURSION-LANE.md#post-pf-cpu-source-prerequisite-checkpoint). Actual post-PF guest continuation and the sampler fixture remain unqualified.
 
-The separately named sampler fixture is now [draft PR493](https://github.com/CrispStrobe/bw-board/pull/493), exact `79f1f13b6037265785e18342ca06b04eec2ab475`, with six new paths and reviewed PR-only hosted mock controls. Its [single hosted mock original38121297221](receipts/2026-10-11-nursery-mock-controls/README.md) and both original-byte audits pass; all eleven enabled source checks have passed, with only the two declared optional skips. No actual GC fixture/support result exists. Follow its [source checkpoint contract](I80386-XV6-JS-ROLLBACK-DIRECT-V8-PLAN.md#zero-prior-gc-fixture-source-checkpoint) before developing a new connected support profile.
-
-
-The separately named nursery support runner is now [draft PR495](https://github.com/CrispStrobe/bw-board/pull/495), source `52f418a9b82e8355a12de053e3498adcc0bc00c1`: ten new paths, 90 held/100 total roles, static source review and four Python synthetic suites passed. The [first hosted mock](receipts/2026-10-11-nursery-support-mock-first-failure/README.md) failed a redundant Git transfer before controls; workflow-only fix `21eef8f700132f2df90564fbf3661467a2275b64` is pushed; the [corrected mock original38147244263](receipts/2026-10-11-nursery-support-corrected-mock/README.md) passes both original-byte audits. All eleven enabled exact-head source checks pass, with only the three declared optional/label-only skips. The prospective reader now passes coordinator and independent review plus 13 stdlib synthetic controls, and its exact-source manifest is frozen; the separately reviewed one-shot guard is now sealed after complete official census and exact-source verification. After the missing-label refusal and independently reviewed single-use recovery, the first successful application launched [original38151633427](https://github.com/CrispStrobe/bw-board/actions/runs/38151633427), now failed before compilation or support cases. Follow the [support source checkpoint](I80386-XV6-JS-ROLLBACK-DIRECT-V8-PLAN.md#nursery-support-runner-source-checkpoint); retain and independently audit its single original packet; do not rerun or relabel it. No actual fixture result or performance gain exists.
+The separately named sampler fixture is now [draft PR493](https://github.com/CrispStrobe/cw-board/pull/493), exact `79f1f13b6037265785e18342ca06b04eec2ab475`, with six new paths and reviewed PR-only hosted mock controls. Its [single hosted mock original38121297221](receipts/2026-10-11-nursery-mock-controls/README.md) and both original-byte audits pass; all eleven enabled source checks have passed, with only the two declared optional skips. No actual GC fixture/support result exists. Follow its [source checkpoint contract](I80386-XV6-JS-ROLLBACK-DIRECT-V8-PLAN.md#zero-prior-gc-fixture-source-checkpoint) before developing a new connected support profile.
 
 
-The post-PF connection is now published as [draft PR497](https://github.com/CrispStrobe/bw-board/pull/497),
+The separately named nursery support runner is now [draft PR495](https://github.com/CrispStrobe/cw-board/pull/495), source `52f418a9b82e8355a12de053e3498adcc0bc00c1`: ten new paths, 90 held/100 total roles, static source review and four Python synthetic suites passed. The [first hosted mock](receipts/2026-10-11-nursery-support-mock-first-failure/README.md) failed a redundant Git transfer before controls; workflow-only fix `21eef8f700132f2df90564fbf3661467a2275b64` is pushed; the [corrected mock original38147244263](receipts/2026-10-11-nursery-support-corrected-mock/README.md) passes both original-byte audits. All eleven enabled exact-head source checks pass, with only the three declared optional/label-only skips. The prospective reader now passes coordinator and independent review plus 13 stdlib synthetic controls, and its exact-source manifest is frozen; the separately reviewed one-shot guard is now sealed after complete official census and exact-source verification. After the missing-label refusal and independently reviewed single-use recovery, the first successful application launched [original38151633427](https://github.com/CrispStrobe/cw-board/actions/runs/38151633427), now failed before compilation or support cases. Follow the [support source checkpoint](I80386-XV6-JS-ROLLBACK-DIRECT-V8-PLAN.md#nursery-support-runner-source-checkpoint); retain and independently audit its single original packet; do not rerun or relabel it. No actual fixture result or performance gain exists.
+
+
+The post-PF connection is now published as [draft PR497](https://github.com/CrispStrobe/cw-board/pull/497),
 exact `b3abd80ba462f4319c9a635088604a6b9f8421c9`: twelve new paths,
 278 unchanged/290 total roles and 181 JavaScript graph nodes. Static reviews
 and Python controls pass; its first hosted mock failed in the positive grader fixture, and remaining
@@ -496,26 +496,26 @@ readers and one-shot guards. Preserve both originals; neither supplies guest
 completion, frame acceptance or a speed measurement.
 
 
-The fixture-only repair is now [draft PR498](https://github.com/CrispStrobe/bw-board/pull/498),
+The fixture-only repair is now [draft PR498](https://github.com/CrispStrobe/cw-board/pull/498),
 exact `79dfbd223a579bd9aba43be39e8ebdbb046eea5c`, with coordinator and
 independent static reviews passed. Its [corrected mock failed at a frozen-result
 negative-fixture mutation](receipts/2026-10-11-post-pf-corrected-mock/README.md).
 Preserve both originals. The one-assignment mutable manufactured replacement
-is now [draft PR500](https://github.com/CrispStrobe/bw-board/pull/500), exact
+is now [draft PR500](https://github.com/CrispStrobe/cw-board/pull/500), exact
 `e1f44e70bd21e4f3b146d0c0e00da141eb045182`; both static reviews pass. Its
 [automatic mock passed its synthetic controls](receipts/2026-10-11-post-pf-mutability-corrected-mock/README.md);
 all eleven enabled source checks now pass, with three declared skips. Actual observer execution stays disabled until
 the independent reader, source freeze and one-shot guard qualify.
 
 
-The scoped sampler staging repair is now [draft PR499](https://github.com/CrispStrobe/bw-board/pull/499),
+The scoped sampler staging repair is now [draft PR499](https://github.com/CrispStrobe/cw-board/pull/499),
 exact `3a0e595c7b813a753fd79c436bfafe2c20cea690`: three reviewed paths,
 finite executable-only soft-limit change and unchanged raw-result acceptance.
 The [corrected mock original passed both audits](receipts/2026-10-11-nursery-staging-corrected-mock/README.md);
 all11 enabled source checks passed. The reader and constant-only guard bindings
 are frozen after both reviews; revised metadata normalization passed nine groups.
 Two fresh complete authenticated captures admitted the one-shot handoff.
-[Actual run38158179633](https://github.com/CrispStrobe/bw-board/actions/runs/38158179633)
+[Actual run38158179633](https://github.com/CrispStrobe/cw-board/actions/runs/38158179633)
 completed successfully at the same source, attempt1. Its
 [original artifact and both audits](receipts/2026-10-11-nursery-staging-actual-support/README.md)
 qualify the finite four-case sampler fixture only. Next connect a separately
@@ -543,16 +543,16 @@ held prerequisite branches. Neither changes the CPU, guest runner, GUI package
 pin or default behavior. Hosted controls are pending; do not treat the drafts
 as integrated compatibility or performance improvements.
 
-- [PR501](https://github.com/CrispStrobe/bw-board/pull/501), source
+- [PR501](https://github.com/CrispStrobe/cw-board/pull/501), source
   `6a546e19350e013d69f7f5b236a7a64c08115a39`, adds the
-  [guest snapshot cohort seam](https://github.com/CrispStrobe/bw-board/blob/6a546e19350e013d69f7f5b236a7a64c08115a39/scripts/xv6-js-rollback-direct-v8-guest-site-cohort/README.md).
+  [guest snapshot cohort seam](https://github.com/CrispStrobe/cw-board/blob/6a546e19350e013d69f7f5b236a7a64c08115a39/scripts/xv6-js-rollback-direct-v8-guest-site-cohort/README.md).
   It preserves the original method call and privately captures at most64 roots,
   with descriptor ownership, reentry and once-only extraction fences. Eighteen
   synthetic tests are authored; independent static source and final-test review
   passed. The new PR workflow runs only synthetic objects, not a CPU or guest.
-- [PR502](https://github.com/CrispStrobe/bw-board/pull/502), source
+- [PR502](https://github.com/CrispStrobe/cw-board/pull/502), source
   `f04f4e8dd9d30cc0439e78ed801fb26c3027adf3`, adds
-  [fixed tool boundary receipts](https://github.com/CrispStrobe/bw-board/blob/f04f4e8dd9d30cc0439e78ed801fb26c3027adf3/scripts/i80386-cwsdpmi-0501-boundary-receipts/README.md).
+  [fixed tool boundary receipts](https://github.com/CrispStrobe/cw-board/blob/f04f4e8dd9d30cc0439e78ed801fb26c3027adf3/scripts/i80386-cwsdpmi-0501-boundary-receipts/README.md).
   Fifteen manufactured filesystem controls and three independent adversaries
   passed. The unit observes nine fixed roles and preserves bounded partial
   diagnostics; it neither executes nor modifies the held compiler helper.
@@ -597,9 +597,9 @@ actually close. These tasks precede broader protected-mode application claims.
 Preparation for the next connections is now published separately, without
 enabling production or adopting either prerequisite source unit:
 
-- [Draft PR503](https://github.com/CrispStrobe/bw-board/pull/503), exact
+- [Draft PR503](https://github.com/CrispStrobe/cw-board/pull/503), exact
   `4badb1905033d58d14e9e2f19fc589b708259a10`, contains the
-  [disabled compiler phase preparation](https://github.com/CrispStrobe/bw-board/blob/4badb1905033d58d14e9e2f19fc589b708259a10/scripts/i80386-cwsdpmi-compile-tool-boundary/README.md).
+  [disabled compiler phase preparation](https://github.com/CrispStrobe/cw-board/blob/4badb1905033d58d14e9e2f19fc589b708259a10/scripts/i80386-cwsdpmi-compile-tool-boundary/README.md).
   Nine manufactured phase methods and three independent adversaries pass at
   final source. Root review caught a malformed intermediate edit; the corrected
   final source passes its AST/control checks. Secondary diagnostic failures
@@ -610,9 +610,9 @@ enabling production or adopting either prerequisite source unit:
   validation and bounded input observations. Existing diagnostic reads are partial, not
   complete filesystem admission. Do not remove the production disable until
   source, input, reader and reviewed launch gates close.
-- [Draft PR504](https://github.com/CrispStrobe/bw-board/pull/504), exact
+- [Draft PR504](https://github.com/CrispStrobe/cw-board/pull/504), exact
   `98d4d16a161bf8bf587d45eeed793997b4806fc4`, contains the
-  [synthetic guest-site controller](https://github.com/CrispStrobe/bw-board/blob/98d4d16a161bf8bf587d45eeed793997b4806fc4/scripts/xv6-js-rollback-direct-v8-guest-site-controller/README.md).
+  [synthetic guest-site controller](https://github.com/CrispStrobe/cw-board/blob/98d4d16a161bf8bf587d45eeed793997b4806fc4/scripts/xv6-js-rollback-direct-v8-guest-site-controller/README.md).
   Nineteen tests are authored and locally unrun; independent static source/test
   review passes. Closed own-key/descriptor fences, private cohort cleanup and
   board/stop invocation accounting address the review findings. No Node or
@@ -631,14 +631,14 @@ or GUI package result follows from this preparation checkpoint.
 
 Two further unconnected draft units are published:
 
-- [PR505](https://github.com/CrispStrobe/bw-board/pull/505), exact
+- [PR505](https://github.com/CrispStrobe/cw-board/pull/505), exact
   `6f6f1babc5f19a043bb0fe12dc079b3e75830fc5`, adds
   `scripts/i80386-cwsdpmi-compile-root-routes/`. Thirteen manufactured
   filesystem methods pass with independent review. Bounded no-follow ancestor
   observations retain descriptors, reject evidence routes inside the tool tree,
   preserve the first refusal and report uncertain cleanup. They do not certify
   caller root ownership, continuous identity or output-file admission.
-- [PR506](https://github.com/CrispStrobe/bw-board/pull/506), exact
+- [PR506](https://github.com/CrispStrobe/cw-board/pull/506), exact
   `2275fc5eb9d0c27a197a5256239cbbefa8d8cabe`, adds
   `scripts/xv6-js-rollback-direct-v8-guest-site-runtime/` and
   `test/xv6-guest-site-runtime.test.mjs`. Root and independent static review pass;
@@ -651,8 +651,8 @@ Two further unconnected draft units are published:
 PR505 is stacked on PR503; PR506 is stacked on PR504. They do not change the
 held producer, controller, default execution path or GUI dependency pin.
 The prerequisite pure-control runs
-[38161363012](https://github.com/CrispStrobe/bw-board/actions/runs/38161363012) and
-[38161385871](https://github.com/CrispStrobe/bw-board/actions/runs/38161385871)
+[38161363012](https://github.com/CrispStrobe/cw-board/actions/runs/38161363012) and
+[38161385871](https://github.com/CrispStrobe/cw-board/actions/runs/38161385871)
 subsequently passed at their original attempt-1 heads. The
 [retained source-control originals](receipts/2026-10-11-source-unit-controls/README.md)
 record 18 cohort and 15 tool-boundary tests. No duplicate run was launched.
@@ -682,7 +682,7 @@ No new guest completion, frame return or measured RTx follows from these units.
 
 ### Retained-descriptor writer checkpoint
 
-[Draft PR507](https://github.com/CrispStrobe/bw-board/pull/507), exact
+[Draft PR507](https://github.com/CrispStrobe/cw-board/pull/507), exact
 `26c50cd43a28a8d357206bc9ab2b4ad2b421f00b`, adds only
 `scripts/i80386-cwsdpmi-evidence-descriptor-writer/` and its lane claim, stacked
 on PR505. Root and independent review pass; sixteen manufactured filesystem
@@ -721,7 +721,7 @@ reader. No new guest, frame-return or performance claim follows from PR507.
 
 ### Workspace creator checkpoint and connection work
 
-[Draft PR508](https://github.com/CrispStrobe/bw-board/pull/508), exact
+[Draft PR508](https://github.com/CrispStrobe/cw-board/pull/508), exact
 `a3f4e0c2e6b5132bc91adb161365dcdc49213c5a`, adds only
 `scripts/i80386-cwsdpmi-workspace-creator/` and its lane claim, stacked on PR507.
 Root and independent source review pass; fifteen manufactured filesystem methods
@@ -761,13 +761,13 @@ No new guest completion, post-PF frame return, default adoption or RTx is claime
 
 ### Hosted four-unit control profile
 
-[Draft PR509](https://github.com/CrispStrobe/bw-board/pull/509), exact
+[Draft PR509](https://github.com/CrispStrobe/cw-board/pull/509), exact
 `0c3b43c1e99403d87622748a2171a23824fad5ce`, adds
 `scripts/i80386-workspace-source-controls/` and
 `.github/workflows/i80386-workspace-source-controls.yml`, stacked on PR508.
 Root and independent review pass. Seven manufactured admission methods and an
 independent file-replacement adversary pass. The sole automatic attempt-1
-[source-control run38173075353](https://github.com/CrispStrobe/bw-board/actions/runs/38173075353)
+[source-control run38173075353](https://github.com/CrispStrobe/cw-board/actions/runs/38173075353)
 passed all 53 methods and six job steps. Coordinator and independent original-byte
 audits pass; see the
 [closed original receipt](receipts/2026-10-12-workspace-source-controls/README.md).
@@ -804,7 +804,7 @@ revisions rather than reopening paths:
   Pair/input/reader and reviewed launch gates follow separately.
 
 The retained-descriptor source unit is published as
-[draft PR510](https://github.com/CrispStrobe/bw-board/pull/510) at exact source
+[draft PR510](https://github.com/CrispStrobe/cw-board/pull/510) at exact source
 `ffb413624f4814f906d22129b7e0aa85ca145a5b`, under
 `scripts/i80386-cwsdpmi-owned-workspace-evidence/`. Coordinator and independent
 source review pass, together with all 23 manufactured filesystem methods and
@@ -836,14 +836,14 @@ loader, mount or runtime source authority. The post-mkdir first-observation
 substitution limitation remains. All authority/compiler/guest/performance flags
 remain false; no product path or dependency pin adopts this unit.
 
-[Draft PR511](https://github.com/CrispStrobe/bw-board/pull/511), exact source
+[Draft PR511](https://github.com/CrispStrobe/cw-board/pull/511), exact source
 `2e185b4b8732957783958500183e3863c8047216`, publishes
 `scripts/i80386-owned-workspace-source-controls/` and its dedicated workflow.
 Coordinator and independent source review and seven manufactured admission
 methods pass. Twelve fixed creator/route/writer/composition roles and three
 profile roles bind the exact own PR head. One automatic attempt-1 job runs only
 the 23 composition methods, with bounded isolated Python and four fixed text
-artifact roles. Its sole [run38199386713](https://github.com/CrispStrobe/bw-board/actions/runs/38199386713)
+artifact roles. Its sole [run38199386713](https://github.com/CrispStrobe/cw-board/actions/runs/38199386713)
 passed all 23 methods and six job steps. All eleven enabled exact-head checks
 passed, with only two declared optional vectors-full skips. Coordinator and
 independent audits pass for the [original four-member receipt](receipts/2026-10-12-owned-workspace-controls/README.md).
@@ -857,7 +857,7 @@ Production compilation stays disabled throughout this source checkpoint.
 ### Retained fixed-role tool observation
 
 The source-only preparation is published in
-[PR512](https://github.com/CrispStrobe/bw-board/pull/512), exact head
+[PR512](https://github.com/CrispStrobe/cw-board/pull/512), exact head
 `473b90ea27529e576775ae5864a7fd2a4f3f9237`, under
 `scripts/i80386-cwsdpmi-retained-tool-observer/`. The earlier fixed-tool observer
 reopens its supplied root by pathname; the qualified workspace composition
@@ -899,7 +899,7 @@ compiler, guest, default-adoption or performance qualification in this unit.
 
 ### Hosted retained-observer source-control profile
 
-[PR514](https://github.com/CrispStrobe/bw-board/pull/514), exact source
+[PR514](https://github.com/CrispStrobe/cw-board/pull/514), exact source
 `3dd5092128996733f3f71c0ec640f2126010dea8`, supplies the next hosted
 qualification step under `scripts/i80386-retained-tool-source-controls/` and
 `.github/workflows/i80386-retained-tool-source-controls.yml`. Fifteen fixed
@@ -909,7 +909,7 @@ The bounded own-repository, exact-head, attempt-one PR job runs only the
 28 observer controls and retains four text reports. It has no manual-dispatch
 entry and changes no inherited profile, helper, compiler or consumer pin.
 
-The sole attempt-one [run38207264678](https://github.com/CrispStrobe/bw-board/actions/runs/38207264678)
+The sole attempt-one [run38207264678](https://github.com/CrispStrobe/cw-board/actions/runs/38207264678)
 passed all 28 controls. Frozen reader/job admission and a separate original-byte
 review verified the four-member artifact, exact source report and all 18 Git
 roles. [The public receipt](receipts/2026-10-12-retained-tool-controls/README.md)
@@ -924,7 +924,7 @@ actual-tool, guest, performance or default-adoption result is claimed.
 
 ### Selected-role materialization and the next integration gates
 
-[PR515](https://github.com/CrispStrobe/bw-board/pull/515), exact source
+[PR515](https://github.com/CrispStrobe/cw-board/pull/515), exact source
 `a5fd036bda8b34ed8c50551713b4f0ecca219d20`, adds
 `scripts/i80386-cwsdpmi-retained-tool-materializer/`. Its parent-only owner
 authenticates four fixed immutable archive byte inputs before parsing or workspace
@@ -944,7 +944,7 @@ notices or redistribution clearance. Immutable input bytes are not filesystem
 leases; nine selected files are not a complete toolchain. Production compilation
 remains disabled, and this source checkpoint changes no defaults or consumer pins.
 
-[PR517](https://github.com/CrispStrobe/bw-board/pull/517), exact source
+[PR517](https://github.com/CrispStrobe/cw-board/pull/517), exact source
 `7fcfec51cc4fd25ee5959e54ae4c99a4c3480a7e`, adds the separate
 `scripts/i80386-cwsdpmi-fixed-alias-materializer/` derivative. Its fixed table
 admits exactly thirteen reported alias headers only after eleven ordinary
@@ -959,11 +959,11 @@ compatibility and complete toolchain provisioning remain unqualified.
 The ordered follow-up tasks are:
 
 1. **Hosted materializer controls.** The profile is published in
-   [PR516](https://github.com/CrispStrobe/bw-board/pull/516), exact head
+   [PR516](https://github.com/CrispStrobe/cw-board/pull/516), exact head
    `5b670bee8a8f2da149f8ab30e825c13370d56762`, under
    `scripts/i80386-retained-materializer-source-controls/` and its matching
    workflow. Nine manufactured admission controls and independent review passed;
-   the sole attempt-one [run38215450971](https://github.com/CrispStrobe/bw-board/actions/runs/38215450971)
+   the sole attempt-one [run38215450971](https://github.com/CrispStrobe/cw-board/actions/runs/38215450971)
    passed all 31 controls. The [original receipt](receipts/2026-10-12-retained-materializer-controls/README.md)
    retains four byte-exact reports and official origins; frozen reader and job
    admission and independent original-byte review passed. It supplies a bounded own-repository,
@@ -974,12 +974,12 @@ The ordered follow-up tasks are:
    complete transcript, exact Git/live role hashes, closed text artifact and
    successful official job steps. Preserve earlier observer receipts unchanged.
    The derivative's separate hosted profile is now published in
-   [PR518](https://github.com/CrispStrobe/bw-board/pull/518), exact head
+   [PR518](https://github.com/CrispStrobe/cw-board/pull/518), exact head
    `5d05e17d6c11cf6a901fce85bf880f13e7eb55ac`, under
    `scripts/i80386-fixed-alias-source-controls/` and its matching workflow.
    Twenty-one immutable unit roles plus three profile roles bind the 42-control
    suite. Nine manufactured admission controls and independent review passed;
-   the sole attempt-one [run38217466511](https://github.com/CrispStrobe/bw-board/actions/runs/38217466511)
+   the sole attempt-one [run38217466511](https://github.com/CrispStrobe/cw-board/actions/runs/38217466511)
    passed all 42 controls. The [original receipt](receipts/2026-10-12-fixed-alias-controls/README.md)
    preserves four byte-exact reports and official origins. Frozen-reader,
    separate job admission and independent raw-original audits passed, binding
@@ -998,7 +998,7 @@ The ordered follow-up tasks are:
    retained original inventories where available; new qualification must bind its
    own source and inputs. Prepare a bounded runner that retains the two raw
    nine-role observations and materialize/close statuses from the same private
-   instance. [PR519](https://github.com/CrispStrobe/bw-board/pull/519), exact source
+   instance. [PR519](https://github.com/CrispStrobe/cw-board/pull/519), exact source
    `91cc44717820e0b02efd7a31b4384d98b1025590`, supplies this source preparation
    in `scripts/i80386-cwsdpmi-fixed-archive-materialization/`. Root and independent
    review passed all 22 manufactured controls, with additional Boolean-count and
@@ -1007,18 +1007,18 @@ The ordered follow-up tasks are:
    and preserves the original error through secondary observation/cleanup failures.
    Reports are source-reserialized content, not original writer bytes. The
    disabled compiler is inspected by source hash/AST only; there is no fetch,
-   CLI, subprocess or tool launch. [PR520](https://github.com/CrispStrobe/bw-board/pull/520),
+   CLI, subprocess or tool launch. [PR520](https://github.com/CrispStrobe/cw-board/pull/520),
    exact head `bdd2f33545f12e9b9ce8551af42d44a8e7b3ce5d`, supplies the separate
    `scripts/i80386-materialization-runner-source-controls/` hosted profile:
    twenty-five fixed unit/compiler-source paths plus three profile paths, running
    only the 22 manufactured controls. Nine admission controls and independent
-   review passed. Its sole attempt-one [run38222745175](https://github.com/CrispStrobe/bw-board/actions/runs/38222745175)
+   review passed. Its sole attempt-one [run38222745175](https://github.com/CrispStrobe/cw-board/actions/runs/38222745175)
    passed all 22 controls, and all eleven enabled exact-head checks passed with
    two declared optional vectors-full skips. The [original receipt](receipts/2026-10-12-materialization-runner-controls/README.md)
    retains four byte-exact reports and official origins. Frozen-reader, separate
    job admission and independent raw-original/Git audits passed, binding all
    twenty-eight source roles. The real acquisition adapter and independent
-   original reader/launch gates remain unfinished. [PR521](https://github.com/CrispStrobe/bw-board/pull/521),
+   original reader/launch gates remain unfinished. [PR521](https://github.com/CrispStrobe/cw-board/pull/521),
    exact source `9329da5b683563d85c6548f848a5f1f7141d5a6f`, prepares the acquisition
    adapter in `scripts/i80386-fixed-archive-acquisition/`. Root and independent
    reviews passed all 20 manufactured controls plus two independent HTTP-error
@@ -1028,7 +1028,7 @@ The ordered follow-up tasks are:
    original errors survive cleanup failures. An absent report remains absent.
    Inputs stay private in memory, with no archive staging or upload. The
    observed deadlines and byte limits are not hard process-memory/time guarantees.
-   The first actual attempt failed before workspace creation or selected writes. [PR522](https://github.com/CrispStrobe/bw-board/pull/522),
+   The first actual attempt failed before workspace creation or selected writes. [PR522](https://github.com/CrispStrobe/cw-board/pull/522),
    exact source `b281e779266f6d225d91a88750c85a36e858042e`, prepares the hosted
    profile in `scripts/i80386-fixed-archive-materialization-hosted/` and
    `.github/workflows/i80386-fixed-archive-materialization.yml`. Coordinator and
@@ -1038,13 +1038,13 @@ The ordered follow-up tasks are:
    job admits only the applied `x86-fixed-archive-materialization` label and
    was initially **unarmed**. All eleven enabled exact-head source checks passed, with two
    declared optional vectors-full skips and the unarmed actual job skipped. Its
-   sole attempt-one [run38237893493](https://github.com/CrispStrobe/bw-board/actions/runs/38237893493)
+   sole attempt-one [run38237893493](https://github.com/CrispStrobe/cw-board/actions/runs/38237893493)
    passed all 20 synthetic controls. The [original receipt](receipts/2026-10-12-fixed-archive-acquisition-controls/README.md)
    retains five byte-exact text reports. Coordinator frozen-reader, separate
    official-job and independent raw-original/Git audits passed, binding all
    32 source roles. After independent reader and one-shot guard reviews, a fresh
    source and complete official-state census admitted one label application.
-   The sole [actual run38253971654](https://github.com/CrispStrobe/bw-board/actions/runs/38253971654)
+   The sole [actual run38253971654](https://github.com/CrispStrobe/cw-board/actions/runs/38253971654)
    **failed** at the same exact head; its actual job ran and its synthetic
    job skipped. The run identity was bound before original body acquisition.
    The [preserved failure receipt](receipts/2026-10-12-fixed-archive-materialization-failure/README.md)
@@ -1059,7 +1059,7 @@ The ordered follow-up tasks are:
    ordinal, decoded offset, type byte and magic class without member names or
    archive bodies, preserving all acceptance rules and input pins. A future
    actual attempt requires separate reviewed source, frozen reader and one-shot
-   launch state. [PR524](https://github.com/CrispStrobe/bw-board/pull/524), source
+   launch state. [PR524](https://github.com/CrispStrobe/cw-board/pull/524), source
    `e5cbd37186aa9bf834be9fa1a6b4a9011e1acc69`, now prepares that diagnostic in
    `scripts/i80386-cwsdpmi-archive-refusal-diagnostic/` with v2 propagation and
    35-role source admission. Coordinator and independent source reviews passed
@@ -1068,7 +1068,7 @@ The ordered follow-up tasks are:
    bookkeeping. Inherited name/canonical/BZ2 refusals remain unannotated. Exact-head
    prelaunch hosted checks passed: all 11 enabled checks succeeded, with two
    optional vectors-full skips and the initial unarmed actual-job skip. The automatic
-   [run38266000394](https://github.com/CrispStrobe/bw-board/actions/runs/38266000394)
+   [run38266000394](https://github.com/CrispStrobe/cw-board/actions/runs/38266000394)
    passed its 30 controls; coordinator frozen-reader, official-job and independent
    raw-original/Git audits passed the
    [five-report original](receipts/2026-10-12-archive-refusal-diagnostic-controls/README.md),
@@ -1076,7 +1076,7 @@ The ordered follow-up tasks are:
    New control/actual readers and a separate one-shot guard passed manufactured
    review. Independent filled-bindings review and fresh source/complete official
    state checks admitted one diagnostic label application. The sole
-   [actual run38276900168](https://github.com/CrispStrobe/bw-board/actions/runs/38276900168)
+   [actual run38276900168](https://github.com/CrispStrobe/cw-board/actions/runs/38276900168)
    failed at materialization. Its sole original passed frozen-reader and independent
    raw-original/Git preservation audits; the
    [negative receipt](receipts/2026-10-12-archive-refusal-diagnostic-failure/README.md)
@@ -1085,7 +1085,7 @@ The ordered follow-up tasks are:
    archive bodies were not retained, so this is not an independent header rehash.
    No workspace, selected write or observation was reported. Do not relabel,
    rerun or dispatch this consumed head. The bounded GNU `L` derivative is now
-   published in [PR525](https://github.com/CrispStrobe/bw-board/pull/525), source
+   published in [PR525](https://github.com/CrispStrobe/cw-board/pull/525), source
    `c9a22a1b173aa5f2fc41f8edf4a97a8fbfab5cc2`, in
    `scripts/i80386-cwsdpmi-gnu-longname-materializer/`. Coordinator and independent
    reviews passed 46 combined manufactured controls, 22 runner controls and 20
@@ -1109,7 +1109,7 @@ The ordered follow-up tasks are:
    joins. Negative copied facts remain unqualified. Guard preparation includes all
    five known workflow runs, preserving both failed predecessors. These are
    preparatory algorithm results. The automatic
-   [control run38279833708](https://github.com/CrispStrobe/bw-board/actions/runs/38279833708)
+   [control run38279833708](https://github.com/CrispStrobe/cw-board/actions/runs/38279833708)
    has now passed its 46-test suite; its six control-job steps succeeded and actual
    job stayed skipped. Coordinator frozen-reader and independent raw-original/Git
    audits passed the [five-report original](receipts/2026-10-12-gnu-longname-materializer-controls/README.md).
@@ -1117,7 +1117,7 @@ The ordered follow-up tasks are:
    skips. Final coordinator and independent binding reviews passed after complete
    official checks, label and workflow-history admission. The one-shot reservation
    for this source head is consumed: the sole
-   [actual run38287531384](https://github.com/CrispStrobe/bw-board/actions/runs/38287531384),
+   [actual run38287531384](https://github.com/CrispStrobe/cw-board/actions/runs/38287531384),
    attempt 1, completed successfully. Coordinator frozen-reader, coder and
    independent original-byte/Git audits passed the
    [nine-text-member original](receipts/2026-10-12-gnu-longname-materialization/README.md)
@@ -1165,19 +1165,19 @@ The ordered follow-up tasks are:
    establish that every file is needed by the owned C client.
 
    Source preparation is split into focused PRs:
-   [standalone writer PR526](https://github.com/CrispStrobe/bw-board/pull/526),
-   [authenticated TAR bridge PR527](https://github.com/CrispStrobe/bw-board/pull/527),
-   and [selected-notice connection PR529](https://github.com/CrispStrobe/bw-board/pull/529).
-   The writer's [20 manufactured controls passed on GitHub](https://github.com/CrispStrobe/bw-board/actions/runs/38298598139);
-   the bridge's [25 manufactured controls passed on GitHub](https://github.com/CrispStrobe/bw-board/actions/runs/38299860676),
-   as did the notice connection's [20 extractor and 15 coordinator controls](https://github.com/CrispStrobe/bw-board/actions/runs/38306188271).
+   [standalone writer PR526](https://github.com/CrispStrobe/cw-board/pull/526),
+   [authenticated TAR bridge PR527](https://github.com/CrispStrobe/cw-board/pull/527),
+   and [selected-notice connection PR529](https://github.com/CrispStrobe/cw-board/pull/529).
+   The writer's [20 manufactured controls passed on GitHub](https://github.com/CrispStrobe/cw-board/actions/runs/38298598139);
+   the bridge's [25 manufactured controls passed on GitHub](https://github.com/CrispStrobe/cw-board/actions/runs/38299860676),
+   as did the notice connection's [20 extractor and 15 coordinator controls](https://github.com/CrispStrobe/cw-board/actions/runs/38306188271).
    These prepare source policies only: none has provisioned the actual full
    tree or enabled compilation. PR526, PR527 and PR529 are merged after their
    enabled exact-head checks passed. The reviewed merge trees were verified.
    Their source composition remains distinct from actual full-tree qualification.
    Do not adopt the older broad source stack to integrate these small modules.
 
-   The [bounded packet writer PR530](https://github.com/CrispStrobe/bw-board/pull/530)
+   The [bounded packet writer PR530](https://github.com/CrispStrobe/cw-board/pull/530)
    prepares nine-role text serialization and declared failure-stage role sets.
    Its source includes 25 manufactured controls for caps, immutable admission,
    exclusive outputs, readback, partial retention and cleanup refusal. Exact-head
@@ -1185,7 +1185,7 @@ The ordered follow-up tasks are:
    job; complete profile-source admission, raw trap/log provenance and independent
    original-artifact integration remain separate unfinished tasks.
 
-   [Source-position and Git-plumbing PR531](https://github.com/CrispStrobe/bw-board/pull/531)
+   [Source-position and Git-plumbing PR531](https://github.com/CrispStrobe/cw-board/pull/531)
    prepares a separately versioned descriptor/table/snapshot gate, independent
    reader and unconnected bounded Git adapter. Its source includes 21 gate,
    16 reader and 23 temporary-repository adapter controls. Hosted checks on the
@@ -1269,7 +1269,7 @@ The ordered follow-up tasks are:
 
 ### Unarmed offline supervisor checkpoint
 
-[PR534](https://github.com/CrispStrobe/bw-board/pull/534) is merged after all
+[PR534](https://github.com/CrispStrobe/cw-board/pull/534) is merged after all
 eleven enabled checks passed; its reviewed merge composition was verified.
 The [offline supervisor](../scripts/i80386-unarmed-supervisor/README.md) joins
 verified bootstrap components, real Git observations in tiny manufactured
@@ -1311,9 +1311,9 @@ that containment, storage quotas or an actual provisioning run already work.
 The [fixed outer-boundary profile](../scripts/i80386-supervisor-outer-boundary/README.md)
 adds nineteen pure mock controls and five fixed hosted Linux fixtures. Source
 review and local mock controls passed. All five fixed hosted observations passed
-in [original run 38361521769](https://github.com/CrispStrobe/bw-board/actions/runs/38361521769)
+in [original run 38361521769](https://github.com/CrispStrobe/cw-board/actions/runs/38361521769)
 on tested source `80a19c789b350be3a10bf3443f14a3fb34e948b3`; the durable result
-record is published separately in [PR538](https://github.com/CrispStrobe/bw-board/pull/538). The dedicated PR workflow tests normal completion, startup stall,
+record is published separately in [PR538](https://github.com/CrispStrobe/cw-board/pull/538). The dedicated PR workflow tests normal completion, startup stall,
 detached-session stall, original binary stderr followed by a stall, and setup
 refusal. It retains original bounded output and tool/source hash observations.
 Production remains unsealed, and no archive, compiler or guest is launched.
@@ -1335,9 +1335,9 @@ measurement or broader 386/operating-system compatibility claim.
 
 ### Fixed provisioning transport checkpoint
 
-Reader [PR536](https://github.com/CrispStrobe/bw-board/pull/536), containment
-[PR537](https://github.com/CrispStrobe/bw-board/pull/537), and original hosted
-results [PR538](https://github.com/CrispStrobe/bw-board/pull/538) are merged.
+Reader [PR536](https://github.com/CrispStrobe/cw-board/pull/536), containment
+[PR537](https://github.com/CrispStrobe/cw-board/pull/537), and original hosted
+results [PR538](https://github.com/CrispStrobe/cw-board/pull/538) are merged.
 The [durable result record](X86-OUTER-BOUNDARY-RESULTS.md) preserves the tested
 source and finite fixture boundary.
 
@@ -1385,8 +1385,8 @@ gates; this connection adds no RTx or operating-system qualification.
 
 ### PID1 process-limit preparation
 
-Transport [PR539](https://github.com/CrispStrobe/bw-board/pull/539) is merged.
-Controller [PR540](https://github.com/CrispStrobe/bw-board/pull/540) is merged
+Transport [PR539](https://github.com/CrispStrobe/cw-board/pull/539) is merged.
+Controller [PR540](https://github.com/CrispStrobe/cw-board/pull/540) is merged
 after the corrected source controls and all enabled checks passed. Its first hosted fixture failed because checkout omitted the
 workflow file read by that fixture; the checkout input was corrected without
 changing the controller algorithm or limits. The original failure is preserved.
@@ -1470,7 +1470,7 @@ independent gates.
 
 ### Observer lifetime and original-output preparation
 
-PID1 resource preparation [PR541](https://github.com/CrispStrobe/bw-board/pull/541)
+PID1 resource preparation [PR541](https://github.com/CrispStrobe/cw-board/pull/541)
 is merged after all enabled exact-head checks passed. Its actual resource and
 namespace operations remain unqualified.
 
@@ -1666,17 +1666,17 @@ public fixture result is scoped to its authored instruction mix. The original
 benchmark inputs and gate remain separately pending, and no gain is claimed
 until the new original paired evidence passes an independent audit.
 
-The first [public run 38546501084](https://github.com/CrispStrobe/bw-board/actions/runs/38546501084)
-at [source 7803a634](https://github.com/CrispStrobe/bw-board/commit/7803a6341d319b30da2bcd4065e5c8005940687f)
+The first [public run 38546501084](https://github.com/CrispStrobe/cw-board/actions/runs/38546501084)
+at [source 7803a634](https://github.com/CrispStrobe/cw-board/commit/7803a6341d319b30da2bcd4065e5c8005940687f)
 passes all 18 semantic checks and the seven-pair gate. Root and an independent
 peer verified the sole original packet. CPU A/B ratios (rounded) are
 1.207300, 1.213405, 1.176528, 1.253893, 1.279204, 1.234022, 1.254363:
 median 1.234022, minimum 1.176528, all 7 wins; median B/A wall 0.811306.
 Node 20.20.2 ran on EPYC 7763 with affinity CPU 0, one-CPU quota, 1 GiB and no swap;
 owned cleanup was observed. Original
-[artifact 11886116162](https://api.github.com/repos/CrispStrobe/bw-board/actions/artifacts/11886116162)
+[artifact 11886116162](https://api.github.com/repos/CrispStrobe/cw-board/actions/artifacts/11886116162)
 SHA256 is `4e102fd18dca6f7dbc58ffb0b8b2b6bed121e07f4d80e524e1c69a2fcbb38cfd`.
-[PR573](https://github.com/CrispStrobe/bw-board/pull/573) is merged; ordinary
+[PR573](https://github.com/CrispStrobe/cw-board/pull/573) is merged; ordinary
 CPU adoption is unchanged. This gain covers only the authored 24-form public
 mix, not the original benchmark gate, adoption, physical RTx or OS compatibility.
 
@@ -1727,8 +1727,8 @@ original-gate replacement, physical RTx or operating-system compatibility.
 
 ### First audited V8 profile result
 
-The first [capture 38599162864](https://github.com/CrispStrobe/bw-board/actions/runs/38599162864)
-at [source 52d31962](https://github.com/CrispStrobe/bw-board/commit/52d319621027db67d0be09006cd02ff0daff2def)
+The first [capture 38599162864](https://github.com/CrispStrobe/cw-board/actions/runs/38599162864)
+at [source 52d31962](https://github.com/CrispStrobe/cw-board/commit/52d319621027db67d0be09006cd02ff0daff2def)
 passed root and independent peer original-only audits: both golden semantic
 reports, source identities, zero memory events and owned cleanup match.
 On EPYC 9V74, Node 20.20.2, CPU0/one-CPU quota and 1 GiB/no swap, A has 648
@@ -1738,15 +1738,15 @@ functions, aggregating leaf samples across call sites, are `_stepInstruction`
 accounted for. These fresh fixed-order profiles give approximate diagnostic
 weights, not exact CPU shares, allocation counts or a paired speed estimate.
 The unprofiled 1.234022 median speedup remains a separate EPYC 7763 result.
-Original [artifact 11913418970](https://api.github.com/repos/CrispStrobe/bw-board/actions/artifacts/11913418970)
+Original [artifact 11913418970](https://api.github.com/repos/CrispStrobe/cw-board/actions/artifacts/11913418970)
 ZIP SHA256 is `0bbfb5ec839ead27ae7249a2dc83be0c55d5211cff0914d6f148637bbaf99f7e`.
-[PR576](https://github.com/CrispStrobe/bw-board/pull/576) is merged after all
+[PR576](https://github.com/CrispStrobe/cw-board/pull/576) is merged after all
 eight current enabled gates passed. No CPU adoption, original-gate replacement, physical RTx or OS claim
 follows. No profile capture was repeated.
 
 ## Guarded two-byte instruction-fetch specialization
 
-Claim577 merged; [PR579](https://github.com/CrispStrobe/bw-board/pull/579) merged
+Claim577 merged; [PR579](https://github.com/CrispStrobe/cw-board/pull/579) merged
 at `c2f0936d5fcc22e3757531eeaa30828413a6ede7` after all eight latest CI
 successors passed. The ordinary JS word-fetch change is adopted in board master;
 all 43 selected source rows match measured B. Own only
@@ -1779,7 +1779,7 @@ RTx, whole-AT speed or operating-system compatibility.
 
 ## Guarded word-fetch public paired measurement
 
-Status: claim581 merged at `f1b669b3`. [Merged PR582](https://github.com/CrispStrobe/bw-board/pull/582) published the harness; its first push measurement succeeded. Root and independent peer original-packet audits passed. [CPU PR579](https://github.com/CrispStrobe/bw-board/pull/579) merged at `c2f0936d`; ordinary JS word-fetch is adopted in board master. PR582 merged at `3a1285f9160472d86fa061eda6f0e1053c12c4e8` after all nine latest enabled checks passed.
+Status: claim581 merged at `f1b669b3`. [Merged PR582](https://github.com/CrispStrobe/cw-board/pull/582) published the harness; its first push measurement succeeded. Root and independent peer original-packet audits passed. [CPU PR579](https://github.com/CrispStrobe/cw-board/pull/579) merged at `c2f0936d`; ordinary JS word-fetch is adopted in board master. PR582 merged at `3a1285f9160472d86fa061eda6f0e1053c12c4e8` after all nine latest enabled checks passed.
 
 Own only new `.github/workflows/i80386-fetchn-paired.yml`,
 `scripts/i80386-fetchn-paired/{fixture.mjs,run.py,policy.py,controls.py,README.md}`,
@@ -1797,7 +1797,7 @@ metadata. Any other difference blocks execution. The separately gated scalar
 address-decoder candidate is neither the baseline nor a combined candidate.
 
 Copy the authored 24-form workload algorithm and independent golden semantics
-from [PR573](https://github.com/CrispStrobe/bw-board/pull/573), changing only
+from [PR573](https://github.com/CrispStrobe/cw-board/pull/573), changing only
 explicit admission, schema and experiment names. Use the named
 `FETCHN_TWO_BYTE_PUBLIC_CODE16_24_FORM_MACRO` and new child/result schemas.
 The original fixture embeds its old admissions and cannot accept these arms
@@ -1841,15 +1841,15 @@ mix; performance alone neither replaces the original benchmark gate nor grants C
 physical RTx, full AT or operating-system compatibility.
 
 
-The original [run38616216653](https://github.com/CrispStrobe/bw-board/actions/runs/38616216653)
-used [source acb31651](https://github.com/CrispStrobe/bw-board/tree/acb31651502cfbc78ab63dceb4f70ccfe0d3e5f6/scripts/i80386-fetchn-paired).
+The original [run38616216653](https://github.com/CrispStrobe/cw-board/actions/runs/38616216653)
+used [source acb31651](https://github.com/CrispStrobe/cw-board/tree/acb31651502cfbc78ab63dceb4f70ccfe0d3e5f6/scripts/i80386-fetchn-paired).
 All 18 semantic checks passed; seven CPU A/B ratios were
 1.1154440791, 1.1354655299, 1.1733682216, 1.1795911323, 1.0941048878,
 1.1257919362 and 1.1042339567 (median 1.1257919362, minimum 1.0941048878).
 Median wall B/A was 0.8918089672. EPYC7763/four-logical-CPU runner,
 CPU0 affinity/one-CPU quota, 1 GiB/no swap and Node20.20.2 were observed;
 common eight roles, both 43-row admissions and owned cleanup passed.
-[Original artifact11919902462](https://api.github.com/repos/CrispStrobe/bw-board/actions/artifacts/11919902462)
+[Original artifact11919902462](https://api.github.com/repos/CrispStrobe/cw-board/actions/artifacts/11919902462)
 is 140770 bytes, SHA256 `fb01d418a37f4ed9b3455a378803a161874169cc2912e4021f45215187273ccc`.
 This isolated fetch result cannot be multiplied by the isolated scalar-EA result
 or credited to a combined candidate; the scope limitations above remain.
@@ -1868,7 +1868,7 @@ implemented or qualified by this diagnostic.
 
 ## Ordinary-JS 386 AT platform profiling
 
-Status: finite capture and original audits passed; [PR587](https://github.com/CrispStrobe/bw-board/pull/587)
+Status: finite capture and original audits passed; [PR587](https://github.com/CrispStrobe/cw-board/pull/587)
 merged at `819b297ed00f63c03cf49091109236159a151de2` after all nine latest
 enabled checks passed. The contract below records the admitted experiment. Sources:
 `.github/workflows/i80386-at-profile.yml`,
@@ -1929,12 +1929,12 @@ packet audits. One branch-push diagnostic only, no PR/dispatch duplicate.
 
 ### First audited ordinary core/AT profile
 
-The sole [capture 38676056750](https://github.com/CrispStrobe/bw-board/actions/runs/38676056750)
+The sole [capture 38676056750](https://github.com/CrispStrobe/cw-board/actions/runs/38676056750)
 ran at diagnostic source `baf67b9f17e3db25c0346e06575b64e4bf4f112a`, with
 engine source `4d17e27c6bb1b3b329ccb53620d342c3b031e672`. Root and peer
 independently checked original source/runtime bindings, CPU/device goldens,
 resource limits, child CPU-time sums, raw service cleanup and profile accounting.
-Original [artifact 11945903631](https://api.github.com/repos/CrispStrobe/bw-board/actions/artifacts/11945903631)
+Original [artifact 11945903631](https://api.github.com/repos/CrispStrobe/cw-board/actions/artifacts/11945903631)
 is 44,497 bytes, ZIP SHA256
 `07e1710a1730b0f0156f1d09163551919efaa29ad3c3342356ca5638386f7e46`.
 
@@ -1963,9 +1963,9 @@ unprofiled gate; it has no measured gain or adoption from these samples.
 
 ## Ordinary-JS width-mask literal specialization
 
-Status: claim591 merged; [CPU PR594](https://github.com/CrispStrobe/bw-board/pull/594)
+Status: claim591 merged; [CPU PR594](https://github.com/CrispStrobe/cw-board/pull/594)
 merged as `bfe99d562e9b57a819ec92025faafba271b8751c` after all eight enabled
-checks passed, adopting only the isolated literal-mask change on `bw-board/master`.
+checks passed, adopting only the isolated literal-mask change on `cw-board/master`.
 Its [new paired result](I80386-WIDTH-MASK-PAIRED-RESULTS.md) passed the named
 gate and both root/independent peer original audits. Measurement PR601 merged as
 `503ab56359f4968ea59deaf77933102cd0bc7a41` after all nine enabled checks passed;
@@ -2079,14 +2079,14 @@ composite candidate, move a consumer pin or infer physical RTx/full-OS support.
 
 ## Mixed-width ALU public paired measurement
 
-Status: claim597 merged; [PR601](https://github.com/CrispStrobe/bw-board/pull/601)
+Status: claim597 merged; [PR601](https://github.com/CrispStrobe/cw-board/pull/601)
 published the separately versioned harness. The sole [original result](I80386-WIDTH-MASK-PAIRED-RESULTS.md)
 passed all 18 semantics and the CPU/wall gate (median 1.213153522442 CPU ratio,
 minimum 1.1923036855965443, wall median 0.8269209820340158). Root original audit
 and independent peer audits passed. PR601 merged as
 `503ab56359f4968ea59deaf77933102cd0bc7a41` after all nine enabled checks passed.
 CPU PR594 merged as `bfe99d562e9b57a819ec92025faafba271b8751c` after all eight
-enabled checks passed; adoption is limited to `bw-board/master`, not an installed
+enabled checks passed; adoption is limited to `cw-board/master`, not an installed
 consumer pin.
 Owned paths:
 `.github/workflows/i80386-width-mask-paired.yml`,
@@ -2158,7 +2158,7 @@ qualification, or support an unmeasured 10x claim.
 
 ## 386 debugger capture and capability correction
 
-Status: the correction merged in [PR599](https://github.com/CrispStrobe/bw-board/pull/599)
+Status: the correction merged in [PR599](https://github.com/CrispStrobe/cw-board/pull/599)
 at `05123db4`; the separate finite subscribed free-guest qualification below
 also passed. Consumer adoption and installed-GUI qualification remain pending.
 The following scope and requirements are the regression contract for that
@@ -2225,7 +2225,7 @@ compatibility follows from this correction.
 
 ## Subscribed 386 free-guest debugger qualification
 
-Observed checkpoint: the sole corrected-source [run38716662156](https://github.com/CrispStrobe/bw-board/actions/runs/38716662156)
+Observed checkpoint: the sole corrected-source [run38716662156](https://github.com/CrispStrobe/cw-board/actions/runs/38716662156)
 passed original-byte review: byte-identical MIT xv6 control/subscribed reports,
 64 consecutive retirements including five actual protected 32-bit ring-3
 instructions, and 206 physical memory facts. See the [finite result](I80386-DEBUG-GUEST-RESULTS.md).
@@ -2243,7 +2243,7 @@ Own only new `scripts/i80386-debug-guest/{observer.mjs,reader.py,README.md}`,
 `.github/workflows/i80386-debug-guest.yml`, the narrow opt-in integration in
 `scripts/probe-xv6-stock.mjs`, this section and its registry entry. Use
 `lane/386-debug-guest-20261015`. The five runtime debugger files published in
-[PR599](https://github.com/CrispStrobe/bw-board/pull/599) remain unchanged;
+[PR599](https://github.com/CrispStrobe/cw-board/pull/599) remain unchanged;
 no product adapter, CPU/device/scheduler, package pin, existing workflow,
 MIT guest source, Bochs firmware or media changes are owned.
 
@@ -2316,11 +2316,11 @@ mode-aware disassembly, whole-OS compatibility, performance or physical RTx.
 ## Explicit raw HDD export and reload
 
 Reached source and finite CLI checkpoint: detached Buffer/subarray ownership
-[PR612](https://github.com/CrispStrobe/bw-board/pull/612) merged at `3ab0ac59`,
+[PR612](https://github.com/CrispStrobe/cw-board/pull/612) merged at `3ab0ac59`,
 the synchronous master-only idle-copy helper
-[PR616](https://github.com/CrispStrobe/bw-board/pull/616) at `27f69c31`, and
+[PR616](https://github.com/CrispStrobe/cw-board/pull/616) at `27f69c31`, and
 exclusive CLI `--hdd-output`
-[PR618](https://github.com/CrispStrobe/bw-board/pull/618) at `3e9429f2`, after all enabled CI checks, including the existing affected guest
+[PR618](https://github.com/CrispStrobe/cw-board/pull/618) at `3e9429f2`, after all enabled CI checks, including the existing affected guest
 regressions. The helper is in
 [`src/i80386-adapter.js`](../src/i80386-adapter.js); the console route is in
 [`scripts/run-i80386-at-console.mjs`](../scripts/run-i80386-at-console.mjs).
@@ -2328,9 +2328,9 @@ These phases are completed; preserve their detached copies, exact CHS/extent,
 64 MiB preallocation cap, ATA-idle checks and unchanged command/timing behavior.
 
 The deferred paused-target snapshot API qualified and merged in
-[PR623](https://github.com/CrispStrobe/bw-board/pull/623) at `48635add`; optional
+[PR623](https://github.com/CrispStrobe/cw-board/pull/623) at `48635add`; optional
 floppy boot qualified and merged in
-[PR620](https://github.com/CrispStrobe/bw-board/pull/620) at `6bbec520`. Consumer
+[PR620](https://github.com/CrispStrobe/cw-board/pull/620) at `6bbec520`. Consumer
 adoption and installed-GUI qualification remain pending. A target snapshot must establish its stopped
 ordinary-JS boundary, return detached bytes and copy-time counters, and keep
 later digest completion distinct from live state. Device quiescence alone does
@@ -2344,7 +2344,7 @@ no autosave or implicit writeback. A stopped budget or user quit plus a verified
 copy is not guest completion or filesystem-flush evidence. Existing historical
 write/readback receipts keep their original scope. The separately admitted
 [run38806122785 result](I80386-HDD-PERSISTENCE-RESULTS.md) now qualifies the finite
-guest-write/close/export/fresh-CLI readback route. [PR625](https://github.com/CrispStrobe/bw-board/pull/625)
+guest-write/close/export/fresh-CLI readback route. [PR625](https://github.com/CrispStrobe/cw-board/pull/625)
 merged at `cb5058e5` after all nine enabled checks passed, with all 87 tested
 source rows retained. Coordinated supplier adoption and genuine installed-GUI
 download/chooser reload remain the next consumer gates.
@@ -2368,7 +2368,7 @@ mock-PTY controls. Preserve the already owned `probe.mjs`, independent
 `reader.py`, `README.md` and dedicated workflow roles. Existing PTY harnesses
 remain unchanged. Reuse their reviewed
 terminal lifecycle ideas transparently, not their old guest success as evidence.
-The ownership extension merged in [PR622](https://github.com/CrispStrobe/bw-board/pull/622)
+The ownership extension merged in [PR622](https://github.com/CrispStrobe/cw-board/pull/622)
 before implementation. The new [helper guide](../scripts/i80386-hdd-export/README.md)
 describes the implemented runner, directory consistency mode, original-artifact
 admission mode and fixed free input policy. Local manufactured byte and mock-PTY
@@ -2400,10 +2400,10 @@ introduced by this transport scope.
 ## Bounded DOS package admission
 
 This follows disk export/reload and has its own source, tests and acceptance.
-[Initial PR637](https://github.com/CrispStrobe/bw-board/pull/637), at
+[Initial PR637](https://github.com/CrispStrobe/cw-board/pull/637), at
 `a4decd3e3a8e3efe9c2462defd09ef3a78e1e0ee`, introduced a separate pure policy,
 Node ZIP adapter, CLI and hosted acceptance candidate without changing shared
-package dependencies. [PR646](https://github.com/CrispStrobe/bw-board/pull/646) integrates the
+package dependencies. [PR646](https://github.com/CrispStrobe/cw-board/pull/646) integrates the
 manifest-ordering repair with main. Its fixed authored package passed the
 [hosted CLI acceptance](#dos-package-cli-hosted-pty-acceptance); broader packages
 and installed GUI use need their own qualification.
@@ -2449,7 +2449,7 @@ the completed finite CLI result and its remaining limits.
 Status: finite authored-package CLI acceptance REACHED at the source below.
 Integration still follows the live PR and all enabled exact-head checks.
 
-The [PR646 hosted run](https://github.com/CrispStrobe/bw-board/actions/runs/38937680307)
+The [PR646 hosted run](https://github.com/CrispStrobe/cw-board/actions/runs/38937680307)
 at source `cbcfff7e3b143dc07af9c2807055d0ca5556ce9d` passed the unchanged
 standalone reader and a second independent original-byte audit. The sole
 23-role packet has SHA-256
@@ -2466,17 +2466,17 @@ qualify guest completion, a DOS kernel, protected-mode software, general DOSBox
 packages, installed GUI behavior, listener enumeration or performance/RTx.
 The accepted actual is consumed: preserve it and all prior failed/refused events;
 never repeat its label, dispatch, run or artifact/log download. Refresh the
-[live PR646 integration status](https://github.com/CrispStrobe/bw-board/pull/646)
+[live PR646 integration status](https://github.com/CrispStrobe/cw-board/pull/646)
 and every enabled final-head check before a source merge.
 
-The [ownership extension PR638](https://github.com/CrispStrobe/bw-board/pull/638)
+The [ownership extension PR638](https://github.com/CrispStrobe/cw-board/pull/638)
 merged before implementation. Initial PR637 failed before guests; PR640 reached
 one response but failed its terminal deadline; PR641 completed its cases but
 failed reader manifest ordering. PR644's sole label has no observed run and its
 integration conflict was confirmed. PR646 preserves those originals and uses
 a distinct admitted event, with the manifest repair and current main included.
 
-The [PR641 attempt-1 run](https://github.com/CrispStrobe/bw-board/actions/runs/38913512631)
+The [PR641 attempt-1 run](https://github.com/CrispStrobe/cw-board/actions/runs/38913512631)
 completed all four fresh cases: the authored `a` and `b` responses with natural
 zero exits, and the expected malformed-path and focus-loss refusals. All four
 ended with the original terminal settings; source/runtime identities matched
@@ -2569,7 +2569,7 @@ or replayed again just to read it.
 
 ## Owned LE keyboard challenge/response
 
-Reached a [finite owned LE keyboard result](I80386-DOS32A-KEYBOARD-RESULTS.md) in [run 38849884458](https://github.com/CrispStrobe/bw-board/actions/runs/38849884458) at tested source `c65edcb2cbbd45f19d1150e2461877f130ff1847`. Four fresh target/QEMU cases observed completed readiness, hardware input, exact key-dependent result files, zero exit and a separate shell return. The source is in `scripts/i80386-dos32a-input/`, `test/i80386-dos32a-input.test.mjs` and `.github/workflows/i80386-dos32a-input.yml`; the original [LE arithmetic result](I80386-DOS32A-OWNED-LE-RESULTS.md) remains separate.
+Reached a [finite owned LE keyboard result](I80386-DOS32A-KEYBOARD-RESULTS.md) in [run 38849884458](https://github.com/CrispStrobe/cw-board/actions/runs/38849884458) at tested source `c65edcb2cbbd45f19d1150e2461877f130ff1847`. Four fresh target/QEMU cases observed completed readiness, hardware input, exact key-dependent result files, zero exit and a separate shell return. The source is in `scripts/i80386-dos32a-input/`, `test/i80386-dos32a-input.test.mjs` and `.github/workflows/i80386-dos32a-input.yml`; the original [LE arithmetic result](I80386-DOS32A-OWNED-LE-RESULTS.md) remains separate.
 
 One new owned 32-bit LE client consumes a real keyboard key after an observed, completed, unredirected `BW-LE-INPUT-READY` boundary. Fixed inputs are lowercase `a` and `b`; compute unsigned `(key * 0x01010101) ^ 0x5A5A5A5A` and retain `RESULT.BIN` as key byte plus little-endian result: `613b3b3b3b` and `6238383838`. The file must be absent initially. Check DOS create/write-count/close failures and return nonzero on failure; require zero exit before a separate shell verification command and fresh return marker/current prompt. Do not redirect readiness, stuff DOS buffers, mutate guest memory, or credit key acceptance alone.
 
@@ -2581,9 +2581,9 @@ The reached execution used four serial children, each bounded to 600 seconds (ta
 
 ## Owned LE file readback, seek and EOF
 
-**Reached, finite application boundary.** [Source PR635](https://github.com/CrispStrobe/bw-board/pull/635)
+**Reached, finite application boundary.** [Source PR635](https://github.com/CrispStrobe/cw-board/pull/635)
 landed at `1fbb9e64` after the sole
-[hosted actual](https://github.com/CrispStrobe/bw-board/actions/runs/38860693983)
+[hosted actual](https://github.com/CrispStrobe/cw-board/actions/runs/38860693983)
 and independent original-byte reviews passed. The
 [results](I80386-DOS32A-FILE-READBACK-RESULTS.md) record full reads of 17/31,
 seeks to 12/26, short reads of 5 and EOF returns of zero, with actual protected
@@ -2724,15 +2724,15 @@ strict-386DX, DPMI/high-linear/timer, full-OS, whole-disk, mouse/IRQ, physical
 timing, performance/RTx, installed-GUI or license-clearance claim follows.
 
 The next dependency gate is the existing Lite HDD/GUI handoff, including its
-unmerged [runner prerequisite PR986](https://github.com/CrispStrobe/brickwright/pull/986),
+unmerged [runner prerequisite PR986](https://github.com/CrispStrobe/crispwright/pull/986),
 consumer-owned checks, explicit dependency adoption and fresh installed acceptance.
 The unrelated WeDo inventory policy failure was repaired on Lite main by
-[PR998](https://github.com/CrispStrobe/brickwright/pull/998), merged as
+[PR998](https://github.com/CrispStrobe/crispwright/pull/998), merged as
 `d413bd2d`. The integrated PR986 and
-[PR989](https://github.com/CrispStrobe/brickwright/pull/989) heads have all
+[PR989](https://github.com/CrispStrobe/crispwright/pull/989) heads have all
 enabled checks successful as of 2026-10-16; those checks do not prove the
 supplier API was adopted or the optional GUI persistence scenario ran.
-[Proposed handoff PR1006](https://github.com/CrispStrobe/brickwright/pull/1006)
+[Proposed handoff PR1006](https://github.com/CrispStrobe/crispwright/pull/1006)
 records the remaining coordinated supplier/lock ownership, exact qualified
 Board adoption and genuine installed download/chooser-reload gates. It transfers
 no implementation or pin ownership. No consumer pin/notice change or repeated
@@ -2775,7 +2775,7 @@ this claim moves no app pin or lockfile and grants no GUI or full-OS qualificati
 
 ## Adopted literal-mask operational throughput observation
 
-The sole [operational run38711737457](https://github.com/CrispStrobe/bw-board/actions/runs/38711737457)
+The sole [operational run38711737457](https://github.com/CrispStrobe/cw-board/actions/runs/38711737457)
 on merged `bfe99d562e9b57a819ec92025faafba271b8751c` passed original-byte review.
 Its [four-path checkpoint](X86-RTX-PLATFORMS.md#adopted-literal-mask-operational-checkpoint--2026-10-15)
 records Node 22.23.3 on EPYC 7763: 386 core 6.486167 million instructions/s and
@@ -2790,7 +2790,7 @@ predeclared representative AT paired non-regression control.
 
 ## Optional floppy boot for master-HDD persistence
 
-Source [PR620](https://github.com/CrispStrobe/bw-board/pull/620) is qualified and
+Source [PR620](https://github.com/CrispStrobe/cw-board/pull/620) is qualified and
 merged. The existing free DOS recipes boot a floppy and mount an authored master
 data disk; they do not establish a bootable HDD. The optional `--floppy-image FILE`
 in `scripts/run-i80386-at-console.mjs` keeps the pinned HDD and exact CHS
@@ -2840,7 +2840,7 @@ finite acceptance is claimed.
 
 ## Live console keyboard pacing
 
-The first [FreeDOS persistence run](https://github.com/CrispStrobe/bw-board/actions/runs/38790214003)
+The first [FreeDOS persistence run](https://github.com/CrispStrobe/cw-board/actions/runs/38790214003)
 at source `50b5a3a75e7a856412b0dd54d1195526d6969b5a` failed before the readback
 session. It delivered all 84 recorded scan bytes, but the final guest screen
 showed a truncated ECHO command without its completing prompt. The exported
@@ -2868,14 +2868,14 @@ or claim a speedup from this change.
 
 ## Selected Node staging for hosted qualification
 
-The [metadata diagnostic](https://github.com/CrispStrobe/bw-board/actions/runs/39110980557)
+The [metadata diagnostic](https://github.com/CrispStrobe/cw-board/actions/runs/39110980557)
 identified a concrete prerequisite: the selected cached Node executable has
 mode0777. Held and named stat agree before/after; zero content bytes were read,
 the descriptor closed, and no tool or guest ran. This establishes the mode
 refusal, not the historical file digest or QEMU availability. Preserve the
 original and the existing non-group/world-writable runtime guard.
 
-The ownership extension merged in [PR653](https://github.com/CrispStrobe/bw-board/pull/653).
+The ownership extension merged in [PR653](https://github.com/CrispStrobe/cw-board/pull/653).
 The first source candidate in draft PR645 implements explicit request v2, fixed
 exclusive copy, retained installation original, independent dropped observation
 and standalone original-only audit. All three new guards remain false. A
@@ -3010,7 +3010,7 @@ every enabled final-head check remain necessary before source merge.
 
 ## Selected QEMU availability — 2026-10-19
 
-The independently audited originals of [run 39204174598](https://github.com/CrispStrobe/bw-board/actions/runs/39204174598)
+The independently audited originals of [run 39204174598](https://github.com/CrispStrobe/cw-board/actions/runs/39204174598)
 join PR645 source `200b8d14`, tree `323bd211`, the V3 request and executing
 workflow `456edafa`. The first failure was `FileNotFoundError` for the selected
 `/usr/bin/qemu-system-i386`. The workflow provided Node but did not provision
@@ -3060,7 +3060,7 @@ observation or guest result.
 ## Current x86 handoff — 2026-10-23
 
 This is a portable work list for separate owners. The [selected-QEMU setup
-contract](I80386-QEMU-SETUP-INVENTORY.md) and [source candidate PR669](https://github.com/CrispStrobe/bw-board/pull/669)
+contract](I80386-QEMU-SETUP-INVENTORY.md) and [source candidate PR669](https://github.com/CrispStrobe/cw-board/pull/669)
 provide a bounded, read-only setup-input observer. The collector and metadata
 job remain inactive in that published candidate. Source controls exercise mocked
 boundaries; only a separately admitted metadata observation can identify a
@@ -3074,7 +3074,7 @@ admitted clean guest/oracle run. Keep those gates distinct from this observer.
 
 1. **Close the selected-tool lane under the existing ring3 ownership.** Continue
    [the ring3/selected-QEMU contract](#selected-qemu-availability--2026-10-19) and its
-   existing claim [PR660](https://github.com/CrispStrobe/bw-board/pull/660).
+   existing claim [PR660](https://github.com/CrispStrobe/cw-board/pull/660).
    Use the read-only observer to review current helper, installed-package and
    transaction inputs; specify the complete dependency/service/privilege policy
    and exact selected executable identity before any setup activation. Preserve
@@ -3082,10 +3082,10 @@ admitted clean guest/oracle run. Keep those gates distinct from this observer.
    guards remain false until distinct source, setup, runtime and original-only
    admission. Acceptance is a fresh, independently checked setup/result chain,
    then the existing owned oracle comparison on a clean hosted guest.
-2. **Admit the Lite GUI consumer separately.** The [Lite GUI claim PR1305](https://github.com/CrispStrobe/brickwright/pull/1305)
+2. **Admit the Lite GUI consumer separately.** The [Lite GUI claim PR1305](https://github.com/CrispStrobe/crispwright/pull/1305)
    covers current frontend/source/runtime/request/event/original admission for
-   the existing [HDD persistence and forward-debug scenarios](https://github.com/CrispStrobe/brickwright/blob/main/docs/X86-NEXT-LANES.md).
-   Coordinate with [Arcade PR1128](https://github.com/CrispStrobe/brickwright/pull/1128)
+   the existing [HDD persistence and forward-debug scenarios](https://github.com/CrispStrobe/crispwright/blob/main/docs/X86-NEXT-LANES.md).
+   Coordinate with [Arcade PR1128](https://github.com/CrispStrobe/crispwright/pull/1128)
    and the D7 supplier owner; preserve their active ownership and dependency
    pins. Do not treat a selected Board API or unit pass as an installed GUI
    result. Acceptance requires exact current source and supplier joins, a
@@ -3120,7 +3120,7 @@ admitted clean guest/oracle run. Keep those gates distinct from this observer.
 
 ## Exact selected-QEMU setup/runtime candidate — 2026-10-24
 
-Under merged [claim PR660](https://github.com/CrispStrobe/bw-board/pull/660),
+Under merged [claim PR660](https://github.com/CrispStrobe/cw-board/pull/660),
 the new [v4 source contract](../scripts/i80386-ring3-int-iret/README.md#exact-selected-qemu-setupruntime-v4-candidate--2026-10-24)
 adds a distinct, initially inactive hosted setup/runtime path. It preserves
 the consumed v3 event, source12, selected Node/QEMU pins, old caps, failed
@@ -3250,7 +3250,7 @@ original and runtime graph admission remain pending.
 
 ### V6 failure retention and a distinct v7 metadata attempt — 2026-10-24
 
-The single selected [v6 metadata run](https://github.com/CrispStrobe/bw-board/actions/runs/40074329886)
+The single selected [v6 metadata run](https://github.com/CrispStrobe/cw-board/actions/runs/40074329886)
 failed when the combined five-package `dpkg-query -L` reached the existing
 16 KiB stdout cap. Its first failure and bounded prefix were retained. The
 standalone full v6 failure reader refused this complete runtime-failure packet
@@ -3274,8 +3274,8 @@ docs-only claim before source implementation. Exact-head source CI, one fresh
 externally selected v7 event, one acquisition of each official original and a
 standalone complete-graph audit are required before any same-job guest work.
 
-The claim merged as [PR683](https://github.com/CrispStrobe/bw-board/pull/683).
-The [PR645](https://github.com/CrispStrobe/bw-board/pull/645) source candidate
+The claim merged as [PR683](https://github.com/CrispStrobe/cw-board/pull/683).
+The [PR645](https://github.com/CrispStrobe/cw-board/pull/645) source candidate
 enabled the separate v7 fifteen-probe metadata route and a negative-only
 reader for the consumed v6 failure. Its pure controls check per-package path
 projection, fixed probe order, exact five package versions, bounded partial
@@ -3285,7 +3285,7 @@ Neither reader grants setup or guest approval.
 
 ### Consumed v7 package-path refusal and a distinct v8 metadata claim — 2026-10-24
 
-The one selected [v7 metadata run](https://github.com/CrispStrobe/bw-board/actions/runs/40085495608)
+The one selected [v7 metadata run](https://github.com/CrispStrobe/cw-board/actions/runs/40085495608)
 failed after the ninth fixed probe returned. The existing strict path check rejected three
 canonical `qemu-system-data` names containing commas:
 `/usr/share/qemu/QEMU,VGA.bin`, `/usr/share/qemu/QEMU,cgthree.bin`, and
@@ -3334,7 +3334,7 @@ no v8 request, label or event has been selected by this source checkpoint.
 
 Claim status: the narrow source candidate was implemented and measured once,
 but remains **unadopted**. The
-[current profile](https://github.com/CrispStrobe/bw-board/actions/runs/40057621920)
+[current profile](https://github.com/CrispStrobe/cw-board/actions/runs/40057621920)
 measured a warmed authored five-operation loop at about 4.52 million
 instructions/s for the core and 3.48 million instructions/s for AT on an
 AMD EPYC 9V74 hosted CPU using Node 22.23.3. These are loop throughput, not
@@ -3346,7 +3346,7 @@ callbacks, removing the small loop and power calculation. Its four-byte and
 page-crossing paths stay unchanged. The owning registry entry defines exact
 paths.
 
-The [selected paired job](https://github.com/CrispStrobe/bw-board/actions/runs/40067572890)
+The [selected paired job](https://github.com/CrispStrobe/cw-board/actions/runs/40067572890)
 completed all eighteen children at source `55917c48` under pinned Node
 22.23.3 and one effective CPU. Its unchanged reader refused the inactive-unit
 readback after stop. A separate calculation of the retained seven pairs found
@@ -3358,7 +3358,7 @@ called a speedup. Preserve the original failure; do not replay the one-shot
 event or change the gate to admit this result.
 
 The retained-negative closeout is **DONE** through qualified and merged
-[PR #705](https://github.com/CrispStrobe/bw-board/pull/705). A separately admitted
+[PR #705](https://github.com/CrispStrobe/cw-board/pull/705). A separately admitted
 new offline readback accepted only `failed-attempt-only`, with performance and
 all five qualification flags false. The historical `inactive unit readback`
 refusal and first new auditor's `raw step name` refusal remain distinct and
@@ -3371,7 +3371,7 @@ one admitted ten-million-retirement capture (run 40531608266) passed the
 unchanged gate (CPU A/B median 1.0685, minimum 1.0509, wall B/A median 0.9365)
 and the five-line arm was adopted in PR718 (`8785e468`) after the full tier and
 the x86-xv6 guest. Lite consumes it via its PR1503 pin bump. Further work requires separately reviewed tasks. The paired source files are
-in [source `55917c48`](https://github.com/CrispStrobe/bw-board/tree/55917c48dffe0c7c743388024481ef0a47a7c76c/scripts/i80386-read16-paired),
+in [source `55917c48`](https://github.com/CrispStrobe/cw-board/tree/55917c48dffe0c7c743388024481ef0a47a7c76c/scripts/i80386-read16-paired),
 which is not the adopted mainline CPU source. Claim any new paths before
 implementation.
 
@@ -3424,7 +3424,7 @@ new job. No Node, helper, installer, QEMU or guest execution belongs to this
 route. Implement only after the claim merges, then require exact-head source
 CI and a separately reviewed one-shot original audit before any setup proposal.
 Source checkpoint: capture source `8b8c108d` completed the one-shot
-[read-only baseline run](https://github.com/CrispStrobe/bw-board/actions/runs/40101137447).
+[read-only baseline run](https://github.com/CrispStrobe/cw-board/actions/runs/40101137447).
 Its label is consumed; no replay is authorized. The original reader refused
 empty first lines of multiline `Conffiles:` fields. Separate corrected
 auditor `a41bd237` accepted those same retained originals and counted 1,211
@@ -3510,7 +3510,7 @@ architectural guest paths remain disabled.
 
 ### Same-job authored Ring 3 actual — claim pending
 
-The distinct V9 metadata [run](https://github.com/CrispStrobe/bw-board/actions/runs/40111138937)
+The distinct V9 metadata [run](https://github.com/CrispStrobe/cw-board/actions/runs/40111138937)
 completed. Its standalone reader accepted a bounded setup/runtime inventory,
 and an independent comparison admitted only the graph digest and selected
 static DATA subset for a future fresh comparison. The original candidate's
@@ -3550,7 +3550,7 @@ the one-shot inputs, then audit any official originals independently before
 making an architectural claim.
 ### Same-job V1 failed at the post-unpack cgroup census; V2 claim pending
 
-The selected [V1 actual run](https://github.com/CrispStrobe/bw-board/actions/runs/40121786243)
+The selected [V1 actual run](https://github.com/CrispStrobe/cw-board/actions/runs/40121786243)
 retained a zero-exit, reaped fifteen-package unpack followed by an immediate
 owned-service cgroup census with an extra direct member. The member's identity
 and cause are unknown. Configure, Node staging, a complete graph and the
@@ -3587,7 +3587,7 @@ hosted setup, architectural guest, full 386DX or physical timing approval.
 The merged claim permits a distinct V2 job and finite post-reap census. Source controls now connect its V2 handoff, same-job controller, finalizer and independent readers using manufactured host and guest edges. The V1 extra cgroup member remains unidentified; this source work does not explain it. The V2 code and workflow guards are enabled, but no V2 event has been selected. The next step is exact-head CI, then a new canonical request and separately admitted one-shot V2 event only if those gates qualify. Preserve the V1 originals and do not repeat its consumed label.
 ### Same-job V2 retained guest disagreement and outside cleanup failure; V3 claim
 
-The selected [V2 run](https://github.com/CrispStrobe/bw-board/actions/runs/40130461323)
+The selected [V2 run](https://github.com/CrispStrobe/cw-board/actions/runs/40130461323)
 completed the fixed setup and ran the authored JavaScript and QEMU children.
 Its guest service composed a packet and exited zero, but outside cleanup
 reported the selected systemd unit absent while the separate run-owned manual
@@ -3629,11 +3629,11 @@ source review and exact-head checks precede any new one-shot selection.
 
 ### Bochs CPU3 Ring 3 reference: diagnostic spent; official reader refused
 
-Inactive source [PR694](https://github.com/CrispStrobe/bw-board/pull/694) is
+Inactive source [PR694](https://github.com/CrispStrobe/cw-board/pull/694) is
 merged. Its reviewed head c2930696 passed 23 exact-head checks (12 success,
 11 declared skips), 11 automatic runs (nine success, two declared skips) and
 174 terminal steps. The separate
-[Metadata V3 event](https://github.com/CrispStrobe/bw-board/actions/runs/40176241083)
+[Metadata V3 event](https://github.com/CrispStrobe/cw-board/actions/runs/40176241083)
 failed before complete inventory with `no selected tool RPATH/RUNPATH`.
 The eleven-role partial remains refused. It does not identify the selected
 file/role or exact tag/value. Node staging and terminal cleanup observations
@@ -3642,10 +3642,10 @@ Build/Reference remain unselected and unqualified.
 
 The merged [ELF failure-attribution task](I80386-BOCHS-ELF-FAILURE-ATTRIBUTION.md)
 keeps the strict guard, source/CPU/fixture/pins and every cap unchanged. Its
-separately armed [PR699](https://github.com/CrispStrobe/bw-board/pull/699) head
+separately armed [PR699](https://github.com/CrispStrobe/cw-board/pull/699) head
 `347d4fae` passed 21 source checks (16 success, five declared skips), nine runs
 and 231 terminal steps, including the separately admitted ordinary source Test.
-Its one [diagnostic run](https://github.com/CrispStrobe/bw-board/actions/runs/40200959026)
+Its one [diagnostic run](https://github.com/CrispStrobe/cw-board/actions/runs/40200959026)
 failed only at the work step, with the other five jobs skipped. Official
 standalone grading refused the retained packet: all four root/controller
 before/after `cgroup.stat` snapshots have 22 rows, above the unchanged 16-row
@@ -3666,11 +3666,11 @@ A present empty tag still refuses and a guard failure remains a failed job.
 Whole-file SHA is reported readback only; range digests/values are independently
 checked. The separately claimed [negative-reader source](I80386-BOCHS-ELF-NEGATIVE-READER.md)
 now implements the exact 22-row profile, preserving the old 16-row helper and
-all caps. Qualified [PR #702](https://github.com/CrispStrobe/bw-board/pull/702)
+all caps. Qualified [PR #702](https://github.com/CrispStrobe/cw-board/pull/702)
 and an independently admitted retained-original audit support only negative
 structural attribution; the original official/resource refusal remains.
 The [ordered-read failure reader](I80386-READ16-FAILED-ATTEMPT-READER.md) now has
-qualified source [PR #705](https://github.com/CrispStrobe/bw-board/pull/705) and
+qualified source [PR #705](https://github.com/CrispStrobe/cw-board/pull/705) and
 a separately admitted `failed-attempt-only` readback, without CPU adoption.
 Its historical terminal refusal and first new auditor's repeated-step refusal
 remain preserved. The [paired-v2/parent-host plan](I80386-READ16-PAIRED-V2-PLAN.md)
@@ -3712,8 +3712,8 @@ change, and retain current GUI acceptance as the first consumer-adoption task.
 
 ### Direct disp16 candidate: audited xv6 observations, 2026-10-29
 
-The allocation candidate in [PR720](https://github.com/CrispStrobe/bw-board/pull/720)
-remains unmerged. Its hosted [xv6 job](https://github.com/CrispStrobe/bw-board/actions/runs/40831788697/job/123307446573)
+The allocation candidate in [PR720](https://github.com/CrispStrobe/cw-board/pull/720)
+remains unmerged. Its hosted [xv6 job](https://github.com/CrispStrobe/cw-board/actions/runs/40831788697/job/123307446573)
 completed successfully. An independent reader of the retained job log and
 five-report archive confirms the 4 MiB filesystem command sequence, the
 14 MiB boot/command probe and the 4 MiB `forktest` result. Each probe records
@@ -3753,8 +3753,8 @@ The next agent should complete these separate tasks in order:
 ### Handoff: 386 integration and user-facing work
 
 Refresh the default branches, open PRs and ownership claims before taking a
-lane. [Lite PR1540](https://github.com/CrispStrobe/brickwright/pull/1540)
-is the GUI qualification candidate; [Board PR720](https://github.com/CrispStrobe/bw-board/pull/720)
+lane. [Lite PR1540](https://github.com/CrispStrobe/crispwright/pull/1540)
+is the GUI qualification candidate; [Board PR720](https://github.com/CrispStrobe/cw-board/pull/720)
 is the separate direct-address allocation candidate. Both remain open. Do not
 infer qualification from an older head, a green build alone, or an artifact's
 existence. Preserve existing historical pin profiles and completed studies.

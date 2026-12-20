@@ -38,8 +38,8 @@ jobs:
           mkdir -p "$RUNNER_TEMP/xv6-js-rollback-profile"
           test "$(git rev-parse HEAD)" = "$BW_EXPECTED_HEAD"
           test -z "$(git status --porcelain --untracked-files=all)"
-          timeout 120s git fetch --no-tags --depth 1 https://github.com/CrispStrobe/bw-board.git 3269cf1f2e0c009d8e0a331aa93bee498863bc2a
-          timeout 120s git fetch --no-tags --depth 1 https://github.com/CrispStrobe/bw-board.git 22ca742ed60e1350ed96110986a09b2ce84620ac
+          timeout 120s git fetch --no-tags --depth 1 https://github.com/CrispStrobe/cw-board.git 3269cf1f2e0c009d8e0a331aa93bee498863bc2a
+          timeout 120s git fetch --no-tags --depth 1 https://github.com/CrispStrobe/cw-board.git 22ca742ed60e1350ed96110986a09b2ce84620ac
           git worktree add --detach "$RUNNER_TEMP/xv6-qualified" 22ca742ed60e1350ed96110986a09b2ce84620ac
           test "$(git -C "$RUNNER_TEMP/xv6-qualified" rev-parse HEAD)" = 22ca742ed60e1350ed96110986a09b2ce84620ac
           test -z "$(git -C "$RUNNER_TEMP/xv6-qualified" status --porcelain --untracked-files=all)"

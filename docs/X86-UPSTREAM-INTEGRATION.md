@@ -1,7 +1,7 @@
 # Complete x86 lab integration — 2026-09-12
 
 User authorized integrating the complete lab branch into upstream, not changing
-Brickwright application pins or deploying the application.
+CrispWright application pins or deploying the application.
 
 Inputs are pinned: lab `bfa29bb5a8e2c2f66a61ac9703766256691fc8e8`, upstream
 `fa20bb8c7051c665ab0d0c92c670b7c51f4edeb6`, common ancestor
@@ -46,7 +46,7 @@ Validation of integration candidate `69583a8b67f4964ded88dd725567f4cba2783b00`:
   `d5c93e6f598735a81ccd2aa10b03f181393b211099a7a24cd0c893bd2758b9d1`;
   the experimental 286 CPU remains
   `4a57426bf51f8971ed5890a4717618181a0900a3cb69f8683c0d877c9474b007`.
-- [Hosted candidate CI](https://github.com/CrispStrobe/bw-board/actions/runs/34683772433):
+- [Hosted candidate CI](https://github.com/CrispStrobe/cw-board/actions/runs/34683772433):
   main suite 4,923 tests, 4,734 passed, zero failures, 189 skips.
   8086 vectors/disassembly, 80186-subset vectors/disassembly, and instruction
   corpus jobs all succeeded. The scheduled extended-vector job was skipped

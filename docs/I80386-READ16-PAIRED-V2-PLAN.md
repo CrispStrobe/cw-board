@@ -2,11 +2,11 @@
 
 Status: **DONE, 2026-10-28.** Claimed in PR712, implemented in PR714 with
 the arm-path fix in PR716, admitted by `scripts/i80386-read16-paired-v2/request.json`
-(PR715). Capfit attempt 1 ([run 40490918699](https://github.com/CrispStrobe/bw-board/actions/runs/40490918699))
+(PR715). Capfit attempt 1 ([run 40490918699](https://github.com/CrispStrobe/cw-board/actions/runs/40490918699))
 failed before measuring (child resolved the arm checkouts outside the
-workspace) and is retained; capfit attempt 2 ([run 40521350218](https://github.com/CrispStrobe/bw-board/actions/runs/40521350218))
+workspace) and is retained; capfit attempt 2 ([run 40521350218](https://github.com/CrispStrobe/cw-board/actions/runs/40521350218))
 passed (slowest child 1.42 s of the predeclared 30 s). The single paired
-capture, [run 40531608266](https://github.com/CrispStrobe/bw-board/actions/runs/40531608266)
+capture, [run 40531608266](https://github.com/CrispStrobe/cw-board/actions/runs/40531608266)
 on one Intel Xeon Platinum 8370C runner (Node v22.23.3), was admitted by the
 standalone reader with every architecture/device golden passing:
 

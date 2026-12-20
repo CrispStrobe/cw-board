@@ -41,10 +41,12 @@ const R_OUT = 50;
 // node. See spec-updates/ideal-high-z-inputs.md.
 
 /** @param {number} baud @returns edge-fed 8N1 decoder */
-export function createUartRx(baud) {
+export function createUartRx(baud, { onFramingError = null } = {}) {
     const bitNs = 1e9 / baud;
     return {
         _level: 1, _since: null, _bits: [],
+        framingErrors: 0,
+        lastFramingError: null,
         /** Feed the CURRENT line level at tNs; returns newly decoded bytes. */
         feed(level, tNs) {
             const out = [];
@@ -72,7 +74,13 @@ export function createUartRx(baud) {
                 const data = this._bits.slice(1, 9);
                 const stop = this._bits[9];
                 this._bits.splice(0, 10);
-                if (stop !== 1) continue;                                    // framing error
+                if (stop !== 1) {
+                    this.framingErrors++;
+                    const error = { tNs, data: data.slice(), stop };
+                    this.lastFramingError = error;
+                    if (typeof onFramingError === 'function') onFramingError(error, this);
+                    continue;
+                }
                 out.push(data.reduce((v, b, i) => v | (b << i), 0));
             }
             return out;

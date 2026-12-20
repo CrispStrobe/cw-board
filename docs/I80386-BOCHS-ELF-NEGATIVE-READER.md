@@ -1,6 +1,6 @@
 # Bochs ELF diagnostic: retained negative reader
 
-Status: inactive negative-reader source qualified in [PR #702](https://github.com/CrispStrobe/bw-board/pull/702). A separately admitted
+Status: inactive negative-reader source qualified in [PR #702](https://github.com/CrispStrobe/cw-board/pull/702). A separately admitted
 offline audit classified the retained original as
 `original-refused/structural-attributed`. The spent
 diagnostic event and its original reader refusal remain unchanged. This task

@@ -850,6 +850,35 @@ export function createM6502DebugTarget(adapter, opts = {}) {
 
     timeNs() { return adapter.timeNs(); },
 
+    /**
+     * Passive snapshot of a machine peripheral for host faces. Never performs
+     * a bus read: reading VIA IRB can clear handshake flags, and reading an AY
+     * register only returns the previously selected register. Returns null
+     * when the machine has no peripheral of that kind.
+     */
+    peripheralState(kind) {
+      const entry = (machine.config?.chips || []).find((c) => c.kind === kind);
+      if (!entry) return null;
+      const chip = machine.chips?.[entry.name];
+      if (!chip) return null;
+      if (kind === 'via') {
+        const portB = typeof chip._pbOut === 'function' ? chip._pbOut() : chip.orb;
+        const portA = ((chip.ora & chip.ddra) | (chip.inA & ~chip.ddra)) & 0xff;
+        return {
+          portB: portB & 0xff,
+          ddrB: chip.ddrb & 0xff,
+          portA,
+          ddrA: chip.ddra & 0xff,
+        };
+      }
+      if (kind === 'psg8912') {
+        const ay = chip.ay || chip;
+        if (!ay || !ay.regs) return null;
+        return { registers: Array.from(ay.regs, (v) => v & 0xff) };
+      }
+      return null;
+    },
+
     readMem(space, addr, len) {
       if (space !== 'mem') return { unsupported: `no space '${space}' on 6502` };
       const out = new Uint8Array(len);

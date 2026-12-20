@@ -6,7 +6,7 @@
  * gets diverged from; one with a test suite does not.
  *
  * Usage:
- *   import { runConformance } from 'bw-board/conformance';
+ *   import { runConformance } from 'cw-board/conformance';
  *   const results = await runConformance(myMcuAdapter);
  *   // results is an array of { name, pass, detail }
  *

@@ -5,15 +5,11 @@
  * stamp complex admittances (jωC, 1/jωL); every independent source, MCU
  * pin drive, and device drive is KILLED (its Thévenin collapses to its
  * output conductance) except the one swept source, which drives a unit
- * phasor. The complex system G + jB is solved as the real-equivalent
- * bordered form
- *
- *     [ G  −B ] [xr]   [br]
- *     [ B   G ] [xi] = [bi]
- *
- * so the EXISTING sparse LU does the complex solve — and since only the
- * VALUES change with ω (never the pattern), every frequency point after
- * the first is a numeric refactor.
+ * phasor. The n×n complex system (G + jB)x = b is solved directly via
+ * `ComplexSparseLU` (native complex Gilbert–Peierls left-looking LU over
+ * separate Float64Array real/imag stores) — and since only the VALUES
+ * change with ω (never the pattern), every frequency point after the
+ * first is a numeric refactor.
  *
  * The linearizations evaluate the same model functions the DC stamps use
  * (imported from mna.js) — an AC answer computed from a different model
@@ -27,8 +23,10 @@ import {
   findNet, junctionOpts, pwlKneeCurrent, smoothVov, MOS_GDS_FLOOR, MOS_SMOOTH_DELTA,
   ebersMollChargeCompanion, ebersMollCompanion, ebersMollParams, mosGds, mosK, mosOverdrive, mosTriode, mosVth,
   shockleyParams, shockleyEval, shockleyJunctionFromTotal, kneeFromVf, JUNCTION_RD, junctionRd,
-  chooseGroundReference } from './mna.js';
-import { CooMatrix, SparseLU, toCSC } from './sparse.js';
+  chooseGroundReference, expandPassiveParasitics,
+  vdmosParams, vdmosChannelEval, vdmosBodyDiodeEval, vdmosCgd } from './mna.js';
+import { isBsim3Part, bsim3Params, bsim3Eval } from './mos-bsim3.js';
+import { ComplexCooMatrix, ComplexSparseLU, toComplexCSC } from './sparse.js';
 import { getDevice } from './devices.js';
 import { ntcResistanceAt } from './thermal.js';
 import { DMath } from './det-math.js';
@@ -116,11 +114,17 @@ function invertSmall(M) {
  * @param {boolean} [args.dense] - return the assembled complex system
  *   instead of sweeping: {N, nodeCount, nodeIndex, rowIndex, grounded, idxOf,
  *   matrix(omega) -> {re, im}} (row-major N×N). `sourceId` may then be absent.
+ * @param {{ outputPos: string, outputNeg?: string,
+ *   sources: Array<{partId: string, posNet: string, negNet: string, psd: number}> }} [args.noise]
+ *   when present, each sweep row also carries `noise` with the output/input
+ *   noise spectral densities and per-part contributions (voltage output).
+ *   `sourceId` is the noise reference input source (used for input-referred noise).
  * @returns {Array<{hz: number, results: Map<string, {mag: number, phaseDeg: number}>,
+ *   noise?: object,
  *   outOfLinear?: Array<{part: string, kind: string, region: string}>}>}
  */
 export function acSweep(args) {
-  const {
+  let {
     parts, nets, pinSources, controls, vcc, opVoltages, opBranchCurrents,
     deviceStates, opRegions, sourceId, freqs, probes,
     nodeRegularizationSiemens = 1e-12, analysisProfile = 'interactive-v1',
@@ -128,7 +132,13 @@ export function acSweep(args) {
     partTemperatures = null,
     rf = null,
     dense = false,
+    noise = null,
   } = args;
+  const parExp = expandPassiveParasitics(parts, nets);
+  if (parExp.expanded) {
+    parts = parExp.parts;
+    nets = parExp.nets;
+  }
   if (!Number.isFinite(nodeRegularizationSiemens) || nodeRegularizationSiemens < 0) {
     throw new Error('acSweep: nodeRegularizationSiemens must be finite and >= 0');
   }
@@ -188,7 +198,19 @@ export function acSweep(args) {
   const exactNpn = new Map();
   const bjtBaseIndex = new Map();
   const bjtCollectorIndex = new Map();
+  const vdmosMap = new Map();
+  const vdmosDrainIndex = new Map();
+  const vdmosSourceIndex = new Map();
+  const vdmosGateIndex = new Map();
   for (const part of parts) {
+    if (part.kind === 'vdmos') {
+      const vp = vdmosParams(part);
+      vdmosMap.set(part.id, vp);
+      if (vp.rd > 0) vdmosDrainIndex.set(part.id, nodeCount++);
+      if (vp.rs > 0) vdmosSourceIndex.set(part.id, nodeCount++);
+      if (vp.rg > 0) vdmosGateIndex.set(part.id, nodeCount++);
+      continue;
+    }
     if (part.kind !== 'npn' || part.params?.model !== 'shockley') continue;
     const params = ebersMollParams(part);
     if (!params) continue;
@@ -206,10 +228,12 @@ export function acSweep(args) {
     throw new Error('acSweep: the swept source must have both terminals connected');
   }
 
-  // Extra rows: every ideal voltage source and each op-amp output. A killed
-  // source has a zero RHS but still constrains its two authored terminals.
+  // Extra rows: every ideal voltage source, inductor, op-amp output, controlled
+  // voltage output, and current-controlled sensing branch. A killed source has
+  // a zero RHS but still constrains its two authored terminals.
   let acRows = 0;
   const rowIndex = new Map();
+  const senseRowIndex = new Map();
   for (const p of parts) {
     if (p.kind === 'vsource'
         && (idxOf(netOf(p.id, 'pos')) !== undefined || idxOf(netOf(p.id, 'neg')) !== undefined)) {
@@ -222,8 +246,21 @@ export function acSweep(args) {
     if (p.kind === 'opamp' && idxOf(netOf(p.id, 'out')) !== undefined) {
       rowIndex.set(p.id, acRows++);
     }
-    if (p.kind === 'vcvs' && idxOf(netOf(p.id, 'outp')) !== undefined) {
+    if (p.kind === 'vcvs'
+        && (idxOf(netOf(p.id, 'outp')) !== undefined || idxOf(netOf(p.id, 'outn')) !== undefined)) {
       rowIndex.set(p.id, acRows++);
+    }
+    if (p.kind === 'ccvs') {
+      if (idxOf(netOf(p.id, 'inp')) !== undefined || idxOf(netOf(p.id, 'inn')) !== undefined) {
+        senseRowIndex.set(p.id, acRows++);
+      }
+      if (idxOf(netOf(p.id, 'outp')) !== undefined || idxOf(netOf(p.id, 'outn')) !== undefined) {
+        rowIndex.set(p.id, acRows++);
+      }
+    }
+    if (p.kind === 'cccs'
+        && (idxOf(netOf(p.id, 'inp')) !== undefined || idxOf(netOf(p.id, 'inn')) !== undefined)) {
+      senseRowIndex.set(p.id, acRows++);
     }
   }
   if (!dense && source.kind === 'vsource' && !rowIndex.has(sourceId)
@@ -233,17 +270,15 @@ export function acSweep(args) {
   }
 
   const N = nodeCount + acRows;
-  const dim = 2 * N; // real-equivalent bordered system
   const profile = { id: analysisProfile, nodeRegularizationSiemens, sourceBiasPolicy };
   if (nodeCount === 0 && !dense) return freqs.map(hz => ({ hz, results: new Map(), profile }));
 
-  const A = new CooMatrix(dim);
-  const b = new Float64Array(dim);
+  const A = new ComplexCooMatrix(N);
+  const b = new Float64Array(N);
 
   // Complex entry: value g + j·susceptance at (i, j).
   const addC = (i, j, g, susc) => {
-    if (g !== 0) { A.add(i, j, g); A.add(i + N, j + N, g); }
-    if (susc !== 0) { A.add(i, j + N, -susc); A.add(i + N, j, susc); }
+    if (g !== 0 || susc !== 0) A.add(i, j, g, susc);
   };
   const addG2 = (na, nb, g, susc = 0) => {
     const ia = idxOf(na);
@@ -518,13 +553,51 @@ export function acSweep(args) {
           const nG = netOf(part.id, 'gate');
           const nD = netOf(part.id, 'drain');
           const nS = netOf(part.id, 'source');
+          const nB = netOf(part.id, 'bulk');
+          if (isBsim3Part(part)) {
+            const bp = bsim3Params(part);
+            const vG = vOp(nG);
+            const vD = vOp(nD);
+            const vS = vOp(nS);
+            const vB = nB ? vOp(nB) : (P.bulkOnSource ? vS : 0);
+            const ev = bsim3Eval(vG - vS, vD - vS, vB - vS, bp);
+            const iD = idxOf(nD);
+            const iG = idxOf(nG);
+            const iS = idxOf(nS);
+            const iB = nB ? idxOf(nB) : (P.bulkOnSource ? iS : undefined);
+            addG2(nD, nS, ev.gds);
+            if (iD !== undefined && iG !== undefined) addC(iD, iG, ev.gm, 0);
+            if (iD !== undefined && iS !== undefined) addC(iD, iS, -ev.gm, 0);
+            if (iS !== undefined && iG !== undefined) addC(iS, iG, -ev.gm, 0);
+            if (iS !== undefined) addC(iS, iS, ev.gm, 0);
+            if (ev.gmb !== 0) {
+              if (iD !== undefined && iB !== undefined) addC(iD, iB, ev.gmb, 0);
+              if (iD !== undefined && iS !== undefined) addC(iD, iS, -ev.gmb, 0);
+              if (iS !== undefined && iB !== undefined) addC(iS, iB, -ev.gmb, 0);
+              if (iS !== undefined) addC(iS, iS, ev.gmb, 0);
+            }
+            const addCapIdx = (ia, ib, cap) => {
+              if (!(cap > 0)) return;
+              const susc = omega * cap;
+              if (ia !== undefined) addC(ia, ia, 0, susc);
+              if (ib !== undefined) addC(ib, ib, 0, susc);
+              if (ia !== undefined && ib !== undefined) {
+                addC(ia, ib, 0, -susc);
+                addC(ib, ia, 0, -susc);
+              }
+            };
+            addCapIdx(iG, iS, ev.cgs);
+            addCapIdx(iG, iD, ev.cgd);
+            addCapIdx(iG, iB, ev.cgb);
+            break;
+          }
           const vgs = part.kind === 'nmos'
             ? vOp(nG) - vOp(nS)
             : vOp(nS) - vOp(nG);
           let gm;
           let gds;
           const exactGroundedLevel1Base = part.kind === 'nmos' && P.model === 'level1'
-            && P.bulkAtGround === true
+            && (P.bulkAtGround === true || (nB !== undefined && idxOf(nB) === undefined))
             && Number.isFinite(P.vth) && Number.isFinite(P.kp) && P.kp > 0
             && Number.isFinite(P.w) && P.w > 0 && Number.isFinite(P.l) && P.l > 0
             && Number.isFinite(P.lambda) && P.lambda >= 0;
@@ -587,6 +660,63 @@ export function acSweep(args) {
           if (iS !== undefined) addC(iS, iS, gmb, 0);
           break;
         }
+        case 'vdmos': {
+          const vp = vdmosMap.get(part.id) ?? vdmosParams(part);
+          const nG = netOf(part.id, 'gate');
+          const nD = netOf(part.id, 'drain');
+          const nS = netOf(part.id, 'source');
+          const iExtG = idxOf(nG);
+          const iExtD = idxOf(nD);
+          const iExtS = idxOf(nS);
+          const iG = vdmosGateIndex.get(part.id) ?? iExtG;
+          const iD = vdmosDrainIndex.get(part.id) ?? iExtD;
+          const iS = vdmosSourceIndex.get(part.id) ?? iExtS;
+          let vG = vOp(nG);
+          let vD = vOp(nD);
+          let vS = vOp(nS);
+          const br = opBranchCurrents?.get(part.id);
+          if (vp.rd > 0) {
+            const idIn = br?.get('drain') ?? 0;
+            vD -= idIn * vp.rd;
+            addGIndexes(iExtD, iD, 1 / vp.rd);
+          }
+          if (vp.rs > 0) {
+            const isIn = br?.get('source') ?? 0;
+            vS -= isIn * vp.rs;
+            addGIndexes(iExtS, iS, 1 / vp.rs);
+          }
+          if (vp.rg > 0) {
+            const igIn = br?.get('gate') ?? 0;
+            vG -= igIn * vp.rg;
+            addGIndexes(iExtG, iG, 1 / vp.rg);
+          }
+          const vgs = vG - vS;
+          const vds = vD - vS;
+          const ch = vdmosChannelEval(vgs, vds, vp);
+          const vBody = vp.isPchan ? vds : -vds;
+          const bd = vdmosBodyDiodeEval(vBody, vp);
+          const gdsTot = ch.gds + bd.gBody;
+          const gm = ch.gm;
+          addGIndexes(iD, iS, gdsTot);
+          if (iD !== undefined && iG !== undefined) addC(iD, iG, gm, 0);
+          if (iD !== undefined && iS !== undefined) addC(iD, iS, -gm, 0);
+          if (iS !== undefined && iG !== undefined) addC(iS, iG, -gm, 0);
+          if (iS !== undefined) addC(iS, iS, gm, 0);
+          const addCapIdx = (ia, ib, cap) => {
+            if (!(cap > 0)) return;
+            const susc = omega * cap;
+            if (ia !== undefined) addC(ia, ia, 0, susc);
+            if (ib !== undefined) addC(ib, ib, 0, susc);
+            if (ia !== undefined && ib !== undefined) {
+              addC(ia, ib, 0, -susc);
+              addC(ib, ia, 0, -susc);
+            }
+          };
+          addCapIdx(iG, iS, vp.cgs);
+          addCapIdx(iG, iD, vdmosCgd(vG - vD, vp));
+          addCapIdx(iD, iS, vp.cds);
+          break;
+        }
         case 'opamp': {
           if (!rowIndex.has(part.id)) break;
           const row = nodeCount + rowIndex.get(part.id);
@@ -631,9 +761,9 @@ export function acSweep(args) {
           if (!rowIndex.has(part.id)) break;
           const row = nodeCount + rowIndex.get(part.id);
           const iOp = idxOf(netOf(part.id, 'outp'));
-          if (iOp === undefined) break;
           const iOn = idxOf(netOf(part.id, 'outn'));
-          addC(iOp, row, 1, 0);
+          if (iOp === undefined && iOn === undefined) break;
+          if (iOp !== undefined) addC(iOp, row, 1, 0);
           if (iOn !== undefined) addC(iOn, row, -1, 0);
           const gain = P.gain ?? 1;
           // Region at the OP. Prefer the region solveMNA actually settled on;
@@ -648,7 +778,7 @@ export function acSweep(args) {
             addC(row, row, 1, 0);
             break;
           }
-          addC(row, iOp, 1, 0);
+          if (iOp !== undefined) addC(row, iOp, 1, 0);
           if (iOn !== undefined) addC(row, iOn, -1, 0);
           const vinOp = vOp(netOf(part.id, 'inp')) - vOp(netOf(part.id, 'inn'));
           const railLow = P.railLow;
@@ -682,6 +812,45 @@ export function acSweep(args) {
           if (iOp !== undefined && iIn !== undefined) addC(iOp, iIn, gm, 0);
           if (iOn !== undefined && iIp !== undefined) addC(iOn, iIp, gm, 0);
           if (iOn !== undefined && iIn !== undefined) addC(iOn, iIn, -gm, 0);
+          break;
+        }
+        case 'ccvs': {
+          let senseRow = -1;
+          if (senseRowIndex.has(part.id)) {
+            senseRow = nodeCount + senseRowIndex.get(part.id);
+            const iIp = idxOf(netOf(part.id, 'inp'));
+            const iIn = idxOf(netOf(part.id, 'inn'));
+            if (iIp !== undefined) { addC(iIp, senseRow, 1, 0); addC(senseRow, iIp, 1, 0); }
+            if (iIn !== undefined) { addC(iIn, senseRow, -1, 0); addC(senseRow, iIn, -1, 0); }
+          }
+          if (!rowIndex.has(part.id)) break;
+          const outRow = nodeCount + rowIndex.get(part.id);
+          const iOp = idxOf(netOf(part.id, 'outp'));
+          const iOn = idxOf(netOf(part.id, 'outn'));
+          if (iOp !== undefined) { addC(iOp, outRow, 1, 0); addC(outRow, iOp, 1, 0); }
+          if (iOn !== undefined) { addC(iOn, outRow, -1, 0); addC(outRow, iOn, -1, 0); }
+          const routH = P.rout ?? 0;
+          if (routH !== 0) addC(outRow, outRow, -routH, 0);
+          if (senseRow >= 0) {
+            const rm = P.rm ?? P.gain ?? 1;
+            if (rm !== 0) addC(outRow, senseRow, -rm, 0);
+          }
+          break;
+        }
+        case 'cccs': {
+          if (!senseRowIndex.has(part.id)) break;
+          const senseRow = nodeCount + senseRowIndex.get(part.id);
+          const iIp = idxOf(netOf(part.id, 'inp'));
+          const iIn = idxOf(netOf(part.id, 'inn'));
+          if (iIp !== undefined) { addC(iIp, senseRow, 1, 0); addC(senseRow, iIp, 1, 0); }
+          if (iIn !== undefined) { addC(iIn, senseRow, -1, 0); addC(senseRow, iIn, -1, 0); }
+          const beta = P.beta ?? P.gain ?? 1;
+          if (beta !== 0) {
+            const iOp = idxOf(netOf(part.id, 'outp'));
+            const iOn = idxOf(netOf(part.id, 'outn'));
+            if (iOp !== undefined) addC(iOp, senseRow, -beta, 0);
+            if (iOn !== undefined) addC(iOn, senseRow, beta, 0);
+          }
           break;
         }
         case 'mcu': {
@@ -825,11 +994,10 @@ export function acSweep(args) {
         fill(omega);
         const re = new Float64Array(N * N);
         const im = new Float64Array(N * N);
-        for (let s = 0; s < A.v.length; s++) {
-          const r = A.ri[s], c = A.ci[s], v = A.v[s];
-          if (v === 0) continue;
-          if (r < N && c < N) re[r * N + c] += v;
-          else if (r >= N && c < N) im[(r - N) * N + c] += v;
+        for (let s = 0; s < A.vr.length; s++) {
+          const idx = A.ri[s] * N + A.ci[s];
+          re[idx] += A.vr[s];
+          im[idx] += A.vi[s];
         }
         return { re, im };
       },
@@ -838,20 +1006,21 @@ export function acSweep(args) {
 
   // ── Sweep: factor once, refactor per point ──────────────────────────
   const out = [];
+  const cscWorkspace = {};
   let lu = null;
   for (const hz of freqs) {
     const omega = 2 * Math.PI * hz;
     fill(omega);
-    const csc = toCSC(A);
+    const csc = toComplexCSC(A, cscWorkspace);
     if (lu && lu.samePattern(csc) && lu.refactor(csc)) {
       // reused
     } else {
-      lu = new SparseLU();
+      lu = new ComplexSparseLU();
       lu.factor(csc); // throws the singular contract
     }
-    const x = lu.solve(b);
+    const { re: xRe, im: xIm } = lu.solve(b);
     const results = new Map();
-    const report = probes ?? [...nodeIndex.keys()];
+    const report = probes ?? [...nodeIndex.keys()].filter((id) => !id.startsWith('__par_'));
     for (const netId of report) {
       if (grounded.has(netId)) {
         results.set(netId, { mag: 0, phaseDeg: 0 });
@@ -859,14 +1028,59 @@ export function acSweep(args) {
       }
       const i = nodeIndex.get(netId);
       if (i === undefined) continue;
-      const re = x[i];
-      const im = x[i + N];
+      const re = xRe[i];
+      const im = xIm[i];
       results.set(netId, {
         mag: Math.hypot(re, im),
         phaseDeg: DMath.atan2(im, re) * 180 / Math.PI,
       });
     }
-    out.push(outOfLinear.length ? { hz, results, profile, outOfLinear } : { hz, results, profile });
+    let noiseResult = null;
+    if (noise) {
+      const outP = idxOf(noise.outputPos);
+      const outN = noise.outputNeg ? idxOf(noise.outputNeg) : undefined;
+      const outputOf = (reArr, imArr) => ({
+        re: (outP !== undefined ? reArr[outP] : 0) - (outN !== undefined ? reArr[outN] : 0),
+        im: (outP !== undefined ? imArr[outP] : 0) - (outN !== undefined ? imArr[outN] : 0),
+      });
+      const inputGain = outputOf(xRe, xIm);
+      const gain2 = inputGain.re * inputGain.re + inputGain.im * inputGain.im;
+      const perPart = new Map();
+      let totalPsd = 0;
+      const rhsRe = new Float64Array(N);
+      for (const src of noise.sources ?? []) {
+        rhsRe.fill(0);
+        const ip = idxOf(src.posNet);
+        const ineg = idxOf(src.negNet);
+        if (ip !== undefined) rhsRe[ip] += 1;
+        if (ineg !== undefined) rhsRe[ineg] -= 1;
+        if (ip === undefined && ineg === undefined) continue;
+        const sol = lu.solve(rhsRe);
+        const vo = outputOf(sol.re, sol.im);
+        const h2 = vo.re * vo.re + vo.im * vo.im;
+        const psd = h2 * Math.max(0, src.psd);
+        totalPsd += psd;
+        perPart.set(src.partId, (perPart.get(src.partId) ?? 0) + psd);
+      }
+      const contributions = {};
+      for (const [partId, psd] of perPart) {
+        contributions[partId] = {
+          onoiseSpectrum: Math.sqrt(Math.max(0, psd)),
+          inoiseSpectrum: gain2 > 0 ? Math.sqrt(Math.max(0, psd / gain2)) : null,
+          psd,
+        };
+      }
+      noiseResult = {
+        hz,
+        onoiseSpectrum: Math.sqrt(Math.max(0, totalPsd)),
+        inoiseSpectrum: gain2 > 0 ? Math.sqrt(Math.max(0, totalPsd / gain2)) : null,
+        gain: Math.sqrt(gain2),
+        contributions,
+      };
+    }
+    const row = outOfLinear.length ? { hz, results, profile, outOfLinear } : { hz, results, profile };
+    if (noiseResult) row.noise = noiseResult;
+    out.push(row);
   }
   return out;
 }

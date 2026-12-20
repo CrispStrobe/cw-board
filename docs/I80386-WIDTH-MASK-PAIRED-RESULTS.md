@@ -1,16 +1,16 @@
 # Isolated width-mask public paired result
 
-Updated 2026-10-15. The sole unprofiled [run38699840269](https://github.com/CrispStrobe/bw-board/actions/runs/38699840269)
+Updated 2026-10-15. The sole unprofiled [run38699840269](https://github.com/CrispStrobe/cw-board/actions/runs/38699840269)
 succeeded. Root and independent peer original-packet audits passed.
-[CPU PR594](https://github.com/CrispStrobe/bw-board/pull/594) merged as
+[CPU PR594](https://github.com/CrispStrobe/cw-board/pull/594) merged as
 `bfe99d562e9b57a819ec92025faafba271b8751c` after all eight enabled checks passed.
-Measurement [PR601](https://github.com/CrispStrobe/bw-board/pull/601) merged as
+Measurement [PR601](https://github.com/CrispStrobe/cw-board/pull/601) merged as
 `503ab56359f4968ea59deaf77933102cd0bc7a41` after all nine enabled checks passed.
-The isolated literal-mask change is adopted on `bw-board/master` only.
+The isolated literal-mask change is adopted on `cw-board/master` only.
 The affected hosted xv6 and original full-CI checks passed. This does not update or qualify an installed consumer pin.
 
-The [published measurement source](https://github.com/CrispStrobe/bw-board/tree/f88f366207a98ad7dc7bfde6047ed295760f482f/scripts/i80386-width-mask-paired)
-is `f88f366207a98ad7dc7bfde6047ed295760f482f` ([PR601](https://github.com/CrispStrobe/bw-board/pull/601)).
+The [published measurement source](https://github.com/CrispStrobe/cw-board/tree/f88f366207a98ad7dc7bfde6047ed295760f482f/scripts/i80386-width-mask-paired)
+is `f88f366207a98ad7dc7bfde6047ed295760f482f` ([PR601](https://github.com/CrispStrobe/cw-board/pull/601)).
 Arm A is `3646417a959b5aa9f93ac446398ea9cacd5a6da5`, CPU SHA256
 `2303557f35ad56d8101eb96ffc8749fa4d64338425726027d70bd64a6b10d4ba`.
 Arm B is `f6863484d02b4c4b0ce56415054f2e6a0c154097`, CPU SHA256
@@ -46,7 +46,7 @@ The allocated AMD EPYC 9V45 96-Core Processor runner exposed four logical CPUs;
 CPU0 affinity and one-CPU quota, 1 GiB/no swap, Node 20.20.2 and source/runtime
 before/after checks were observed. Original pre-exec/resource/timing records
 and raw owned-service/cgroup cleanup joined successfully. No run was replaced
-or retried. The sole [artifact11957851558](https://api.github.com/repos/CrispStrobe/bw-board/actions/artifacts/11957851558)
+or retried. The sole [artifact11957851558](https://api.github.com/repos/CrispStrobe/cw-board/actions/artifacts/11957851558)
 is 210972 bytes, ZIP SHA256
 `95011fb8d7b7b88681d909cf9c45f9b98b84ccbe0b3a1772f0204f30a6b364a4`.
 

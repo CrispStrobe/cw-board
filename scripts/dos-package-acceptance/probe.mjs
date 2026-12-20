@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// MIT-authored fixture and source metadata. No emulator imports or execution.
+// MPL-2.0-authored fixture and source metadata. No emulator imports or execution.
 import fs from 'node:fs';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
@@ -45,8 +45,8 @@ export function storedZip(entries) {
   return Buffer.concat([...locals, directory, end]);
 }
 export function authoredFixture(license) {
-  if (license.length !== 1068 || sha256(license) !== 'e53c4e17a0971ca6cac5010a19876b77a896e3ce172b1f61d934dfd14c595d6d')
-    throw new Error('owned MIT license identity changed');
+  if (license.length !== 16726 || sha256(license) !== '3f3d9e0024b1921b067d6f7f88deb4a60cbe7a78e76c64e3f1d7fc3b779b9d04')
+    throw new Error('owned MPL-2.0 license identity changed');
   const image = Buffer.alloc(512), program = Buffer.from(BOOT_HEX, 'hex');
   if (program.length !== 197) throw new Error('bootstrap program extent');
   program.copy(image); image[510] = 0x55; image[511] = 0xaa;

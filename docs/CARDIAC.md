@@ -1,4 +1,4 @@
-# CARDIAC in bw-board
+# CARDIAC in cw-board
 
 `cardiac` is an independently authored decimal instruction model for the Bell
 Laboratories **CARDboard Illustrative Aid to Computation**. One machine powers
@@ -28,7 +28,7 @@ return instruction. The manual's paper procedure leaves some software edge
 cases open to convention. The following named contract makes those decisions
 testable instead of relying on an unspecified emulator dialect.
 
-### Brickwright CARDIAC v1
+### CrispWright CARDIAC v1
 
 The checkpoint model identifier is `brickwright-cardiac-v1`.
 
@@ -87,13 +87,13 @@ machine behavior.
 
 ## Core API
 
-Import `bw-board/cardiac-machine.js` for the small, dependency-free module.
+Import `cw-board/cardiac-machine.js` for the small, dependency-free module.
 
 ```js
 import {
   createCardiacMachine, controlCardiacMachine,
   runCardiacMachine, snapshotCardiacMachine
-} from 'bw-board/cardiac-machine.js';
+} from 'cw-board/cardiac-machine.js';
 
 const machine = createCardiacMachine({
   entry: 1,

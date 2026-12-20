@@ -19,7 +19,9 @@
  *   CMD18 → as CMD17 but streaming consecutive blocks until CMD12
  *   CMD12 → stuff byte, R1 $00 (stop transmission)
  * Everything else answers R1 $04 (illegal command) — honestly, so a
- * firmware probing features learns the truth.
+ * firmware probing features learns the truth. A removable card exposes
+ * eject()/insert(): while absent MISO stays idle-high, commands time out at
+ * $FF, and an in-flight read or partial write aborts without committing.
  *
  * Timing model: responses appear after one $FF turnaround byte (NCR=1),
  * data tokens after one more — generous against the spec's 0..8, and
@@ -42,6 +44,13 @@ export class SDCardSPI {
     constructor(pins) {
         this.pins = { port: 'a', ...pins };
         this.image = new Uint8Array(0);
+        // Removable-card state: absent cards leave MISO idle-high and ignore
+        // clocks, so the master sees $FF/illegal responses. Ejecting aborts
+        // any in-flight command or write before it commits to the image.
+        this.present = true;
+        this.error = null;
+        this.ejectedDuringTransfer = false;
+        this.removedCount = 0;
         // wire state as last seen
         this.cs = 1; this.sck = 0;
         this.mosi = 1;
@@ -66,6 +75,54 @@ export class SDCardSPI {
     }
 
     setImage(bytes) { this.image = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes); }
+
+    _resetBusState() {
+        this.bitIdx = 0;
+        this.inShift = 0;
+        this.cmdBuf.length = 0;
+        this.outQueue.length = 0;
+        this.streaming = false;
+        this.writeBlock = null;
+        this.writeData.length = 0;
+        this.outByte = 0xff;
+    }
+
+    /** Remove the card: abort in-flight traffic without touching the image. */
+    eject() {
+        if (!this.present) return;
+        if (this.cs === 0 || this.writeBlock !== null || this.outQueue.length > 0) {
+            this.ejectedDuringTransfer = true;
+        }
+        this.present = false;
+        this.removedCount++;
+        this.error = 'card removed';
+        this.cs = 1;
+        this.sck = 0;
+        this.mosi = 1;
+        this.ready = false;
+        this.acmd = false;
+        this.acmd41Seen = false;
+        this.streamBlock = 0;
+        this._resetBusState();
+        this._setMiso(1);
+    }
+
+    /** Insert a card; protocol state starts deselected and needs re-init. */
+    insert() {
+        if (this.present) return;
+        this.present = true;
+        this.error = null;
+        this.ejectedDuringTransfer = false;
+        this.cs = 1;
+        this.sck = 0;
+        this.mosi = 1;
+        this.ready = false;
+        this.acmd = false;
+        this.acmd41Seen = false;
+        this.streamBlock = 0;
+        this._resetBusState();
+        this._setMiso(1);
+    }
 
     _block(n) {
         const start = n * 512;
@@ -130,6 +187,7 @@ export class SDCardSPI {
     }
 
     _byteExchanged(inByte) {
+        if (!this.present) return;
         if (this.writeBlock !== null) {
             // CRC is disabled in SPI mode. Collect both CRC bytes before committing.
             if (!this.writeData.length && inByte !== 0xfe) return;
@@ -162,17 +220,12 @@ export class SDCardSPI {
 
     /** Port pin changed. The machine calls this from the VIA's output stream. */
     pinChange(bit, level) {
+        if (!this.present) return;
         const p = this.pins;
         if (bit === p.cs) {
             this.cs = level;
             if (level === 1) {                  // deselect: reset the bit engine
-                this.bitIdx = 0; this.inShift = 0;
-                this.cmdBuf.length = 0;
-                this.outQueue.length = 0;
-                this.streaming = false;
-                this.writeBlock = null;
-                this.writeData.length = 0;
-                this.outByte = 0xff;
+                this._resetBusState();
                 this._setMiso(1);
             } else {
                 this.outByte = this.outQueue.length ? this.outQueue.shift() : 0xff;
@@ -197,12 +250,13 @@ export class SDCardSPI {
      * rise back.
      */
     clockPulse() {
-        if (this.cs !== 0) return;
+        if (!this.present || this.cs !== 0) return;
         this._setMiso((this.outByte >> (7 - this.bitIdx)) & 1);
         this._rising();
     }
 
     _rising() {
+        if (!this.present) return;
         {
             this.inShift = ((this.inShift << 1) | this.mosi) & 0xff;
             this.bitIdx++;

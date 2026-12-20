@@ -9,7 +9,7 @@
  * is content-pinned by the AT/386 platform receipts, and its entry/slot logic
  * assumes an 8/16-bit core (`machine.cpu.pc = … & 0xffff`, the reset vector at
  * `machine.mem[0xfffc]`). The RP2040 is a 32-bit Cortex-M0+ with no flat `mem`
- * and no `cpu.pc`: it is reached through bw-board's canonical
+ * and no `cpu.pc`: it is reached through cw-board's canonical
  * `createRp2040jsAdapter()` — boot a flattened UF2 from flash, capture UART0 TX
  * via `onSerial`, type into the console via `rp2040.uart[0].feedByte`. This
  * module is the ONE place that boot/console dance lives, so the lab proof, a CLI

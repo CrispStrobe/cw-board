@@ -1,4 +1,4 @@
-# bw-board — handover
+# cw-board — handover
 
 ## Breadboard computers and instruments
 
@@ -8,6 +8,72 @@ W65C02 audio and video, and ENG-12 for Z80 text. Each fixture needs a
 positive trace and a wiring error that the engine can distinguish.
 ENG-22 continues the wired 386DX separately. Take a task when starting
 implementation. The roadmap itself reserves no code.
+
+**NRF24-RECONCILE** *(DONE 2026-12-19, #919)*
+— one nRF24L01+ model from three: master's (ACK payloads, OBSERVE_TX), and the
+parallel ones on `feat/uno-kit-nrf24-dynamic` and `feat/orange-servo-model`
+(scheduled SETUP_RETR retries, per-packet dynamic widths, RPD carrier detect,
+queue draining while CE stays high, RF24 network pipes). Done when all three
+test files pass against one `src/devices/nrf24.js`. Folded into #919.
+
+**ENG-07** *(Implemented 2026-12-19 in `test/eng-07-call-ret.test.mjs`)* —
+pc116 CALL/RET engine fixture: replays the c15 microcode control words on a
+wired 4-bit machine with a real stack, proves nested calls return to the
+following instructions with the original stack depth, compares stepping
+against continuous function-generator execution, and shows a damaged RET
+microcode control bit breaks the return. Existing pc117/pc118 fixtures were
+not modified.
+
+**ENG-08** *(Implemented 2026-12-19 in `test/eng-08-flags-memory.test.mjs`)* —
+wired 8-bit ALU fixture sets carry, zero, sign and overflow from boundary
+arithmetic and subtract vectors, and a 74LS157 flag mux plus 74LS161 PC takes or
+falls through both branch outcomes for all four conditions. A second fixture
+writes and reads independent 256-byte cells on a 62256 SRAM, then selects two
+32K banks on A15 through a 74HC138 and verifies page/bank boundaries
+(0x00FF/0x0100, 0x7FFF/0x8000, 0xFFFE/0xFFFF); leaving A15 open is witnessed as
+an explicit bank-1-to-bank-0 alias.
+
+**ENG-09** *(Implemented 2026-12-19 in `test/eng-09-interrupt-io.test.mjs`)* —
+wired 4-bit microcoded machine with a one-shot 74LS161 timer, 74HC74 pending
+and software-mask latches, interrupt entry saving PC/ACC and loading vector 12,
+74HC138-decoded I/O writes to a pixel LED and active buzzer sound register,
+acknowledge clearing pending, and RETI restoring the interrupted PC and
+accumulator. The masked pending window is observed without service, both
+branch points of the timer are checked, and a cut IRQ line leaves the pending
+controller output high while never entering the ISR.
+
+**ENG-10** *(Implemented 2026-12-19 in `src/ttl-toolchain.js`)* — TTL host
+toolchain interface for the 4-bit microcoded machine: opcode/operand
+instruction encoding, a label-aware assembler, explicit T1–T6 microstep
+boundaries, JSON-compatible memory/stack/port/branch traces, a PC breakpoint
+that stops before a store, side-effect-free deep-copied inspection, and the
+CALL/RET accumulator-result calling convention for TTL-07 reuse. Verified in
+`test/eng-10-toolchain-debug.test.mjs`.
+
+**ENG-13** *(Implemented 2026-12-19 in `src/rc2014-cards.js`)* — RC2014-style
+card bus composer and fixture: composes clock, Z80 CPU, ROM, RAM, MC6850 ACIA
+and swappable 74HC244 input / 74HC374 output cards in either order, proves
+serial echo and switch-to-LED transfer through the extracted machine, refuses
+overlapping output enables on the same decoded port, and shows removing the
+input card changes the guest read. Verified in
+`test/eng-13-rc2014-cards.test.mjs`.
+
+**ENG-15** *(Implemented 2026-12-20 in `src/z80-machine.js`)* — timer, sound
+and storage cards on the Z80 port bus: exposes the existing Z8430 CTC
+interrupt vector, adds a standalone AY-3-8912 select/data port kind with
+`audioTone()`/`canRenderAudio()`, and qualifies an 8-bit CompactFlash task-file
+`cf8` port card over its eight consecutive registers. Verified in
+`test/eng-15-timer-sound-storage.test.mjs`: CTC interrupts change the AY sound
+sequence, a fresh machine reads saved AY state from a CF sector and restores
+the tone after reset, and removing each card breaks its own observation.
+
+**LAND-UI-LANES** *(DONE 2026-12-19, #919 at `78719c94`; cw-circuit-ui
+pinned it in #263)* — merge three engine branches that have no PR and are not on
+master, in ONE landing PR, so cw-circuit-ui can repin and land their UI
+halves: `integrate/wired-386dx-irq-pico2` (386DX timer interrupt),
+`feat/uno-kit-nrf24-dynamic` (MFRC522, QMI8658C, DS1307, water probe, nRF24
+dynamic payloads) and `feat/orange-servo-model` (continuous servo).
+Coordinated with #918 (package rename). ENG-22 itself stays unclaimed.
 
 ## NES and Amiga native compilation — 14 December 2026
 
@@ -86,11 +152,11 @@ demonstrated guest failure and a focused regression before downstream adoption.
 
 ## G-Pascal guest qualification for Brickwright
 
-**Status, 5 December 2026.** [#838](https://github.com/CrispStrobe/bw-board/pull/838) implements BOARD-PAS-01. [#839](https://github.com/CrispStrobe/bw-board/pull/839) implements the supplier part of BOARD-PAS-02 with an optional image that removes the CP437 bitmap and its assembler symbol. The [supplier receipt](https://github.com/CrispStrobe/bw-board/blob/1c310155c7a30d75f441486b327f8063a95d91ac/docs/receipts/gpascal-resident-compiler/serial-rom.md) gives both image digests, the exact byte edits, real guest runs and the MAX7219 row test. Both PRs await integration. The downstream import check and edited Code-to-Controller run are still open.
+**Status, 5 December 2026.** [#838](https://github.com/CrispStrobe/cw-board/pull/838) implements BOARD-PAS-01. [#839](https://github.com/CrispStrobe/cw-board/pull/839) implements the supplier part of BOARD-PAS-02 with an optional image that removes the CP437 bitmap and its assembler symbol. The [supplier receipt](https://github.com/CrispStrobe/cw-board/blob/1c310155c7a30d75f441486b327f8063a95d91ac/docs/receipts/gpascal-resident-compiler/serial-rom.md) gives both image digests, the exact byte edits, real guest runs and the MAX7219 row test. Both PRs await integration. The downstream import check and edited Code-to-Controller run are still open.
 
 This repository owns execution on the emulated board, serial I/O, ROM identity and the supplier evidence. Brickwright owns the editor, Run/Stop, project files and the Controller terminal. Record matching supplier and consumer revisions in the [Brickwright Pascal plan](https://github.com/CrispStrobe/brickwright/blob/main/PLAN.md#pascal-variants-in-the-code-tab).
 
-At intake, Brickwright's root `package.json` pinned `bw-board@b63701e58f47b949503a0779eb8453bab3262c91`. At that pin, [the supplier test](test/gpascal.test.mjs) covers the boot banner, the firmware's help response and an **assembler** source entered, assembled and run on the emulated serial port. The [installed browser check](https://github.com/CrispStrobe/brickwright/blob/main/scripts/verify-imported-machine-profiles.mjs) imports the ROM through Machine Manager and observes its banner. Inspect current tests/PRs and reuse any later Pascal compile/run transcript before starting a new fixture.
+At intake, Brickwright's root `package.json` pinned `cw-board@b63701e58f47b949503a0779eb8453bab3262c91`. At that pin, [the supplier test](test/gpascal.test.mjs) covers the boot banner, the firmware's help response and an **assembler** source entered, assembled and run on the emulated serial port. The [installed browser check](https://github.com/CrispStrobe/brickwright/blob/main/scripts/verify-imported-machine-profiles.mjs) imports the ROM through Machine Manager and observes its banner. Inspect current tests/PRs and reuse any later Pascal compile/run transcript before starting a new fixture.
 
 **Verified at that pin on 5 December 2026.** The three checked-in tests passed. A separate temporary Node harness on the same unmodified board and ROM entered `begin writeln(6 * 7) end.` with `I`, Esc, `C`, `RU` and observed `Running`, the line `42`, then `Run finished - press a key ...`. Space returned to the monitor. `DEL ALL`, `LOAD`, the changed source, Esc, `C`, `RU` produced `54` for `6 * 9`. A missing operand in `6 * )` drew a caret on line 1 with `Illegal factor`; replacing the source with `6 * 8` produced `48`. This initial supplier probe is now captured by the 34-exchange regression in #838. The installed consumer checks are tracked below.
 
@@ -207,3 +273,67 @@ See `BLOCKED.md`:
 - **Never return a plausible 0 when the answer is "not available".** Refuse with a reason.
 - **Non-convergence must be reported, never returned as a plausible answer.**
 - **A fallback silently worse than the real thing is a bug, not resilience.**
+
+## Next wave: VCD instruments, control plants, maker ICs & repository rename
+
+- **VCD-01 — IEEE-1364 VCD capture & pin-stimulus playback:** Add a streaming IEEE-1364 VCD writer (1-bit/multi-bit digital buses + analog `real` channels) and a deterministic `vcd_player` stimulus device that drives circuit nodes from parsed VCD timestamps.
+  *Done when:* a round-trip test captures digital/analog transitions to valid IEEE-1364 VCD (parsed cleanly by an independent parser) and replays a VCD trace into a circuit with bit-exact pin timing.
+- **PLANT-01 — Closed-loop thermal plant & discrete transfer-function block:** Add a `thermal_plant` device coupling heater drive + cooling fan PWM/tach + ambient temperature + thermal time constant $\tau$ to a sensor output, and a `z_transfer` discrete $H(z)$ block for control-loop labs.
+  *Done when:* an open-loop step response matches the analytic exponential curve within 1% and a closed-loop PI fixture settles at setpoint without non-convergence.
+- **SW-BOUNCE — Opt-in mechanical switch contact bounce:** Add a configurable `bounceMs` edge-chatter model to `button`, `switch`, `dip_switch`, and `keypad_4x4` (default 0 ms for backward compatibility).
+  *Done when:* a bouncing button produces measurable sub-millisecond transitions on `SignalCapture` / scope traces and a software-debounce fixture filters them deterministically.
+- **PARTS-MAKER — Missing high-value maker peripherals:** Implement pin-accurate models for `mcp23017` (I2C 16-bit + `INTA`/`INTB`), `mcp23s17` (SPI), `pcd8544` (Nokia 5110 SPI LCD), `adxl345`, `sht3x`, `ds1621` (with `Tout`), and `w5500` (SPI-to-virtual-socket bridge).
+  *Implemented (2026-12-19):* `src/devices/mcp23017.js`, `src/devices/sht3x.js`, and `src/devices/bounce.js` cover the I2C expander, humidity/temperature sensor, and contact bounce. `src/devices/mcp23s17.js` adds the SPI 16-bit expander sharing the MCP23x17 register core; `src/devices/pcd8544.js` implements the 84x48 banked LCD controller; `src/devices/adxl345.js` implements I2C/SPI register access, scaling/offsets, and INT1/INT2 mapping/polarity; `src/devices/ds1621.js` adds 9-bit temperature, TH/TL hysteresis, Start/Stop/one-shot conversion, config flags, and TOUT; `src/devices/w5500.js` provides the W5500 SPI register/buffer map plus a deterministic virtual-socket bridge for TCP/UDP sockets across instances. All are registered in `src/register-all.js` and covered by `test/mcp23017-sht3x-bounce.test.mjs` and `test/parts-maker-remaining.test.mjs`.
+  *Done when:* each device passes a pin-edge driver test (reads, writes, interrupts, and reset/invalid-address controls) without UI shortcuts.
+- **BOARDS-32 — Breadboard-ready STM32F103 Blue Pill, ESP32-DevKitC, and ESP32-C3-DevKitC models:** Register pin-complete models matching `CrispLLVM`'s `stm32f103`, `esp32`, and `esp32c3` runtimes and `CrispStrobe/esp32sim`'s `BwBoard` Wasm bridge.
+  *Implemented (2026-12-19):* `src/devices/board-kinds.js` registers pin-complete 3.3 V board surfaces for `stm32f103`/`blue_pill`, `esp32_devkit`/`esp32_devkitc`, and `esp32c3_devkit`/`esp32c3`; `src/labwired-chips.js` exports the `STM32F103`, `ESP32_DEVKIT`, and `ESP32C3_DEVKIT` descriptors and header maps using the pinned catalog YAML, wired into `LABWIRED_CHIPS` and the LabWired bridge/manifest builder. `test/boards-32.test.mjs` covers pin-complete models, 3.3 V LED/rail behavior, and blink/UART/I2C bridge fixtures for all three boards.
+  *Done when:* compiled blink/UART/I2C fixtures execute on each board model and drive wired LEDs and sensors end-to-end.
+- **RENAME-CW — Final repository & package prefix rename (`bw-*` → `cw-*`):** Once active release and feature waves settle, rename `bw-board` → `cw-board` (and update sibling pins/imports atomically in one coordinated sweep).
+  *Claimed (2026-12-19):* OpenCode session on branch `feat/rename-cw` (PR #918) owns CI stabilization, package-lock alignment, pinned Linux snapshot compatibility and merge; do not start parallel RENAME-CW work.
+  *Implemented (2026-12-19):* package name, source/API docs, active README/PLAN/contributor documentation, package self-imports, and CI artifact/log prefixes now use `cw-board`. Immutable historical receipts, external tool pins and archived attribution strings retain their original `bw-board` spelling.
+
+## Next wave: Full SPICE3 / Analog IC Solver Parity
+
+Zero-dependency, browser- and Node-native SPICE3 analog engine parity alongside our mixed-signal MCU/breadboard co-simulation. Every item below is validated directly against `ngspice` (`src/ngspice.js`) on the same netlist bytes without per-circuit tolerance tuning.
+
+- **SPICE-AC-COMPLEX — Native complex sparse LU for small-signal AC (`src/sparse.js`, `src/ac.js`):** Replace the `2n×2n` real-equivalent bordered matrix in `src/ac.js` with a native complex Gilbert–Peierls sparse LU solver (`ComplexSparseLU`, separate `Float64Array` real/imag arrays, symbolic/numeric split with factor reuse across swept frequencies) supporting `dec`, `oct`, and `lin` sweeps.
+  *Done when:* AC Bode plots match `ngspice` within 0.1% magnitude / 0.1° phase across RC/RLC/BJT/MOSFET fixtures and 50-stage RC AC sweeps run ≥2× faster than the `2n×2n` bordered solver.
+- **SPICE-TRAN-TRAP — Trapezoidal integration & adaptive timestep transient (`src/mna.js`):** Add selectable trapezoidal integration (`integrationMethod: 'trapezoidal' | 'euler'`, with backward-Euler startup/breakpoint damping to avoid trapezoidal ringing) and local-truncation-error (LTE) adaptive timestep control with automatic step rejection and breakpoint alignment on `PULSE`/`PWL` edges.
+  *Done when:* high-Q RLC transient resonance matches analytic and `ngspice` oscillation frequency within 0.3% without numerical over-damping, while stiff digital/MCU circuits remain unconditionally stable.
+- **SPICE-SOURCES — Linear & behavioral controlled sources (`src/mna.js`, `src/ac.js`):** Implement all four SPICE controlled sources — VCVS (`E`), VCCS (`G`), CCVS (`H`), and CCCS (`F`) — across DC operating point, DC sweep, transient, small-signal AC, and subcircuit expansion.
+  *Done when:* op-amp macromodels, current mirrors, and instrumentation-amp fixtures built from `E`/`G`/`H`/`F` match `ngspice` DC, transient, and AC outputs within 1e-4 relative error.
+- **SPICE-PARASITICS — Passive parasitic expansion (`src/mna.js`, `src/ac.js`):** Support optional first-class passive parasitics on capacitors (`esr`, `esl`, `rleak`) and inductors (`dcr`, `rcore`, `cp` winding capacitance) expanded cleanly into MNA nodes for both AC and transient analyses.
+  *Done when:* self-resonant frequency (SRF) impedance curves of real electrolytic/ceramic caps and power inductors match `ngspice` explicit-network equivalents within 0.2%.
+- **SPICE-VDMOS — Power MOSFET (`VDMOS`) model with intrinsic body diode (`src/mna.js`, `src/ac.js`):** Implement the `ngspice`-compatible `vdmos` (`nchan`/`pchan`) power MOSFET model (triode/saturation channel, nonlinear `Cgd`/`Cgs`/`Cds` charge/capacitance, and intrinsic anti-parallel body diode).
+  *Done when:* buck converter, H-bridge inductive switching, and reverse-conduction body-diode fixtures match `ngspice` `vdmos` DC I–V and transient switching waveforms within 1%.
+- **SPICE-BSIM3 — BSIM3v3 (`LEVEL=49`) compact MOSFET model (`src/mos-bsim3.js`, `src/mna.js`, `src/ac.js`):** Implement clean-room BSIM3v3 (`LEVEL=49`) NMOS/PMOS evaluation (threshold voltage roll-off, DIBL, velocity saturation, channel-length modulation, mobility degradation, subthreshold conduction, and small-signal `gm`/`gds`/`gmb` derivatives for AC).
+  *Done when:* standard BSIM3v3 inverter, differential pair, and cascode current-mirror test decks match `ngspice` DC transfer curves and AC gain/bandwidth within 1%.
+- **SPICE-BATCH-MOS — Structure-of-arrays (SoA) batch MOSFET evaluation (`src/mna.js`):** Group identical-model MOSFETs into contiguous typed-array batches evaluated in a single monomorphic loop with direct `CooMatrix` slot writes, eliminating per-device object dispatch in large CMOS/analog IC netlists.
+  *Done when:* 10-stage CMOS inverter chain and 11-stage ring oscillator benchmarks show ≥2× throughput improvement with bit-identical results against scalar stamping.
+- **SPICE-DECK-PARSER — Full SPICE3 netlist parser, subcircuits & libraries (`src/spice-parser.js`):** Add a zero-dependency SPICE3 netlist parser and programmatic `Circuit` builder supporting `.op`, `.dc`, `.tran`, `.ac`, `.model`, `.subckt`/`.ends` (nested + parameterized `X` instantiation), `.param` expressions with SI suffixes, `.include`, and `.lib`/`.endl` process-corner selection via a platform-agnostic async `IncludeResolver` callback (works in browser, Node, and sandboxed environments).
+  *Done when:* multi-file vendor `.subckt` + `.lib` op-amp and MOSFET decks parse, flatten, and simulate identically to `ngspice` in both Node and browser tests.
+- **SPICE-DIAG-STREAM — Typed SPICE diagnostics, streaming simulation & `.measure` (`src/preflight.js`, `src/rcontrol.js`, `src/spice-sim.js`):** Unify typed error & diagnostic classes (`FLOATING_NODE`, `NO_DC_PATH_TO_GROUND`, `VOLTAGE_SOURCE_LOOP`, `ConvergenceError`, `SingularMatrixError`, `ParseError`, `CycleError`) with element/node IDs, add an `AsyncIterableIterator` `simulateStream()` API for incremental progress/cancellation, and support SPICE `.measure` queries (rise/fall/delay/avg/rms/min/max/bandwidth) directly over JSON-RPC and MCP.
+  *Done when:* invalid decks return structured machine-actionable diagnostics without crashing, streaming runs yield progressive chunks, and `.measure` results match `ngspice` within 0.5%.
+- **SPICE-PARITY-100 — Public 100-circuit `ngspice` parity benchmark & SHA-256 report (`benchmarks/spice-parity.mjs`, `benchmarks/AGGREGATE_PARITY.md`):** Build a reproducible 100-circuit benchmark suite (resistor/RC/RLC ladders, diodes, BJT amps, Level-1/VDMOS/BSIM3 CMOS, ring oscillators, op-amp macromodels, controlled sources, subcircuits, AC filters) running the exact same netlist bytes through `cw-board` and `ngspice` with published pass/fail/unsupported counts and SHA-256 input receipts.
+  *Done when:* `npm run bench:spice-parity` regenerates `benchmarks/AGGREGATE_PARITY.md` deterministically in CI with ≥95/100 circuits passing within strict relative/absolute tolerances.
+
+## Next wave: Advanced Analog Analyses, Tolerance/FMEA, Solver Rescue & EDA Importers
+
+- **SPICE-NOISE-PZ-STAB — Small-signal noise, pole/zero, sensitivity, harmonic distortion & loop stability:** Implement `.noise` (spectral density, per-part contribution, band-integrated RMS), `.pz` (s-plane poles/zeros with $f_0, Q$), `.tf` / `.sens`, `.four` / THD+N sweeps, and non-invasive loop-gain stability analysis (Middlebrook/Tian injection reporting crossover frequency, phase margin, and gain margin without breaking the feedback loop).
+  *Implemented (2026-12-19):* `src/spice-parser.js` accepts `.noise V(out[,ref]) source (dec|oct|lin) n fstart fstop`, `.pz in+ in- out+ out- vol|cur pol|zer|pz`, `.tf outvar insrc`, `.sens outvar [dc]`, `.four freq out...`, and `.stb`/`.loopgain`/`.stability` loop-gain directives (plus `SpiceCircuit` builder methods); `src/ac.js` adds noise transfer solves with per-part `psd` contributions, `src/pz.js` extracts dense complex pole/zero roots from the linearized `G + sC` pencil, and `src/spice-sim.js` exposes `result.noise` (spectra, totals, contributions), `result.pz` (roots with `frequencyHz`/`q`), `result.tf` (transfer function plus input/output impedance), `result.sens` (DC sensitivities), `result.four` (per-output harmonics, THD and THD+N over the last transient period) and `result.stability`/`result.loopGain` (non-invasive Tian/Middlebrook loop gain with crossover frequency, phase margin and gain margin). `src/stability.js` holds the browser-safe harmonic-distortion and loop-gain solvers; `test/spice-noise-pz.test.mjs` checks noise/PZ parity and `test/spice-stability-tf-four.test.mjs` checks `.tf`/`.sens`/`.four` parity against `ngspice` within 1% plus analytic RC/VCVS/op-amp/multi-pole stability fixtures.
+  *Done when:* reference RC/op-amp/BJT fixtures match `ngspice` `.noise`, `.pz`, `.tf`, `.four`, and closed-loop stability margins within 1%.
+- **SPICE-MC-FMEA — Seeded Monte Carlo, worst-case tolerance, corners, FMEA & derating:** Add deterministic seeded Monte Carlo and worst-case tolerance sweeps (passives + datasheet parameters) with yield/sensitivity against `.measure` limits, temperature $\times$ supply corner matrices, automated single-fault open/short FMEA, and per-part voltage/current/power derating tables.
+  *Implemented (2026-12-19):* `src/spice-mc-fmea.js` (exported via `src/index.js` and `./spice-mc-fmea`) provides `runMonteCarlo` with a deterministic seeded PRNG, `runWorstCase`, `runTemperatureSupplyCorners`, `runFmea` open/short fault injection, `runDerating` V/I/P stress tables, and `runSpiceMcFmea`. `simulateSpice` applies `.options temp` to board operating points and transients, and `.measure op` works in `evaluateMeasures`. `test/spice-mc-fmea.test.mjs` covers bit-identical seeded runs, model-parameter extremes, temperature/supply matrices, FMEA fault detection, and overstress/derating flags.
+  *Done when:* a seeded tolerance/corner/FMEA fixture reproduces bit-identically across runs and flags over-stressed components accurately.
+- **SPICE-RESCUE-BUDGET — Convergence rescue ladder, ringing guard, state-preserving live edits & budgets:** Add an ordered convergence fallback (`voltage limiting` → `gmin/source stepping` → `Gear-2` → `step reduction`) reporting which rescue succeeded, a local Gear-2 guard against trapezoidal ringing, an explainable auto-`tmax` estimator, state-preserving live edits (retaining $V_C, I_L$ across parameter changes), and pre-run RAM/timeout guards with decimated min/max envelope capture for non-probed nets.
+  *Implemented (2026-12-19):* `solveMNA`, `runAdaptiveTransient`, and `BoardImpl` implement variable-step Gear-2/BDF2 companions for C/L and internal capacitances plus the ordered `rescue` metadata ladder (`RESCUE_RUNG_ORDER`); `transientAnalysisStatus().rescue` reports rung, attempted stages, counts and events. The interactive-v2 floor ringing guard tries Gear-2 before damped BE restart, trap Newton failures try Gear-2 before step reduction, and `estimateAutoTmax`/`estimateTransientTmax` explain profile, RC/RL, LC-resonance and source-feature bounds. `setPartParam`/analog `setControl` preserve $V_C, I_L$ via constrained instant solves; pre-run guards (`checkTransientBudget`, `setTransientBudget`, SPICE `maxPoints`/`maxMemoryBytes`/`timeoutMs`) refuse before work; board and SPICE transients expose bounded decimated min/max envelopes for non-probed nets. `test/spice-rescue-budget.test.mjs` covers each feature.
+  *Done when:* stiff switching and balanced-oscillator fixtures converge with reported rescue metadata and live slider edits preserve reactive energy without spurious reset spikes.
+- **SPICE-PHYSICS-EXT — Datasheet curves, coupled electro-thermal nodes, protective devices & `.subckt` namespacing:** Support piecewise-linear datasheet curves ($C(V_{DC})$, $L(I)$ saturation, $V(\text{SoC})$), coupled electro-thermal junction temperature nodes ($T_j$ via $R_{th}, C_{th}$), multi-winding gapped transformers, $I^2t$ fuses/PPTCs with reset/replace state, non-destructive Open/Short part bypass, voltage-annotated power-rail flags as shared DC sources, and per-library `.subckt` namespacing.
+  *Implemented (2026-12-19):* `src/spice-physics-ext.js` (exported via `src/index.js` and `./spice-physics-ext`) provides `evalPwlCurve`, `evalCapDCBias`, `evalInductorSaturation`, `evalBatterySocVoltage`, `stepJunctionThermal` (exact exponential & trapezoidal RC update with over-temp/runaway detection), `createI2tFuse` / `createPptcBreaker`, `applyPartBypass` / `restorePartBypass` / `applyPartBypassToNetlist`, `parseRailVoltage` / `synthesizeRailSources`, `namespaceLibrarySubckts` / `namespaceLibrarySubcktsWithMap`, and `computeGappedTransformer`, plus integration hooks in `src/spice-parser.js` (`namespaceLibraries`) and `src/spice-sim.js` (`bypass`, `railFlags`). `test/spice-physics-ext.test.mjs` verifies all features.
+  *Done when:* MLCC DC-bias rolloff, saturating inductor, thermal runaway, and $I^2t$ fuse-trip fixtures pass analytic/reference tests and cross-library `.subckt` collisions are prevented.
+- **SPICE-DIAG-BLAME — Actionable solver/preflight diagnostics with culprit blame:** Upgrade `src/preflight.js` and solver error objects to `{severity, code, message, fix, parts[], coords[], time}`, adding pin-role floating-input detection, `E_NEWTON`/`E_NUMERIC` culprit device+pin attribution, inconsistent source timing (`W_PARAM`), and typo-similar net label warnings.
+  *Done when:* faulted netlists and non-convergent circuits emit machine-actionable diagnostics naming the offending part/pin and a concrete fix.
+- **EDA-IMPORTERS — Direct schematic import with per-part audit reports:** Add importers for KiCad (`.kicad_sch`), standard SPICE schematic files (`.asc`/`.asy`), and EasyEDA Pro emitting a structured per-part report (`matched` / `approximated` / `unsupported`) alongside the imported netlist.
+  *Done when:* representative multi-part schematics import cleanly into `cw-board` netlists with deterministic audit reports and zero silent part drops.
+
+

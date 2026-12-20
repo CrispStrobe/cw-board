@@ -83,7 +83,7 @@ part actually reads (its own stimulus, else the world).
 ## Persistence
 
 `world.toJSON()` writes only what differs from the defaults and an untouched
-world serialises to `{}`, so a host (Brickwright Lite) can omit it and leave
+world serialises to `{}`, so a host (CrispWright Lite) can omit it and leave
 existing project files byte-for-byte unchanged.
 
 ## Positions and sources (step 2)
@@ -130,7 +130,7 @@ world value; then the model's fallback. Sources persist in `toJSON()` as
 
 ## Colour and distance sensors without a scene (step 3)
 
-Where a project has a 3D scene (Brickwright Lite's SPIKE Prime arena), its
+Where a project has a 3D scene (CrispWright Lite's SPIKE Prime arena), its
 colour and distance sensors keep reading that scene; nothing here changes
 them. For circuit sensors on boards without a scene, the world carries the
 **surface under / in front of the sensor**:

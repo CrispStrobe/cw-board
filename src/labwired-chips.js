@@ -810,7 +810,7 @@ export const MICROBIT_V2 = {
   supplyTerminals: ['3v_l', '3v_r', 'gnd_l', 'gnd_r'],
   // Devices ON the micro:bit module itself, on labwired's side of the pad:
   // the 5x5 LED matrix is wired to internal nRF pins no circuit part can reach,
-  // and no bw-board model draws it. labwired-core's `led-matrix-mux` (its
+  // and no cw-board model draws it. labwired-core's `led-matrix-mux` (its
   // configs/systems/microbit-v2.yaml, wiring from codal-microbit-v2
   // MicroBitIO.cpp) integrates it from the pads, including the GPIOTE-driven
   // columns, so the bench reads the engine's picture rather than a second model.
@@ -1056,7 +1056,7 @@ export const ESP32_DEVKIT = {
   // Flash XIP (I-cache) window; an ELF carries its own load addresses.
   flashOrigin: 0x400D0000,
   name: 'bw-esp32-devkit',
-  boardKinds: ['esp32_devkit'],
+  boardKinds: ['esp32_devkit', 'esp32_devkitc', 'esp32'],
   arduinoEsp32: true,
 };
 
@@ -1091,6 +1091,55 @@ export const ESP32_4848S040 = {
   },
 };
 
+/**
+ * STM32F103C8T6 Blue Pill descriptor: the pinned LabWired catalog chip YAML
+ * (`configs/chips/stm32f103.yaml`), with its full GPIOA/GPIOB/GPIOC header
+ * map. ADC1 channels are PA0..PA7 and PB0/PB1 per the F103 LQFP48 pinout.
+ */
+export const STM32F103_CHIP_YAML = LABWIRED_CATALOG.stm32f103.chipYaml;
+export const STM32F103_LABWIRED_PINS = (() => {
+  const defs = {};
+  for (let bit = 0; bit <= 15; bit++) defs[`PA${bit}`] = { peripheral: 'gpioa', pin: bit };
+  for (let bit = 0; bit <= 15; bit++) defs[`PB${bit}`] = { peripheral: 'gpiob', pin: bit };
+  for (let bit = 13; bit <= 15; bit++) defs[`PC${bit}`] = { peripheral: 'gpioc', pin: bit };
+  return defs;
+})();
+export const STM32F103_ADC_CHANNELS = Object.freeze({
+  PA0: 0, PA1: 1, PA2: 2, PA3: 3, PA4: 4, PA5: 5, PA6: 6, PA7: 7,
+  PB0: 8, PB1: 9,
+});
+export const STM32F103 = {
+  chipYaml: STM32F103_CHIP_YAML,
+  pins: STM32F103_LABWIRED_PINS,
+  adcChannels: STM32F103_ADC_CHANNELS,
+  pwmPins: ['PA6', 'PA7', 'PA8', 'PA9', 'PA10', 'PA11', 'PB0', 'PB1', 'PB6', 'PB7', 'PB8', 'PB9'],
+  clockHz: LABWIRED_CATALOG.stm32f103.clockHz,
+  flashOrigin: 0x08000000,
+  name: 'bw-stm32f103',
+  adcPeripheral: 'adc1',
+  boardKinds: ['stm32f103', 'blue_pill', 'bluepill'],
+};
+
+/**
+ * ESP32-C3-DevKitC-02: ESP32-C3 (RISC-V, 160 MHz) with the DevKitC header
+ * GPIOs (0-10, 18-21), matching the esp32c3 runtime and the catalog chip YAML.
+ */
+export const ESP32C3_DEVKIT_LABWIRED_PINS = Object.freeze(
+  [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 18, 19, 20, 21]
+    .reduce((acc, n) => { acc[`gpio${n}`] = Object.freeze({ peripheral: 'gpio', pin: n }); return acc; }, {}),
+);
+export const ESP32C3_DEVKIT = {
+  chipYaml: LABWIRED_CATALOG.esp32c3.chipYaml,
+  pins: ESP32C3_DEVKIT_LABWIRED_PINS,
+  adcChannels: { gpio0: 0, gpio1: 1, gpio2: 2, gpio3: 3, gpio4: 4 },
+  pwmPins: Object.keys(ESP32C3_DEVKIT_LABWIRED_PINS),
+  clockHz: LABWIRED_CATALOG.esp32c3.clockHz,
+  flashOrigin: 0x42000000,
+  name: 'bw-esp32c3-devkit',
+  adcPeripheral: 'apb_saradc',
+  boardKinds: ['esp32c3_devkit', 'esp32c3_devkitc', 'esp32c3'],
+};
+
 const PICO2 = {
   chipYaml: LABWIRED_CATALOG.rp2350.chipYaml,
   pins: Object.fromEntries([...Array.from({ length: 23 }, (_, pin) => pin), 25, 26, 27, 28]
@@ -1107,11 +1156,19 @@ const PICO2 = {
 /** Board-part kind → heavy-tier chip. The one place a new chip gets added. */
 export const LABWIRED_CHIPS = {
   stm32f030: STM32F0,
+  stm32f103: STM32F103,
+  blue_pill: STM32F103,
+  bluepill: STM32F103,
   arduino_uno: ATMEGA328P,
   microbit_v2: MICROBIT_V2,
   microbit: MICROBIT_V2,
   pico2: PICO2,
   pybadge: PYBADGE,
+  esp32: ESP32_DEVKIT,
   esp32_devkit: ESP32_DEVKIT,
+  esp32_devkitc: ESP32_DEVKIT,
+  esp32c3: ESP32C3_DEVKIT,
+  esp32c3_devkit: ESP32C3_DEVKIT,
+  esp32c3_devkitc: ESP32C3_DEVKIT,
   esp32_4848s040: ESP32_4848S040,
 };

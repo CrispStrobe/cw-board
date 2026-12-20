@@ -92,9 +92,9 @@ jobs:
           set -euo pipefail
           ulimit -c 0
           evidence="$RUNNER_TEMP/cold-direct-empty-paired-evidence"
-          timeout 180s gh api /repos/CrispStrobe/bw-board/actions/artifacts/11474662523/zip \
+          timeout 180s gh api /repos/CrispStrobe/cw-board/actions/artifacts/11474662523/zip \
             > "$RUNNER_TEMP/cold-direct-actual-qualified.zip"
-          timeout 180s gh api /repos/CrispStrobe/bw-board/actions/artifacts/11483318041/zip \
+          timeout 180s gh api /repos/CrispStrobe/cw-board/actions/artifacts/11483318041/zip \
             > "$RUNNER_TEMP/cold-direct-empty-actual-qualified.zip"
           timeout 180s python3 -B harness/scripts/cold-direct-ram-paired/reference.py \
             "$RUNNER_TEMP/cold-direct-actual-qualified.zip" "$evidence/reference.json" \

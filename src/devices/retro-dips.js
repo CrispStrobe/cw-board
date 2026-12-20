@@ -23,7 +23,7 @@
  * CMOS input loading, GPIO that follows pin states, and no supply of
  * their own (a bare DIP has no regulator, so vcc/vdd/vss are consumers).
  *
- * They deliberately do NOT execute anything. bw-board already emulates
+ * They deliberately do NOT execute anything. cw-board already emulates
  * these chips at MACHINE level — w65c02.js, w65c22.js, w65c51.js, z80.js,
  * mc6850.js, tms9918.js are real cores, and m6502-extract/z80-extract
  * read a hand-built computer's wiring to configure them. Those extractors

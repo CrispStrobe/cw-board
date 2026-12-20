@@ -1,7 +1,7 @@
 # Owned DPMI task excursion: next bounded gate
 
-**Source-status refresh — 2026-10-26:** [PR480](https://github.com/CrispStrobe/bw-board/pull/480)
-and [PR483](https://github.com/CrispStrobe/bw-board/pull/483) closed without PR
+**Source-status refresh — 2026-10-26:** [PR480](https://github.com/CrispStrobe/cw-board/pull/480)
+and [PR483](https://github.com/CrispStrobe/cw-board/pull/483) closed without PR
 merges. Their exact final heads `6191a70650142ea46552c2d417eb7eb62aa08e38`
 and `72d0b32e8bd7d658447745129119e2300ad6bec1` are integrated into master history.
 The dated draft/stack checkpoints below describe their original publication;
@@ -11,10 +11,10 @@ Status: a task-switch destination was observed, but the owned INT 31h frame
 has **not** returned. This is a proposed, separately named diagnostic and
 qualification lane. It changes no existing journal acceptance rule.
 
-The [first task-attempt result](https://github.com/CrispStrobe/bw-board/actions/runs/37893093332)
+The [first task-attempt result](https://github.com/CrispStrobe/cw-board/actions/runs/37893093332)
 recorded a `jmp` attempt from task selector `0x60` to `0x70` while the owned
-AX=0501h frame was open. The [task-outcome run](https://github.com/CrispStrobe/bw-board/actions/runs/37897547815)
-at reviewed source [`15afcd6b`](https://github.com/CrispStrobe/bw-board/commit/15afcd6ba9dd1b494c343c6af6307bcf324b0ebd)
+AX=0501h frame was open. The [task-outcome run](https://github.com/CrispStrobe/cw-board/actions/runs/37897547815)
+at reviewed source [`15afcd6b`](https://github.com/CrispStrobe/cw-board/commit/15afcd6ba9dd1b494c343c6af6307bcf324b0ebd)
 retained the same first failure, `task-switch-during-owned-frame`. Its
 source-owned `_taskSwitchCore` returned normally and left CS:EIP at
 `0x18:0x3ee9`, CPL 0, TR `0x70`, VM86 and NT clear. The journal's committed
@@ -87,7 +87,7 @@ packet.
 
 ## CPU architecture checkpoint published; driver still unconnected
 
-[Draft PR472](https://github.com/CrispStrobe/bw-board/pull/472) at
+[Draft PR472](https://github.com/CrispStrobe/cw-board/pull/472) at
 `d1ca2763ce30dc91df0c29e888590ab1d8135256`, stacked on PR470, contains only
 the CPU observer and focused journal controls. Root and a separate Sol reviewer
 checked source and syntax. The original [hosted xv6 regression](receipts/2026-10-09-task-excursion-cpu/README.md)
@@ -118,7 +118,7 @@ proposing any later task-aware ownership acceptance.
 
 ## Derivative diagnostic source checkpoint published
 
-[Draft PR474](https://github.com/CrispStrobe/bw-board/pull/474) at
+[Draft PR474](https://github.com/CrispStrobe/cw-board/pull/474) at
 `89eadb8c2449ff769b157ee6a4b78ccb833c3610`, stacked on PR472, publishes
 the separate adapter, driver, private orchestration, source admission, closed
 inventory and dedicated workflow under
@@ -128,7 +128,7 @@ the missing candidate-reset case. Root and a separate Sol reviewer checked
 source, syntax and pure mock controls; source admission binds 205 Git roles
 and 64 JavaScript modules. All 12 enabled exact-head checks passed, with
 only the two declared `vectors-full` skips. The dedicated label was then
-applied once; [original run37907258126](https://github.com/CrispStrobe/bw-board/actions/runs/37907258126)
+applied once; [original run37907258126](https://github.com/CrispStrobe/cw-board/actions/runs/37907258126)
 completed with official failure. The [original result](receipts/2026-10-09-task-excursion-at/README.md)
 records two committed task transfers, then the protected-only observer
 refuses after PE clears; it records no original-task resume candidate.
@@ -165,7 +165,7 @@ ownership profile or application-completion claim.
 
 ## Separate mode-recorder CPU source checkpoint
 
-[Draft PR476](https://github.com/CrispStrobe/bw-board/pull/476), source
+[Draft PR476](https://github.com/CrispStrobe/cw-board/pull/476), source
 `e8bed46bd472a9307ba16a0fac48a710fa6f24fa`, stacked on PR474,
 publishes exactly three paths: the CPU, its existing journal test and
 `scripts/i80386-cwsdpmi-0501-task-mode/README.md`. Root and a separate Sol
@@ -205,7 +205,7 @@ CS reload or other unhooked operation remains an explicit refusal boundary.
 
 ## Separate task-mode AT diagnostic source checkpoint
 
-[Draft PR478](https://github.com/CrispStrobe/bw-board/pull/478), reviewed head
+[Draft PR478](https://github.com/CrispStrobe/cw-board/pull/478), reviewed head
 `f2fb33f921bf99b23d1e88ee889512d5d4ee6318`, publishes nine files under
 `scripts/i80386-cwsdpmi-0501-task-mode-at/` and
 `.github/workflows/i80386-cwsdpmi-0501-task-mode.yml`, stacked on PR476.
@@ -249,7 +249,7 @@ compatibility is qualified here.
 
 ## Separate direct CS-reload attribution source checkpoint
 
-[Draft PR480](https://github.com/CrispStrobe/bw-board/pull/480), reviewed source
+[Draft PR480](https://github.com/CrispStrobe/cw-board/pull/480), reviewed source
 `33a8f62a8ac3613007e80f2f3ee066d6ea987edf`, is stacked on frozen PR478.
 Exactly three paths change: `src/experimental/i80386.js`, the existing journal
 test, and `scripts/i80386-cwsdpmi-0501-far-attribution/README.md`. Root and
@@ -286,7 +286,7 @@ bounded CPU controls.
 
 ## Separate connected far-reload attribution source
 
-[Draft PR483](https://github.com/CrispStrobe/bw-board/pull/483), reviewed source
+[Draft PR483](https://github.com/CrispStrobe/cw-board/pull/483), reviewed source
 `72d0b32e8bd7d658447745129119e2300ad6bec1`, adds eight new paths in
 `scripts/i80386-cwsdpmi-0501-far-at/` and its dedicated workflow, stacked on
 frozen PR480. Root and independent source/syntax/workflow/inventory review and
@@ -336,7 +336,7 @@ adoption follows.
 
 ## Separate page-fault delivery outcome source
 
-[Draft PR486](https://github.com/CrispStrobe/bw-board/pull/486), reviewed source
+[Draft PR486](https://github.com/CrispStrobe/cw-board/pull/486), reviewed source
 `33d53542aa4375f9eb4c3c508ecf9bc8b1bba0d9`, is stacked on frozen PR483.
 It changes only the experimental CPU,
 `test/i80386-0501-fault-outcome.test.mjs`, and the new diagnostic
@@ -373,7 +373,7 @@ PR483 workflow against this changed CPU or claim a completed DPMI frame from
 the unconnected source checkpoint.
 
 
-The separate connection is now [draft PR487](https://github.com/CrispStrobe/bw-board/pull/487)
+The separate connection is now [draft PR487](https://github.com/CrispStrobe/cw-board/pull/487)
 at reviewed `6c342303f619035b5037426cef335d059628e3dc`: twelve new paths,
 238 source roles and 71 recursive JavaScript nodes, with inherited CPU, media,
 client and runner bytes unchanged. Coordinator and independent source reviews
@@ -401,7 +401,7 @@ contradiction. Keep production admission unchanged and preserve the original.
 A further connected guest attempt needs a new admitted source/workflow profile
 and prospective audit, rather than rerunning or relabeling this attempt.
 
-The separately named [draft PR492 connected profile](https://github.com/CrispStrobe/bw-board/pull/492)
+The separately named [draft PR492 connected profile](https://github.com/CrispStrobe/cw-board/pull/492)
 is published at `e321e000e6a6bc44e626bbef119febbcac27e73d`: four new files,
 243 Git roles and the same 71-node import graph. Git-only source admission
 reconstructs the original 238-role receipt and its exact hash, accepts only
@@ -461,10 +461,10 @@ The single [PR492 original38120601803](receipts/2026-10-11-pf-mock-fixed-call/RE
 
 ## Post-PF CPU source prerequisite checkpoint
 
-[Draft PR494](https://github.com/CrispStrobe/bw-board/pull/494), source
+[Draft PR494](https://github.com/CrispStrobe/cw-board/pull/494), source
 `b9fe9370ff61472a310587fc311bf6004a0a5742`, changes exactly the CPU,
-[new focused controls](https://github.com/CrispStrobe/bw-board/blob/b9fe9370ff61472a310587fc311bf6004a0a5742/test/i80386-0501-post-pf-continuation.test.mjs) and
-[prerequisite README](https://github.com/CrispStrobe/bw-board/blob/b9fe9370ff61472a310587fc311bf6004a0a5742/scripts/i80386-cwsdpmi-0501-post-pf-continuation/README.md)
+[new focused controls](https://github.com/CrispStrobe/cw-board/blob/b9fe9370ff61472a310587fc311bf6004a0a5742/test/i80386-0501-post-pf-continuation.test.mjs) and
+[prerequisite README](https://github.com/CrispStrobe/cw-board/blob/b9fe9370ff61472a310587fc311bf6004a0a5742/scripts/i80386-cwsdpmi-0501-post-pf-continuation/README.md)
 on frozen PR492. Coordinator and independent static reviews pass. The
 first [exact-source hosted prerequisite run](receipts/2026-10-11-post-pf-cpu-first-failure/README.md) failed six IRQ fixture controls before any xv6 build/boot. The test-only incoming-task IF repair `3bd7b09cc01f02bd99f2c3b4d72b982d1f511f77` is published in PR494. The [corrected exact-source original38145633988](receipts/2026-10-11-post-pf-cpu-corrected-success/README.md) passes coordinator and independent audits: 1,762 current and 288 historical controls passed, including the new IRQ controls, plus three finite free xv6 regressions. All twelve enabled exact-head source checks now pass, with only the two declared optional vector skips. This opens the separately named connection source preparation; no connected guest result or default adoption exists yet.
 
@@ -488,12 +488,12 @@ client completion, full OS compatibility or speed.
 
 ## Post-PF connected observer source checkpoint
 
-[Draft PR497](https://github.com/CrispStrobe/bw-board/pull/497), exact source
+[Draft PR497](https://github.com/CrispStrobe/cw-board/pull/497), exact source
 `b3abd80ba462f4319c9a635088604a6b9f8421c9`, publishes twelve new paths
-on the qualified PR494 prerequisite. The [profile contract](https://github.com/CrispStrobe/bw-board/blob/b3abd80ba462f4319c9a635088604a6b9f8421c9/scripts/i80386-cwsdpmi-0501-post-pf-connected/README.md)
+on the qualified PR494 prerequisite. The [profile contract](https://github.com/CrispStrobe/cw-board/blob/b3abd80ba462f4319c9a635088604a6b9f8421c9/scripts/i80386-cwsdpmi-0501-post-pf-connected/README.md)
 authenticates 278 unchanged source roles plus twelve new roles, with 181
 JavaScript graph nodes. Coordinator and independent static reviews pass;
-Python source and inventory controls pass. The [first automatic hosted mock38151969796](https://github.com/CrispStrobe/bw-board/actions/runs/38151969796)
+Python source and inventory controls pass. The [first automatic hosted mock38151969796](https://github.com/CrispStrobe/cw-board/actions/runs/38151969796)
 passed orchestration controls and failed grader controls, as recorded below.
 The first mock has failed in its positive grader fixture, as preserved below; other enabled exact-head checks remain pending. The actual job is
 skipped; no connected diagnostic label has been applied.
@@ -539,11 +539,11 @@ standalone original-reader and one-shot guard contract above. No connected
 continuation, fault service, frame return or performance result follows.
 
 
-The one-line fixture correction is published in [draft PR498](https://github.com/CrispStrobe/bw-board/pull/498),
+The one-line fixture correction is published in [draft PR498](https://github.com/CrispStrobe/cw-board/pull/498),
 exact `79dfbd223a579bd9aba43be39e8ebdbb046eea5c`, stacked on PR497.
 Coordinator and independent static reviews pass; only the positive fixture's
 missing false ownership fact changes. The grader, CPU, driver and workflow
-remain unchanged. Its [automatic corrected mock38153915225](https://github.com/CrispStrobe/bw-board/actions/runs/38153915225)
+remain unchanged. Its [automatic corrected mock38153915225](https://github.com/CrispStrobe/cw-board/actions/runs/38153915225)
 failed at the third negative fixture mutation: `pfGrade.postShutdown` was
 assigned on the immutable grader result. [Coordinator and independent original
 audits](receipts/2026-10-11-post-pf-corrected-mock/README.md) preserve this second
@@ -553,12 +553,12 @@ qualify a new exact-source mock before the connected reader/guard gate.
 No connected diagnostic label has been applied.
 
 
-The manufactured negative-fixture repair is published as [draft PR500](https://github.com/CrispStrobe/bw-board/pull/500),
+The manufactured negative-fixture repair is published as [draft PR500](https://github.com/CrispStrobe/cw-board/pull/500),
 exact `e1f44e70bd21e4f3b146d0c0e00da141eb045182`, stacked on PR498.
 Only one assignment changes: the adversary supplies a mutable replacement for
 `pfGrade` instead of writing into the production grader's frozen result.
 Coordinator and independent static reviews passed; production grader, CPU,
-driver and workflow are unchanged. Its sole [automatic mock38155545945](https://github.com/CrispStrobe/bw-board/actions/runs/38155545945)
+driver and workflow are unchanged. Its sole [automatic mock38155545945](https://github.com/CrispStrobe/cw-board/actions/runs/38155545945)
 passed source, orchestration, grader and inventory controls. The
 [original mock receipt](receipts/2026-10-11-post-pf-mutability-corrected-mock/README.md)
 preserves its exact source/artifact identities. All eleven enabled exact-head
@@ -652,7 +652,7 @@ Then independently validate those new receipts and integrate the reader.
 
 
 The unconnected nine-role receipt source is now published in
-[draft PR502](https://github.com/CrispStrobe/bw-board/pull/502), exact
+[draft PR502](https://github.com/CrispStrobe/cw-board/pull/502), exact
 `f04f4e8dd9d30cc0439e78ed801fb26c3027adf3`. Fifteen manufactured filesystem
 controls and three independent adversaries pass; the original hosted
 15-test result now passes root and independent report audits in the
@@ -664,7 +664,7 @@ observations and independent reader integration. No actual post-PF label has
 been applied.
 
 
-The [disabled compiler phase preparation in draft PR503](https://github.com/CrispStrobe/bw-board/pull/503)
+The [disabled compiler phase preparation in draft PR503](https://github.com/CrispStrobe/cw-board/pull/503)
 is a further source checkpoint, not a connected compile: final
 `4badb1905033d58d14e9e2f19fc589b708259a10` passes nine manufactured owner
 methods and three independent adversaries. Production is unconditionally
@@ -673,7 +673,7 @@ input closure, independent reader and launch gates before removing that disable;
 follow the [connection preparation contract](X86-NEXT-LANES.md#connection-preparation-checkpoint).
 
 
-The ancestor-route preparation is now [draft PR505](https://github.com/CrispStrobe/bw-board/pull/505),
+The ancestor-route preparation is now [draft PR505](https://github.com/CrispStrobe/cw-board/pull/505),
 exact `6f6f1babc5f19a043bb0fe12dc079b3e75830fc5`: thirteen manufactured
 filesystem methods and independent review pass. No-follow retained route
 observations do not authenticate caller workspace ownership, continuous identity
@@ -682,7 +682,7 @@ writer, then pair/input closure. Production compilation remains disabled;
 see the [updated bounded task contracts](X86-NEXT-LANES.md#root-route-and-runtime-port-source-checkpoint).
 
 
-The fixed retained-descriptor writer is prepared in [draft PR507](https://github.com/CrispStrobe/bw-board/pull/507),
+The fixed retained-descriptor writer is prepared in [draft PR507](https://github.com/CrispStrobe/cw-board/pull/507),
 exact `26c50cd43a28a8d357206bc9ab2b4ad2b421f00b`. Sixteen manufactured
 filesystem methods and two independent boundary adversaries pass. This writes
 bounded diagnostic bytes only; complete tool/input aliases and source-owned
@@ -692,7 +692,7 @@ then connect ownership and pair/input closure. The held producer and production
 compiler disable remain unchanged.
 
 
-The standalone creator is prepared in [draft PR508](https://github.com/CrispStrobe/bw-board/pull/508),
+The standalone creator is prepared in [draft PR508](https://github.com/CrispStrobe/cw-board/pull/508),
 exact `a3f4e0c2e6b5132bc91adb161365dcdc49213c5a`, with fifteen manufactured
 filesystem methods and two independent adversaries passing. No handoff,
 parent-context admission or compiler connection is implemented. Post-mkdir
@@ -704,7 +704,7 @@ Production compilation remains disabled.
 
 
 The four standalone Python suites now have a dedicated hosted profile in
-[draft PR509](https://github.com/CrispStrobe/bw-board/pull/509), exact
+[draft PR509](https://github.com/CrispStrobe/cw-board/pull/509), exact
 `0c3b43c1e99403d87622748a2171a23824fad5ce`. Seven manufactured admission
 methods and independent source review pass. The original automatic run is queued;
 its full four-suite result remains unqualified. Follow the

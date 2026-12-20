@@ -1,6 +1,6 @@
 # Ring-changing INT/IRETD qualification status
 
-**Source status — 2026-10-26:** [PR645](https://github.com/CrispStrobe/bw-board/pull/645)
+**Source status — 2026-10-26:** [PR645](https://github.com/CrispStrobe/cw-board/pull/645)
 merged as `b51be2c62ee57214350bd00db667c147a25748f3`; the source and inactive
 same-job V3 cleanup route are on the default branch. The V2 actual failure below
 remains refused. No passing guest/QEMU comparison or whole-386 qualification
@@ -53,7 +53,7 @@ keep raw evidence outside public documentation.
 
 ## V9 metadata checkpoint and proposed actual route
 
-The V9 metadata [run](https://github.com/CrispStrobe/bw-board/actions/runs/40111138937)
+The V9 metadata [run](https://github.com/CrispStrobe/cw-board/actions/runs/40111138937)
 completed. Its retained originals passed a standalone installed-state, Node
 and QEMU graph audit. A separate comparison admitted the graph digest and
 selected static DATA facts as inputs for a future same-job check; the original
@@ -88,12 +88,12 @@ an official run or architectural result.
 
 ## V1 failed setup and selectable V2 actual candidate — 2026-10-24
 
-The selected [V1 run](https://github.com/CrispStrobe/bw-board/actions/runs/40121786243) failed after the reaped unpack phase because its first cgroup census retained an additional, unidentified direct member. Configure, Node staging and guest execution did not follow. Its label is spent and its originals remain held.
+The selected [V1 run](https://github.com/CrispStrobe/cw-board/actions/runs/40121786243) failed after the reaped unpack phase because its first cgroup census retained an additional, unidentified direct member. Configure, Node staging and guest execution did not follow. Its label is spent and its originals remain held.
 
 The new V2 source candidate records a bounded sequence of post-reap cgroup samples while keeping final acceptance controller-only with no nested or dying descendants. Mocked controls connect its independent first-service handoff to the second service, twenty-role packet and offline official reader. Those controls do not prove a hosted setup or guest result. The V2 source and workflow guards are enabled, but no V2 event has been selected; exact-head qualification and external one-shot admission remain pending.
 ## Selected same-job V2 result and proposed V3 cleanup
 
-The selected [V2 actual run](https://github.com/CrispStrobe/bw-board/actions/runs/40130461323)
+The selected [V2 actual run](https://github.com/CrispStrobe/cw-board/actions/runs/40130461323)
 failed. Its retained first service completed the fixed setup, and both authored
 guest children ran. The second service composed its packet, but outside cleanup
 found the selected systemd unit absent and the separately owned manual cgroup

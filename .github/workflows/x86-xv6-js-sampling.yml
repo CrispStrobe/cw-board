@@ -39,11 +39,11 @@ jobs:
           ulimit -c 0
           test "$(git rev-parse HEAD)" = "$BW_EXPECTED_HEAD"
           test -z "$(git status --porcelain --untracked-files=all)"
-          timeout 120s git fetch --no-tags --depth 1 https://github.com/CrispStrobe/bw-board.git 22ca742ed60e1350ed96110986a09b2ce84620ac
+          timeout 120s git fetch --no-tags --depth 1 https://github.com/CrispStrobe/cw-board.git 22ca742ed60e1350ed96110986a09b2ce84620ac
           git worktree add --detach "$RUNNER_TEMP/xv6-qualified" 22ca742ed60e1350ed96110986a09b2ce84620ac
           test "$(git -C "$RUNNER_TEMP/xv6-qualified" rev-parse HEAD)" = 22ca742ed60e1350ed96110986a09b2ce84620ac
           test -z "$(git -C "$RUNNER_TEMP/xv6-qualified" status --porcelain --untracked-files=all)"
-          timeout 120s gh api repos/CrispStrobe/bw-board/actions/artifacts/11484909563/zip > "$RUNNER_TEMP/xv6-original.zip"
+          timeout 120s gh api repos/CrispStrobe/cw-board/actions/artifacts/11484909563/zip > "$RUNNER_TEMP/xv6-original.zip"
           echo '9dbe478782e2a0ddbbc75d19ec6c2389a55473cc9517908d376b476e39740330  '"$RUNNER_TEMP/xv6-original.zip" | sha256sum -c -
           timeout 20s node scripts/xv6-js-sampling/derive-control.mjs "$RUNNER_TEMP/xv6-qualified"
           timeout 20s python3 -B scripts/xv6-js-sampling/profile-control.py

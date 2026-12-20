@@ -72,6 +72,8 @@ export const WIDGET_RENDER_INFO = {
   simplevga: { minSize: { w: 160, h: 120 }, inputEvents: [], icon: 'simplevga' },
   mono_lcd:  { minSize: { w: 178, h: 128 }, inputEvents: [], icon: 'mono_lcd' },
   rgb_light: { minSize: { w: 60, h: 60 },   inputEvents: [], icon: 'rgb_light' },
+  audio:     { minSize: { w: 200, h: 96 }, inputEvents: [], icon: 'audio' },
+  status:    { minSize: { w: 220, h: 96 }, inputEvents: [], icon: 'status' },
   // New input widget
   keyboard:  { minSize: { w: 240, h: 80 },  inputEvents: ['keydown', 'keyup'], icon: 'keyboard' },
   // Decorations: presentation only, no input events, never bound.

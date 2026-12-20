@@ -168,3 +168,35 @@ test('ENG-14: legacy fixed-port Z80 configurations still work without a selectMa
     assert.equal(m.chips.vdp1.vram[0x10], 0x5a);
     assert.deepEqual(serial, [0x4b]);
 });
+
+
+test('Z80-04: TMS9918 VBLANK interrupt reaches the Z80 IM 1 handler and stops when IE is cleared', () => {
+    const r = extractZ80Machine(vdpCircuit({ groundCs2: false }));
+    assert.ok(r.ok, r.reasons.join('; '));
+    const m = new Z80Machine({ clockHz: 1_000_000, regions: r.regions, ports: r.ports }, {});
+    // Main: R1 = $60 (screen on + IE), IM 1, EI, loop: HALT; JR loop.
+    // Handler at $0038: LD HL,$8000; INC (HL); IN A,($99) (clears F); EI; RETI.
+    const code = new Uint8Array(0x100);
+    code.set([
+        0x3e, 0x60, 0xd3, 0x99, 0x3e, 0x81, 0xd3, 0x99,
+        0xed, 0x56, 0xfb,
+        0x76, 0x18, 0xfd,
+    ], 0);
+    code.set([0x21, 0x00, 0x80, 0x34, 0xdb, 0x99, 0xfb, 0xed, 0x4d], 0x38);
+    m.load(code, 0);
+    m.cpu.pc = 0;
+    m.cpu.sp = 0xff00;
+    m.advanceToMs(50); // three 60 Hz VBLANKs at 1 MHz
+    const vdp = m.chips.vdp1;
+    const first = m.mem[0x8000];
+    assert.ok(first >= 2 && first <= 4, `VBLANK interrupts serviced (${first})`);
+    assert.equal(m.cpu.halted, true, 'CPU returns to the HALT loop after each IM 1 handler');
+    assert.ok(vdp.frame >= 3, 'VBLANK frames advanced while the handler counted interrupts');
+
+    // Clear IE: no further VBLANK interrupt reaches the CPU even though frames pass.
+    vdp.write(1, 0x40); // R1: screen on, interrupt enable clear
+    vdp.write(1, 0x81);
+    m.advanceToMs(100);
+    assert.equal(m.mem[0x8000], first, 'interrupt disabled suppresses service');
+    assert.ok(vdp.frame >= 5, 'frames still advance while interrupt service is suppressed');
+});

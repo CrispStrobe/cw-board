@@ -12,7 +12,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   source-controls:
-    if: github.repository == 'CrispStrobe/bw-board' && github.event_name == 'pull_request' && github.event.action == 'opened' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'lane/386-provisioning-operational-handoff-20261013' && github.run_attempt == 1
+    if: github.repository == 'CrispStrobe/cw-board' && github.event_name == 'pull_request' && github.event.action == 'opened' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'lane/386-provisioning-operational-handoff-20261013' && github.run_attempt == 1
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:
@@ -31,7 +31,7 @@ jobs:
           timeout 45s /usr/bin/python3 -I -B scripts/i80386-provisioning-operational-profile/controls.py
   operational-smoke:
     needs: source-controls
-    if: github.repository == 'CrispStrobe/bw-board' && github.event_name == 'pull_request' && github.event.action == 'opened' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'CrispStrobe' && github.actor == 'CrispStrobe' && github.event.pull_request.head.ref == 'lane/386-provisioning-operational-handoff-20261013' && github.run_attempt == 1 && contains(github.event.pull_request.body, 'bw-provisioning-operational-review-sha256:')
+    if: github.repository == 'CrispStrobe/cw-board' && github.event_name == 'pull_request' && github.event.action == 'opened' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'CrispStrobe' && github.actor == 'CrispStrobe' && github.event.pull_request.head.ref == 'lane/386-provisioning-operational-handoff-20261013' && github.run_attempt == 1 && contains(github.event.pull_request.body, 'bw-provisioning-operational-review-sha256:')
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
@@ -69,7 +69,7 @@ jobs:
           def bad(_):raise ValueError('review-number')
           review=json.loads(raw,object_pairs_hook=pairs,parse_float=bad,parse_constant=bad)
           if type(review)is not dict or set(review)!={'schema','repository','head','mode','roles','graphSha256'}or review['schema']!='bw.provisioning-operational-approval.v1':raise ValueError('review-shape')
-          if review['head']!=os.environ['BW_HEAD_SHA']or review['repository']!='CrispStrobe/bw-board'or review['mode']!='limits-ack-approval-refusal':raise ValueError('external-review-context')
+          if review['head']!=os.environ['BW_HEAD_SHA']or review['repository']!='CrispStrobe/cw-board'or review['mode']!='limits-ack-approval-refusal':raise ValueError('external-review-context')
           workspace=pathlib.Path(os.environ['GITHUB_WORKSPACE']);checkout=workspace/'source'
           if not stat.S_ISDIR(os.lstat(checkout).st_mode)or not stat.S_ISDIR(os.lstat(checkout/'.git').st_mode):raise ValueError('fresh-checkout-shape')
           if (checkout/'.git/shallow').exists()or (checkout/'.git/objects/info/alternates').exists():raise ValueError('checkout-history')

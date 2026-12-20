@@ -1,6 +1,6 @@
 # Execution admission API
 
-`bw-board/execution-policy` exports `createExecutionPolicy` and frozen
+`cw-board/execution-policy` exports `createExecutionPolicy` and frozen
 `MACHINE_SEMANTICS`. It has no CPU, device, DOM or engine dependencies. This is
 the P2 selection seam, not a backend, loader, GUI change or qualification suite.
 It registers **no built-in implementations** and cannot make the partial native
@@ -41,7 +41,7 @@ must be maintained separately with reviewed evidence and real factory wiring.
 ## Selection
 
 ```js
-import {createExecutionPolicy} from 'bw-board/execution-policy';
+import {createExecutionPolicy} from 'cw-board/execution-policy';
 const policy = createExecutionPolicy(reviewedAdapterCatalog);
 const result = policy.select({
   family: 'i8086',

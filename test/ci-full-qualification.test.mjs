@@ -25,12 +25,12 @@ function selectedJobs({eventName, ref = 'refs/pull/1/merge', fork = false, draft
     const github = {
         event_name: eventName,
         ref,
-        repository: 'CrispStrobe/bw-board',
+        repository: 'CrispStrobe/cw-board',
         event: {
             action,
             label: {name: addedLabel},
             pull_request: {
-                head: {repo: {full_name: fork ? 'contributor/bw-board' : 'CrispStrobe/bw-board'}},
+                head: {repo: {full_name: fork ? 'contributor/cw-board' : 'CrispStrobe/cw-board'}},
                 draft,
                 labels: labels.map(name => ({name}))
             }

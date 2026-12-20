@@ -12,7 +12,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   pure-controls:
-    if: "${{ (github.repository == 'CrispStrobe/bw-board' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'lane/386-provisioning-enclosing-supervisor-20261013' && github.run_attempt == 1) && github.event.pull_request.draft != true }}"
+    if: "${{ (github.repository == 'CrispStrobe/cw-board' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'lane/386-provisioning-enclosing-supervisor-20261013' && github.run_attempt == 1) && github.event.pull_request.draft != true }}"
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:

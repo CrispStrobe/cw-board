@@ -3,7 +3,7 @@
 
 ## Reached bounded checkpoint
 
-The first guarded-handoff [run38458453225](https://github.com/CrispStrobe/bw-board/actions/runs/38458453225)
+The first guarded-handoff [run38458453225](https://github.com/CrispStrobe/cw-board/actions/runs/38458453225)
 passed its controls, privileged smoke and artifact upload at tested source
 `9d4980fcbd4cccf43bdbca5f7939c1eccf53b0b9`. Root and independent byte-only audits
 of the official original support the finite limits/ACK/unarmed-controller
@@ -38,7 +38,7 @@ The revision needs a new reviewed source head and first-opened PR smoke. It
 does not enable acquisition, compilation or guest execution.
 
 This is an implementation contract, not a completed run. Start after the
-observation reader in [PR550](https://github.com/CrispStrobe/bw-board/pull/550)
+observation reader in [PR550](https://github.com/CrispStrobe/cw-board/pull/550)
 and this lane claim have merged. Refresh source heads and enabled checks first.
 The compiler remains disabled throughout provisioning qualification.
 

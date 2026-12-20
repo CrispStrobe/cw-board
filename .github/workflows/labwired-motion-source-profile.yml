@@ -68,7 +68,7 @@ jobs:
           if os.environ['CUSTODY_ACK']!='true': raise ValueError('custody acknowledgement required')
           if transfer==43191264877 or artifact==13932494417: raise ValueError('original acquisition forbidden')
           def get(path):
-              request=urllib.request.Request('https://api.github.com/repos/CrispStrobe/bw-board/'+path,
+              request=urllib.request.Request('https://api.github.com/repos/CrispStrobe/cw-board/'+path,
                   headers={'Authorization':'Bearer '+os.environ['GH_TOKEN'],'Accept':'application/vnd.github+json'})
               with urllib.request.urlopen(request,timeout=30) as response: return json.load(response)
           packet={'originalRun':get('actions/runs/43191264877'),
@@ -94,7 +94,7 @@ jobs:
           admitted=json.loads(Path('evidence/admission.json').read_text())
           artifact=admitted['transferArtifact']
           if artifact==13932494417: raise ValueError('original acquisition forbidden')
-          request=urllib.request.Request('https://api.github.com/repos/CrispStrobe/bw-board/actions/artifacts/'+str(artifact)+'/zip',
+          request=urllib.request.Request('https://api.github.com/repos/CrispStrobe/cw-board/actions/artifacts/'+str(artifact)+'/zip',
               headers={'Authorization':'Bearer '+__import__('os').environ['GH_TOKEN']})
           # urllib strips Authorization on the cross-host artifact redirect.
           class NoAuthRedirect(urllib.request.HTTPRedirectHandler):

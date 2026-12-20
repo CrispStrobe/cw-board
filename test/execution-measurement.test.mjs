@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {measureExecutionSlice} from 'bw-board/execution-measurement';
+import {measureExecutionSlice} from 'cw-board/execution-measurement';
 const stamp = (ticks, domain = 'owned-cycles', hz = 1000) => ({ticks, domain, hz});
 const slice = overrides => ({before: stamp(0), after: stamp(1000), activeMS: 1000, wallMS: 1000, ...overrides});
 

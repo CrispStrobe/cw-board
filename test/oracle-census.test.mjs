@@ -352,7 +352,7 @@ test('--snapshot rows are EXACTLY --json rows, and the sha is real', () => {
             `snapshot sha is "${snap.source.sha}" -- without a real sha a stale `
             + 'matrix is merely old rather than detectable');
         assert.match(snap.source.read, /^\d{4}-\d{2}-\d{2}$/);
-        assert.equal(snap.source.repo, 'https://github.com/CrispStrobe/bw-board');
+        assert.equal(snap.source.repo, 'https://github.com/CrispStrobe/cw-board');
         // A consumer pinned to an older bw-board gets an older SHAPE. It must
         // be able to detect that rather than read a missing field as a value:
         // pre-be0e881 snapshots have no ciAvailable, and undefined is falsy,

@@ -8,7 +8,7 @@
  * does not exist. That is not a naming preference; it is measurable, and it
  * was measured on 60-retro-console before this file existed (see below).
  *
- * MEASURED 2026-08-31, bw-board 6571648 + bw-circuit-ui 14efc75, on
+ * MEASURED 2026-08-31, cw-board 6571648 + bw-circuit-ui 14efc75, on
  * sb3-creator's `examples/60-retro-console/circuit.stc12c5a60s2.json`
  * loaded through the canonical loader. The bench wires `mcu1.P4.7` to a
  * 1 kOhm resistor into a PNP base; the PNP's emitter is VCC and its

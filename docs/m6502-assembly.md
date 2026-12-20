@@ -7,7 +7,7 @@ executing the resulting image. There is no dependency on a desktop assembler or 
 ## Assemble a source file
 
 ```js
-import {assemble6502} from 'bw-board/m6502-assemble.js';
+import {assemble6502} from 'cw-board/m6502-assemble.js';
 
 const source = `
     LDX #6
@@ -49,7 +49,7 @@ $3000. The caller controls CPU execution and instruction limits.
 ## Embed the instruction codec in another language
 
 ```js
-import {parse6502Instruction, resolve6502Mode, encode6502} from 'bw-board/m6502-asm.js';
+import {parse6502Instruction, resolve6502Mode, encode6502} from 'cw-board/m6502-asm.js';
 
 const ins = parse6502Instruction('STA code% + 31', {line: 8, column: 3});
 // Evaluate ins.expression in the calling language.
@@ -83,8 +83,8 @@ Use matching assembler and call functions. The NMOS functions keep their
 original instruction set even when both processors are used in the same page.
 
 ```js
-import {assembleW65C02} from 'bw-board/m6502-assemble.js';
-import {createW65C02Call} from 'bw-board/nmos6502-guest.js';
+import {assembleW65C02} from 'cw-board/m6502-assemble.js';
+import {createW65C02Call} from 'cw-board/nmos6502-guest.js';
 
 const {entry, bytes} = assembleW65C02(`
     STZ $70

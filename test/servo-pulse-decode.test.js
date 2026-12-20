@@ -60,6 +60,32 @@ function driveServo(board, pulseUs, frames) {
 }
 
 describe('servo pulse decode: synthetic edges', () => {
+  it('continuous mode decodes both directions, calibrated stop, and missing frames', () => {
+    setup();
+    try {
+      const board = new BoardImpl(5);
+      const {parts, nets} = makeServoCircuit();
+      parts.find(part => part.id === 'S1').params = {mode: 'continuous', neutralPulseUs: 1510};
+      board.setNetlist(parts, nets);
+      board.setPin('P1.3', 'pushpull', false);
+      board.advanceTo(1_000_000n);
+      driveServo(board, 1710, 5);
+      const state = board.getDeviceState('S1');
+      assert.ok(state.speed > 35 && state.actualAngle > 5);
+      const forward = state.actualAngle;
+      driveServo(board, 1310, 3);
+      assert.ok(state.speed < -35 && state.actualAngle < forward);
+      driveServo(board, 1500, 2);
+      assert.equal(state.speed, 0);
+      const stopped = state.actualAngle;
+      board.advanceTo(board.timeNs + 500_000_000n);
+      assert.equal(state.actualAngle, stopped);
+      driveServo(board, 1750, 2);
+      board.advanceTo(board.timeNs + 120_000_000n);
+      assert.equal(state.speed, 0);
+    } finally { teardown(); }
+  });
+
   it('500 µs pulse → 0°', () => {
     setup();
     try {

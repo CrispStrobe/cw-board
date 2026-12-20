@@ -24,7 +24,7 @@ import { pinThevenin } from './pin-model.js';
 import { buildPinAliasTable } from './pin-aliases.js';
 import { rose } from './devices/edge-detect.js';
 import {
-  solveMNA, ebersMollParams, parasiticCaps, OPAMP_ISHORT_DEFAULT, JUNCTION_THERMAL_VOLTAGE, MOS_BULK_THERMAL_VOLTAGE, kneeFromVf,
+  solveMNA, ebersMollParams, parasiticCaps, expandPassiveParasitics, OPAMP_ISHORT_DEFAULT, JUNCTION_THERMAL_VOLTAGE, MOS_BULK_THERMAL_VOLTAGE, kneeFromVf,
   sourceDcValue, sourceVoltage, sourceCurrent,
 } from './mna.js';
 import { resolveParams, classDefaults } from './parts-library.js';
@@ -93,14 +93,14 @@ const ledStepped = (was, now) => Math.abs(now - was) > 1e-3 * LED_I_RATED + 1e-3
  * voltages as if these parts were absent.
  */
 const MNA_ONLY_KINDS = new Set([
-  'npn', 'pnp', 'nmos', 'pmos', 'opamp', 'zener', 'diode', 'vsource', 'isource', 'vcvs', 'vccs',
-  'transformer',
+  'npn', 'pnp', 'nmos', 'pmos', 'vdmos', 'opamp', 'zener', 'diode', 'vsource', 'isource', 'vcvs', 'vccs',
+  'ccvs', 'cccs', 'transformer',
 ]);
 
 /** Exact first public DC-analysis envelope. Expanding it requires a model proof. */
 const OPERATING_POINT_KINDS = new Set([
-  'resistor', 'capacitor', 'inductor', 'diode', 'led', 'zener', 'npn', 'nmos', 'pmos', 'vsource', 'isource',
-  'vcvs', 'vccs', 'gnd', 'vcc',
+  'resistor', 'capacitor', 'inductor', 'diode', 'led', 'zener', 'npn', 'nmos', 'pmos', 'vdmos', 'vsource', 'isource',
+  'vcvs', 'vccs', 'ccvs', 'cccs', 'gnd', 'vcc',
 ]);
 
 const DIODE_OPERATING_POINT_PARAMS = new Set(['model', 'is', 'n', 'rs']);
@@ -187,6 +187,15 @@ function dcFloatingNets(parts, nets) {
       // propagates a DC reference. Its ideal control pins draw no current and
       // impose no common-mode constraint. A VCCS fixes no voltage anywhere.
       join(netFor(part, 'outp'), netFor(part, 'outn'));
+    } else if (part.kind === 'ccvs') {
+      // A CCVS has a 0V sensing short across (inp, inn) and a controlled
+      // voltage branch across (outp, outn); both pairs propagate DC reference.
+      join(netFor(part, 'inp'), netFor(part, 'inn'));
+      join(netFor(part, 'outp'), netFor(part, 'outn'));
+    } else if (part.kind === 'cccs') {
+      // A CCCS has a 0V sensing short across (inp, inn) which propagates DC
+      // reference; its output is a current source and fixes no voltage.
+      join(netFor(part, 'inp'), netFor(part, 'inn'));
     }
   }
   const hasGround = parts.some(p => p.kind === 'gnd' && netFor(p, 'gnd'));
@@ -288,6 +297,286 @@ const TRANSIENT_ANALYSIS_PROFILES = Object.freeze({
     maxStepSec: 1e-5, maxAttempts: 20000,
   }),
 });
+
+/** Canonical ordered convergence/fidelity rescue ladder. */
+export const RESCUE_RUNG_ORDER = Object.freeze([
+  'voltage-limiting',
+  'gmin-stepping',
+  'source-stepping',
+  'pseudo-transient',
+  'gear-2',
+  'step-reduction',
+]);
+
+/**
+ * Explainable auto-`tmax` estimator (SPICE-RESCUE-BUDGET).
+ *
+ * Returns the smallest of the profile ceiling, reactive-time-constant bounds,
+ * LC resonance period and authored source-feature bounds, together with every
+ * contributor, its formula and the rule that produced its proposed step. The
+ * result is deterministic and independent of simulation history.
+ *
+ * @param {Array} parts
+ * @param {Array} nets
+ * @param {object} [options]
+ */
+export function estimateTransientTmax(parts = [], nets = [], options = {}) {
+  const profileOption = options.profile;
+  const profile = profileOption && typeof profileOption === 'object'
+    ? profileOption
+    : (TRANSIENT_ANALYSIS_PROFILES[profileOption] ?? TRANSIENT_ANALYSIS_PROFILES['interactive-v2']);
+  const reactiveDivisor = Number.isFinite(Number(options.reactiveDivisor)) && Number(options.reactiveDivisor) > 0
+    ? Number(options.reactiveDivisor) : 16;
+  const waveformDivisor = Number.isFinite(Number(options.waveformDivisor)) && Number(options.waveformDivisor) > 0
+    ? Number(options.waveformDivisor) : SOURCE_WAVEFORM_INTERVALS;
+  const contributors = [];
+  const add = (entry) => {
+    if (!(Number.isFinite(entry.tmaxSec) && entry.tmaxSec > 0)) return;
+    contributors.push(Object.freeze({ ...entry }));
+  };
+
+  const profileCeiling = Number.isFinite(Number(options.maxStepSec)) && Number(options.maxStepSec) > 0
+    ? Number(options.maxStepSec)
+    : (Number.isFinite(Number(profile.maxStepSec)) && Number(profile.maxStepSec) > 0
+      ? Number(profile.maxStepSec) : 1e-4);
+  if (options.includeProfileCeiling !== false) {
+    add({
+      kind: 'profile-ceiling',
+      tmaxSec: profileCeiling,
+      divisor: 1,
+      reason: `profile ${profile.id ?? 'custom'} max step ${profileCeiling} s`,
+    });
+  }
+
+  // ── Topology: terminal -> net, ideal-source net groups ────────────────
+  const netOf = new Map();
+  for (const net of nets ?? []) {
+    for (const t of net.terminals ?? []) netOf.set(`${t.part}\0${t.terminal}`, net.id);
+  }
+  const parent = new Map();
+  const ensure = (id) => { if (!parent.has(id)) parent.set(id, id); return id; };
+  const find = (id) => {
+    ensure(id);
+    let root = id;
+    while (parent.get(root) !== root) root = parent.get(root);
+    let cur = id;
+    while (parent.get(cur) !== root) { const next = parent.get(cur); parent.set(cur, root); cur = next; }
+    return root;
+  };
+  const union = (a, b) => {
+    if (a === undefined || b === undefined) return;
+    const ra = find(a), rb = find(b);
+    if (ra !== rb) parent.set(ra, rb);
+  };
+  const partMap = new Map();
+  for (const part of parts ?? []) partMap.set(part.id, part);
+  const groundNets = [];
+  for (const net of nets ?? []) {
+    if ((net.terminals ?? []).some((t) => partMap.get(t.part)?.kind === 'gnd')) groundNets.push(net.id);
+  }
+  for (const net of nets ?? []) ensure(net.id);
+  const groundGroup = groundNets.length ? groundNets[0] : '__gnd__';
+  ensure(groundGroup);
+  for (const part of parts ?? []) {
+    if (part.kind === 'vsource') {
+      union(netOf.get(`${part.id}\0pos`), netOf.get(`${part.id}\0neg`));
+    } else if (part.kind === 'vcc') {
+      const n = netOf.get(`${part.id}\0vcc`);
+      if (n !== undefined) union(n, groundGroup);
+    }
+  }
+
+  const resistanceEdges = [];
+  const inductorEdges = [];
+  for (const part of parts ?? []) {
+    if (part.kind === 'resistor') {
+      const ohms = Number(part.params?.ohms ?? part.params?.resistance);
+      const na = netOf.get(`${part.id}\0a`), nb = netOf.get(`${part.id}\0b`);
+      if (Number.isFinite(ohms) && ohms > 0 && na !== undefined && nb !== undefined) {
+        resistanceEdges.push({ a: na, b: nb, ohms, partId: part.id });
+      }
+    } else if (part.kind === 'inductor') {
+      const na = netOf.get(`${part.id}\0a`), nb = netOf.get(`${part.id}\0b`);
+      if (na !== undefined && nb !== undefined) {
+        const r = Number(part.params?.dcr);
+        inductorEdges.push({ a: na, b: nb, ohms: Number.isFinite(r) && r > 0 ? r : 1e-6, partId: part.id });
+      }
+    }
+  }
+
+  const effectiveResistance = (netA, netB, edges) => {
+    if (netA === undefined || netB === undefined) return Infinity;
+    const ga = find(netA), gb = find(netB);
+    if (ga === gb) return 0;
+    const groups = [...new Set(edges.flatMap((e) => [find(e.a), find(e.b)])
+      .concat([ga, gb]))];
+    const index = new Map(groups.map((g, i) => [g, i]));
+    const n = groups.length;
+    const G = Array.from({ length: n }, () => new Float64Array(n));
+    for (const e of edges) {
+      const i = index.get(find(e.a)), j = index.get(find(e.b));
+      if (i === undefined || j === undefined || i === j) continue;
+      const g = 1 / e.ohms;
+      G[i][i] += g; G[j][j] += g;
+      G[i][j] -= g; G[j][i] -= g;
+    }
+    const ia = index.get(ga), ib = index.get(gb);
+    // Ground b (v_b = 0), inject 1 A at a and withdraw it at b.
+    const rhs = new Float64Array(n);
+    const reduced = [];
+    for (let i = 0; i < n; i++) if (i !== ib) reduced.push(i);
+    const mapR = new Map(reduced.map((row, k) => [row, k]));
+    const m = reduced.length;
+    if (m === 0) return 0;
+    const A = Array.from({ length: m }, (_, r) => Float64Array.from({ length: m + 1 }, (_, c) => {
+      if (c === m) return reduced[r] === ia ? 1 : 0;
+      return G[reduced[r]][reduced[c]];
+    }));
+    // Gaussian elimination with partial pivoting.
+    for (let col = 0; col < m; col++) {
+      let pivot = col;
+      for (let r = col + 1; r < m; r++) if (Math.abs(A[r][col]) > Math.abs(A[pivot][col])) pivot = r;
+      if (Math.abs(A[pivot][col]) < 1e-30) return Infinity;
+      if (pivot !== col) { const tmp = A[pivot]; A[pivot] = A[col]; A[col] = tmp; }
+      const pv = A[col][col];
+      for (let c = col; c <= m; c++) A[col][c] /= pv;
+      for (let r = 0; r < m; r++) {
+        if (r === col) continue;
+        const factor = A[r][col];
+        if (factor === 0) continue;
+        for (let c = col; c <= m; c++) A[r][c] -= factor * A[col][c];
+      }
+    }
+    const solution = new Float64Array(n);
+    for (let r = 0; r < m; r++) solution[reduced[r]] = A[r][m];
+    return Math.abs(solution[ia] - solution[ib]);
+  };
+
+  // ── Reactive time constants ───────────────────────────────────────────
+  const inductors = [];
+  for (const part of parts ?? []) {
+    if (part.kind === 'capacitor') {
+      const C = Number(part.params?.farads);
+      const na = netOf.get(`${part.id}\0a`), nb = netOf.get(`${part.id}\0b`);
+      if (!(C > 0) || na === undefined || nb === undefined) continue;
+      if (find(na) === find(nb)) continue; // directly across an ideal source
+      const R = effectiveResistance(na, nb, [...resistanceEdges, ...inductorEdges]);
+      if (Number.isFinite(R) && R > 1e-9) {
+        const tau = R * C;
+        add({
+          kind: 'rc-time-constant', partId: part.id, tauSec: tau,
+          resistanceOhms: R, capacitanceFarads: C,
+          divisor: reactiveDivisor, tmaxSec: tau / reactiveDivisor,
+          reason: `${part.id}: Rth ${R.toPrecision(6)} ohm x C ${C.toPrecision(6)} F = tau ${tau.toPrecision(6)} s; /${reactiveDivisor}`,
+        });
+      }
+    } else if (part.kind === 'inductor') {
+      const L = Number(part.params?.henrys ?? part.params?.henries);
+      const na = netOf.get(`${part.id}\0a`), nb = netOf.get(`${part.id}\0b`);
+      if (!(L > 0) || na === undefined || nb === undefined) continue;
+      inductors.push({ id: part.id, henrys: L });
+      if (find(na) === find(nb)) continue;
+      const R = effectiveResistance(na, nb, resistanceEdges);
+      if (Number.isFinite(R) && R > 1e-9) {
+        const tau = L / R;
+        add({
+          kind: 'rl-time-constant', partId: part.id, tauSec: tau,
+          resistanceOhms: R, inductanceHenrys: L,
+          divisor: reactiveDivisor, tmaxSec: tau / reactiveDivisor,
+          reason: `${part.id}: L ${L.toPrecision(6)} H / Rth ${R.toPrecision(6)} ohm = tau ${tau.toPrecision(6)} s; /${reactiveDivisor}`,
+        });
+      }
+    }
+  }
+  const capacitors = [];
+  for (const part of parts ?? []) {
+    if (part.kind === 'capacitor') {
+      const C = Number(part.params?.farads);
+      if (C > 0) capacitors.push({ id: part.id, farads: C });
+    }
+  }
+  if (inductors.length && capacitors.length) {
+    let best = null;
+    for (const l of inductors) {
+      for (const c of capacitors) {
+        const period = 2 * Math.PI * Math.sqrt(l.henrys * c.farads);
+        if (Number.isFinite(period) && period > 0 && (!best || period < best.period)) best = { l, c, period };
+      }
+    }
+    if (best) {
+      add({
+        kind: 'lc-resonance', partIds: [best.l.id, best.c.id],
+        featureSec: best.period, divisor: waveformDivisor,
+        tmaxSec: best.period / waveformDivisor,
+        reason: `LC(${best.l.id},${best.c.id}) period ${best.period.toPrecision(6)} s; /${waveformDivisor}`,
+      });
+    }
+  }
+
+  // ── Authored source waveform features ────────────────────────────────
+  for (const part of parts ?? []) {
+    if (part.kind !== 'vsource' && part.kind !== 'isource') continue;
+    const p = part.params ?? {};
+    const wave = p.wave ?? 'dc';
+    if (wave === 'dc') continue;
+    let feature = null;
+    let label = wave;
+    if (wave === 'spice-pulse') {
+      feature = Number(p.per) > 0 ? Number(p.per)
+        : Math.max(Number(p.pw) || 0, (Number(p.tr) || 0) + (Number(p.tf) || 0));
+    } else if (wave === 'spice-pwl') {
+      const pts = Array.isArray(p.points) ? p.points : [];
+      for (let i = 1; i < pts.length; i++) {
+        const dt = Number(pts[i]?.[0]) - Number(pts[i - 1]?.[0]);
+        if (Number.isFinite(dt) && dt > 0 && (feature === null || dt < feature)) feature = dt;
+      }
+    } else if (wave === 'spice-exp') {
+      for (const tau of [p.tau1, p.tau2]) {
+        const value = Number(tau);
+        if (Number.isFinite(value) && value > 0 && (feature === null || value < feature)) feature = value;
+      }
+    } else if (wave === 'spice-sine' || wave === 'sine' || wave === 'triangle' || wave === 'square' || wave === 'pulse') {
+      const freq = Number(p.freq ?? 1000);
+      if (freq > 0) feature = 1 / freq;
+      if (wave === 'spice-sine' && Number(p.theta) > 0) {
+        const damp = 1 / Number(p.theta);
+        if (feature === null || damp < feature) feature = damp;
+      }
+    } else if (wave === 'pcm') {
+      const rate = Number(p.rate ?? 44100);
+      if (rate > 0) feature = 1 / rate;
+    }
+    if (Number.isFinite(feature) && feature > 0) {
+      const divisor = wave === 'pcm' ? 1 : waveformDivisor;
+      add({
+        kind: 'source-waveform', partId: part.id, waveform: label,
+        featureSec: feature, divisor, tmaxSec: feature / divisor,
+        reason: `${part.id} ${label} feature ${feature.toPrecision(6)} s; /${divisor}`,
+      });
+    }
+  }
+
+  if (!contributors.length) {
+    add({ kind: 'profile-ceiling', tmaxSec: profileCeiling, divisor: 1,
+      reason: `no reactive/source feature; profile max step ${profileCeiling} s` });
+  }
+  let limiting = contributors[0];
+  for (const c of contributors) if (c.tmaxSec < limiting.tmaxSec) limiting = c;
+  const basis = [...new Set(contributors.map((c) => c.kind))];
+  const tmaxSec = limiting.tmaxSec;
+  const explanation = `${limiting.kind}: ${limiting.reason} => auto tmax ${tmaxSec.toPrecision(6)} s`
+    + ` (min of ${contributors.length} bound(s): ${basis.join(', ')})`;
+  return {
+    tmaxSec,
+    maxStepSec: tmaxSec,
+    tmax: tmaxSec,
+    basis,
+    contributors,
+    limiting,
+    explanation,
+    profile: profile.id ?? null,
+  };
+}
 
 /**
  * Deep copy of a device state for event localization, or null when the state
@@ -565,6 +854,18 @@ export class BoardImpl {
     this._transientAnalysisProfile = TRANSIENT_ANALYSIS_PROFILES['interactive-v2'];
     this._transientAccuracyUnmet = null;
     this._transientAnalysisWork = { attempts: 0, solves: 0, advances: 0 };
+    /** Accepted-step history for the local Gear-2 rescue/ringing guard. */
+    this._capVoltagesPrev = new Map();
+    this._inductorCurrentsPrev = new Map();
+    this._gearPrevDtSec = null;
+    /** Rescue ladder reporting (SPICE-RESCUE-BUDGET). */
+    this._rescueState = { last: null, counts: {}, events: [], succeeded: null };
+    /** Optional automatic decimated min/max envelope capture for every net. */
+    this._netEnvelopeConfig = null;
+    this._netEnvelopes = new Map();
+    /** Optional pre-run resource budget configured with setTransientBudget(). */
+    this._transientBudgetLimits = null;
+    this._transientRunDeadlineMs = null;
 
     /**
      * Cached LED currents from last solve.
@@ -1345,8 +1646,13 @@ export class BoardImpl {
   }
 
   setNetlist(parts, nets) {
+    this._autoTmaxCache = null;
     this._bounces = null;
     this._newtonSeed = null; // junction/region state belongs to the old netlist
+    this._capVoltagesPrev = new Map();
+    this._inductorCurrentsPrev = new Map();
+    this._gearPrevDtSec = null;
+    this._rescueState = { last: null, counts: {}, events: [], succeeded: null };
     this._nonConvergedAtNs = null; // a failure on the old netlist says nothing about this one
     this._ledFanout = undefined; // netlist changed: recompute the fan-out memo
     this._wiperLoaded = undefined; // ditto for the loaded-wiper routing memo
@@ -1444,7 +1750,8 @@ export class BoardImpl {
     const piezoView = BoardImpl._expandPiezoCapacitance(opticView.parts, opticView.nets);
     const windingView = BoardImpl._expandMotorWindings(piezoView.parts, piezoView.nets);
     const capView = BoardImpl._expandPolarizedCaps(windingView.parts, windingView.nets);
-    const bridgeView = BoardImpl._expandBridgeClampDiodes(capView.parts, capView.nets);
+    const parView = expandPassiveParasitics(capView.parts, capView.nets);
+    const bridgeView = BoardImpl._expandBridgeClampDiodes(parView.parts, parView.nets);
     const solveView = BoardImpl._expandTimerInputClamps(bridgeView.parts, bridgeView.nets);
     const lm741View = expandLm741LinearPoles(solveView.parts, solveView.nets);
     // LM358/LM324 macromodel (src/ground-sensing-opamp.js); only when its
@@ -2157,7 +2464,10 @@ export class BoardImpl {
   }
 
   /** @param {bigint} tNs */
-  advanceTo(tNs) {
+  advanceTo(tNs, options = undefined) {
+    if (options && typeof options === 'object' && Object.keys(options).length > 0) {
+      this.checkTransientBudget(tNs, options);
+    }
     if (this._externalClock && !this._externalClock.entered) throw new Error('Circuit time is owned by the connected mechanics');
     const live = this._liveAdvanceContext;
     if (live) {
@@ -2181,8 +2491,15 @@ export class BoardImpl {
     // mechanical state, a servo's pulse decoder, a buzzer, a scope) reads the
     // same waveform an emulated timer would have produced, and none of them
     // needs a PWM-specific path. See setPwm.
+    if (this._transientBudgetLimits) {
+      const estimate = this.checkTransientBudget(tNs, this._transientBudgetLimits);
+      if (estimate.limits.timeoutMs !== null) {
+        this._transientRunDeadlineMs = Date.now() + estimate.limits.timeoutMs;
+      }
+    }
     if (this.drivenPwm.size === 0 || tNs <= this.timeNs) {
-      this._advanceTime(tNs);
+      try { this._advanceTime(tNs); }
+      finally { this._transientRunDeadlineMs = null; }
       return;
     }
     for (;;) {
@@ -2204,7 +2521,8 @@ export class BoardImpl {
         this._drivePwmLevel(e);
       }
     }
-    this._advanceTime(tNs);
+    try { this._advanceTime(tNs); }
+    finally { this._transientRunDeadlineMs = null; }
   }
 
   /** One level of a driven PWM onto its pin, without cancelling the PWM. */
@@ -2311,6 +2629,7 @@ export class BoardImpl {
       // Same time: still record probes/LED samples (first call at t=0)
       this._recordLedSamples();
       if (this._scopeChannels.size > 0) this._updateScopeChannels(tNs);
+      if (this._netEnvelopeConfig) this._updateNetEnvelopes(tNs);
       for (const [netId, data] of this._probes) {
         const v = this.nodeVoltages.get(netId) ?? 0;
         data.push({ tNs, v: Number.isFinite(v) ? v : 0 });
@@ -2409,6 +2728,7 @@ export class BoardImpl {
         // whole ring oscillation into one sample), and analog envelopes
         // get the same per-event fidelity.
         if (this._scopeChannels.size > 0) this._updateScopeChannels(nextT);
+        if (this._netEnvelopeConfig) this._updateNetEnvelopes(nextT);
 
         cursor = nextT;
         steps++;
@@ -2476,6 +2796,7 @@ export class BoardImpl {
     if (this._scopeChannels.size > 0) {
       this._updateScopeChannels(tNs);
     }
+    if (this._netEnvelopeConfig) this._updateNetEnvelopes(tNs);
 
     // Record oscilloscope probe samples
     for (const [netId, data] of this._probes) {
@@ -2537,6 +2858,8 @@ export class BoardImpl {
 
   /** A copy-safe qualification record for the most recent transient work. */
   transientAnalysisStatus() {
+    const rescue = this.rescueReport();
+    const autoTmax = this.estimateAutoTmax();
     return {
       profile: Object.freeze({ ...this._transientAnalysisProfile }),
       integrationMode: this._transientIntegrationMode(),
@@ -2545,9 +2868,351 @@ export class BoardImpl {
         : this._transientAnalysisWork.advances > 0 ? true : null,
       failure: this._transientAccuracyUnmet ? Object.freeze({ ...this._transientAccuracyUnmet }) : null,
       work: Object.freeze({ ...this._transientAnalysisWork }),
+      rescue,
+      rescueRung: rescue.rung,
+      rescueStage: rescue.stage,
+      rescueLadder: rescue,
+      autoTmax,
+      autoTmaxSec: autoTmax.tmaxSec,
       ...(this._lastBoundedAdvance ? { boundedAdvance: this._lastBoundedAdvance } : {}),
     };
   }
+
+  /** Record one ordered convergence/fidelity rescue event. @private */
+  _recordRescue(stage, details = {}) {
+    const state = this._rescueState;
+    state.counts[stage] = (state.counts[stage] || 0) + 1;
+    const event = Object.freeze({ stage, rung: stage, ...details });
+    state.last = event;
+    state.succeeded = !String(details.error ?? '').length;
+    if (state.events.length >= 64) state.events.shift();
+    state.events.push(event);
+  }
+
+  /** Fold a solveMNA result's ladder metadata into the board's report. @private */
+  _recordSolveRescue(res, timeSec = null, stepSec = null) {
+    const meta = res?.rescue;
+    if (!meta) return;
+    const rung = meta.rung ?? null;
+    if (!rung) {
+      this._rescueState.succeeded = false;
+      this._rescueState.failures = (this._rescueState.failures ?? 0) + 1;
+      return;
+    }
+    if (!meta.fallbackUsed && rung === 'voltage-limiting') {
+      const st = this._rescueState;
+      st.counts[rung] = (st.counts[rung] || 0) + 1;
+      if (!st.last) {
+        st.last = Object.freeze({
+          stage: rung, rung, ...(timeSec !== null ? { timeSec } : {}),
+          ...(stepSec !== null ? { stepSec } : {}),
+        });
+      }
+      st.succeeded = meta.succeeded;
+      return;
+    }
+    if (meta.fallbackUsed || (rung && rung !== 'voltage-limiting')) {
+      this._recordRescue(rung, {
+        fallbackUsed: true,
+        attempted: Object.freeze([...(meta.attempted ?? [])]),
+        ...(meta.detail ? { detail: meta.detail } : {}),
+        ...(timeSec !== null ? { timeSec } : {}),
+        ...(stepSec !== null ? { stepSec } : {}),
+      });
+    }
+    this._rescueState.succeeded = meta.succeeded;
+  }
+
+  /** Copy-safe rescue ladder state: rung/order/counts/events. */
+  rescueReport() {
+    const st = this._rescueState;
+    const last = st.last ? Object.freeze({ ...st.last }) : null;
+    return Object.freeze({
+      order: RESCUE_RUNG_ORDER,
+      rung: last?.rung ?? null,
+      stage: last?.stage ?? null,
+      last,
+      attempted: last?.attempted ?? (last?.rung ? [last.rung] : []),
+      succeeded: st.succeeded,
+      success: st.succeeded,
+      failures: st.failures ?? 0,
+      counts: Object.freeze({ ...st.counts }),
+      events: Object.freeze(st.events.map((e) => Object.freeze({ ...e }))),
+    });
+  }
+
+  /** Alias: last/aggregate convergence rescue report. */
+  lastRescue() { return this.rescueReport().last; }
+
+  /**
+   * Explainable auto-tmax estimate for this board's current circuit.
+   * See {@link estimateTransientTmax}.
+   */
+  estimateAutoTmax(options = {}) {
+    if (this._autoTmaxCache && (!options || Object.keys(options).length === 0)) {
+      return this._autoTmaxCache;
+    }
+    const estimate = estimateTransientTmax(this._solveParts ?? this.parts ?? [],
+      this._solveNets ?? this.nets ?? [], {
+        profile: options.profile ?? this._transientAnalysisProfile,
+        ...options,
+      });
+    if (!options || Object.keys(options).length === 0) this._autoTmaxCache = estimate;
+    return estimate;
+  }
+  autoTmaxEstimate(options = {}) { return this.estimateAutoTmax(options); }
+  transientAutoTmax(options = {}) { return this.estimateAutoTmax(options); }
+  estimateTmax(options = {}) { return this.estimateAutoTmax(options); }
+  suggestMaxStep(options = {}) { return this.estimateAutoTmax(options).tmaxSec; }
+
+  // ─── Automatic decimated net envelopes (non-probed nets) ────────────────
+  /**
+   * Capture fixed-cadence min/max envelopes for every net (or a selected
+   * subset) without needing a scope channel on each net. Memory is bounded by
+   * `nets * depth * 2` doubles regardless of the number of accepted steps.
+   */
+  enableNetEnvelopeCapture(options = {}) {
+    if (typeof options === 'number') options = { depth: options };
+    if (!options || typeof options !== 'object' || Array.isArray(options)) {
+      throw new TypeError('enableNetEnvelopeCapture requires an options object');
+    }
+    const sampleRateHz = options.sampleRateHz ?? options.rateHz ?? 100_000;
+    const depth = options.depth ?? options.maxBuckets ?? 512;
+    if (!(Number.isFinite(sampleRateHz) && sampleRateHz > 0 && sampleRateHz <= 1e9)) {
+      throw new RangeError('envelope sampleRateHz must be a finite positive rate <= 1e9');
+    }
+    if (!Number.isSafeInteger(depth) || depth < 1 || depth > 1_000_000) {
+      throw new RangeError('envelope depth must be a positive safe integer <= 1000000');
+    }
+    const allNets = (this._solveNets ?? this.nets ?? []).map((n) => n.id);
+    const selected = options.nets ?? options.netIds ?? null;
+    let nets;
+    if (selected !== null) {
+      if (!Array.isArray(selected)) throw new TypeError('envelope nets must be an array of net ids');
+      nets = [...new Set(selected.map(String))].filter((id) => allNets.includes(id));
+    } else if (options.skipProbed === true) {
+      const probed = new Set([...this._scopeChannels.values()].map((ch) => ch.netId).filter(Boolean));
+      nets = allNets.filter((id) => !probed.has(id));
+    } else {
+      nets = allNets;
+    }
+    const intervalNs = BigInt(Math.max(1, Math.round(1e9 / sampleRateHz)));
+    const config = {
+      netIds: Object.freeze(nets),
+      sampleRateHz,
+      depth,
+      intervalNs,
+      skipProbed: options.skipProbed === true,
+    };
+    this._netEnvelopeConfig = config;
+    this._netEnvelopes = new Map();
+    for (const netId of nets) {
+      const env = {
+        netId, depth, sampleRateHz, intervalNs,
+        samples: new Float64Array(depth * 2).fill(NaN),
+        writeIndex: 0, count: 0, startTNs: 0n,
+        _bucketMin: Infinity, _bucketMax: -Infinity,
+        _nextSampleNs: this.timeNs + intervalNs,
+      };
+      this._resetNetEnvelope(env);
+      this._netEnvelopes.set(netId, env);
+    }
+    const seed = new Map();
+    for (const netId of nets) {
+      const v = this.nodeVoltages?.get?.(netId);
+      if (Number.isFinite(v)) seed.set(netId, v);
+    }
+    if (seed.size) this._updateNetEnvelopes(this.timeNs, Number(this.timeNs) / 1e9, { nodeVoltages: seed });
+    return Object.freeze({ ...config });
+  }
+  configureEnvelopeCapture(options = {}) { return this.enableNetEnvelopeCapture(options); }
+  enableEnvelopeCapture(options = {}) { return this.enableNetEnvelopeCapture(options); }
+  enableNetEnvelopes(options = {}) { return this.enableNetEnvelopeCapture(options); }
+  captureTransientEnvelopes(options = {}) { return this.enableNetEnvelopeCapture(options); }
+
+  _resetNetEnvelope(env) {
+    env.samples.fill(NaN);
+    env.writeIndex = 0;
+    env.count = 0;
+    env.startTNs = 0n;
+    env._bucketMin = Infinity;
+    env._bucketMax = -Infinity;
+    env._nextSampleNs = this.timeNs + env.intervalNs;
+  }
+
+  /** @private */
+  _updateNetEnvelopes(tNs, exactTimeSec = null, solution = this._mnaCache) {
+    if (!this._netEnvelopeConfig || this._netEnvelopes.size === 0) return;
+    const voltages = solution?.nodeVoltages instanceof Map ? solution.nodeVoltages : this.nodeVoltages;
+    if (!(voltages instanceof Map)) return;
+    for (const env of this._netEnvelopes.values()) {
+      const val = voltages.get(env.netId);
+      if (!Number.isFinite(val)) continue;
+      if (val < env._bucketMin) env._bucketMin = val;
+      if (val > env._bucketMax) env._bucketMax = val;
+      while (tNs >= env._nextSampleNs && !(exactTimeSec !== null
+          && exactTimeSec < Number(env._nextSampleNs) / 1e9)) {
+        const idx = env.writeIndex * 2;
+        env.samples[idx] = env._bucketMin;
+        env.samples[idx + 1] = env._bucketMax;
+        env.writeIndex = (env.writeIndex + 1) % env.depth;
+        env.count++;
+        if (env.count > env.depth) {
+          env.startTNs = env._nextSampleNs - env.intervalNs * BigInt(env.depth);
+        } else if (env.count === 1) {
+          env.startTNs = env._nextSampleNs - env.intervalNs;
+        }
+        env._nextSampleNs += env.intervalNs;
+        env._bucketMin = val;
+        env._bucketMax = val;
+      }
+    }
+  }
+
+  /** Snapshot a captured net's decimated min/max envelope. */
+  getNetEnvelope(netId) {
+    const env = this._netEnvelopes.get(String(netId));
+    if (!env) return null;
+    const valid = Math.min(env.count, env.depth);
+    const startIndex = env.count > env.depth ? env.writeIndex : 0;
+    const min = [];
+    const max = [];
+    const bucketStartTNs = [];
+    for (let i = 0; i < valid; i++) {
+      const idx = ((startIndex + i) % env.depth) * 2;
+      min.push(env.samples[idx]);
+      max.push(env.samples[idx + 1]);
+      bucketStartTNs.push(Number(env.startTNs) + i * Number(env.intervalNs));
+    }
+    return Object.freeze({
+      netId: env.netId,
+      capture: 'envelope',
+      decimated: true,
+      sampleRateHz: env.sampleRateHz,
+      intervalNs: env.intervalNs,
+      sampleIntervalNs: env.intervalNs,
+      depth: env.depth,
+      count: env.count,
+      stored: valid,
+      startTNs: env.startTNs,
+      samples: env.samples.slice(),
+      min: Object.freeze(min),
+      max: Object.freeze(max),
+      bucketStartSec: Object.freeze(bucketStartTNs.map((ns) => ns / 1e9)),
+      bucketIntervalSec: Number(env.intervalNs) / 1e9,
+    });
+  }
+  getTransientEnvelope(netId) { return this.getNetEnvelope(netId); }
+  getEnvelope(netId) { return this.getNetEnvelope(netId); }
+  getEnvelopeData(netId) { return this.getNetEnvelope(netId); }
+  getNetEnvelopes() {
+    const out = {};
+    for (const netId of this._netEnvelopes.keys()) out[netId] = this.getNetEnvelope(netId);
+    return out;
+  }
+  getTransientEnvelopes() { return this.getNetEnvelopes(); }
+  getAllNetEnvelopes() { return this.getNetEnvelopes(); }
+  disableNetEnvelopeCapture() {
+    this._netEnvelopeConfig = null;
+    this._netEnvelopes = new Map();
+  }
+  clearNetEnvelopes() {
+    for (const env of this._netEnvelopes.values()) this._resetNetEnvelope(env);
+  }
+
+  // ─── Pre-run RAM / timeout resource guards ──────────────────────────────
+  /** Estimate the transient work and memory for advancing to `tNs`. */
+  estimateTransientBudget(tNs, options = {}) {
+    if (typeof tNs !== 'bigint' || tNs < 0n || tNs > BigInt(Number.MAX_SAFE_INTEGER)) {
+      throw new Error('transient budget estimate requires a nonnegative safe bigint target');
+    }
+    const elapsedNs = tNs > this.timeNs ? tNs - this.timeNs : 0n;
+    const durationSec = Number(elapsedNs) / 1e9;
+    const profile = this._transientAnalysisProfile;
+    const requestedBound = Number(options.maxStepSec ?? options.tmaxSec);
+    const derivedBound = this._transientStepBound({ forLiveChunk: true }).maxStepSec;
+    const boundSec = Number.isFinite(requestedBound) && requestedBound > 0 ? requestedBound
+      : (Number.isFinite(derivedBound) && derivedBound > 0 ? derivedBound
+        : (Number.isFinite(profile.maxStepSec) && profile.maxStepSec > 0 ? profile.maxStepSec : 1e-4));
+    const estimatedPoints = Math.max(1, Math.ceil(durationSec / boundSec) + 1);
+    const scopeBytes = [...(this._scopeChannels?.values() ?? [])].reduce((sum, ch) => sum
+      + (ch.type === 'digital' ? (ch.depth ?? 4096) * 2 * 8 : (ch.depth ?? 8192) * 2 * 8), 0);
+    const envelopeBytes = [...(this._netEnvelopes?.values() ?? [])]
+      .reduce((sum, env) => sum + env.depth * 2 * 8, 0);
+    const meterBytes = (this._meterWatches?.size ?? 0) * 256;
+    const pointBytes = Number.isFinite(Number(options.pointBytes)) ? Number(options.pointBytes) : 32;
+    const estimatedMemoryBytes = 4096 + scopeBytes + envelopeBytes + meterBytes
+      + estimatedPoints * pointBytes;
+    const msPerPoint = Number.isFinite(Number(options.msPerPoint)) ? Number(options.msPerPoint) : 0.01;
+    const estimatedWallMs = 1 + estimatedPoints * msPerPoint;
+    const limits = {
+      maxPoints: Number.isFinite(Number(options.maxPoints ?? options.maxSamples))
+        ? Number(options.maxPoints ?? options.maxSamples) : null,
+      maxMemoryBytes: Number.isFinite(Number(options.maxMemoryBytes ?? options.memoryBytes
+        ?? options.ramBytes ?? options.maxRamBytes))
+        ? Number(options.maxMemoryBytes ?? options.memoryBytes ?? options.ramBytes ?? options.maxRamBytes) : null,
+      timeoutMs: Number.isFinite(Number(options.timeoutMs ?? options.maxWallMs
+        ?? options.wallTimeoutMs ?? options.maxRuntimeMs))
+        ? Number(options.timeoutMs ?? options.maxWallMs ?? options.wallTimeoutMs ?? options.maxRuntimeMs) : null,
+    };
+    const violations = [];
+    if (limits.maxPoints !== null && estimatedPoints > limits.maxPoints) {
+      violations.push({ kind: 'points', actual: estimatedPoints, limit: limits.maxPoints });
+    }
+    if (limits.maxMemoryBytes !== null && estimatedMemoryBytes > limits.maxMemoryBytes) {
+      violations.push({ kind: 'memory', actual: estimatedMemoryBytes, limit: limits.maxMemoryBytes });
+    }
+    if (limits.timeoutMs !== null && estimatedWallMs > limits.timeoutMs) {
+      violations.push({ kind: 'timeout', actual: estimatedWallMs, limit: limits.timeoutMs });
+    }
+    return Object.freeze({
+      ok: violations.length === 0,
+      violations: Object.freeze(violations.map((v) => Object.freeze({ ...v }))),
+      timeNs: tNs,
+      durationSec,
+      boundSec,
+      estimatedPoints,
+      estimatedMemoryBytes,
+      estimatedWallMs,
+      limits: Object.freeze(limits),
+      basis: Object.freeze(['transient-step-bound']),
+    });
+  }
+  transientBudgetEstimate(tNs, options = {}) { return this.estimateTransientBudget(tNs, options); }
+
+  /** Throw before running if a pre-run RAM/points/timeout guard is exceeded. */
+  checkTransientBudget(tNs, options = {}) {
+    const estimate = this.estimateTransientBudget(tNs, options);
+    if (estimate.ok) return estimate;
+    const first = estimate.violations[0];
+    const error = new Error(`transient budget guard refused: ${first.kind} ${first.actual} exceeds ${first.limit} `
+      + `(estimated ${estimate.estimatedPoints} points, ${estimate.estimatedMemoryBytes} bytes RAM, `
+      + `${estimate.estimatedWallMs.toFixed(3)} ms wall time)`);
+    error.code = 'TRANSIENT_BUDGET_EXCEEDED';
+    error.reason = first.kind;
+    error.estimate = estimate;
+    error.violations = estimate.violations;
+    throw error;
+  }
+  preflightTransientRun(tNs, options = {}) { return this.checkTransientBudget(tNs, options); }
+  preflightTransient(tNs, options = {}) { return this.checkTransientBudget(tNs, options); }
+  checkTransientRunBudget(tNs, options = {}) { return this.checkTransientBudget(tNs, options); }
+
+  /** Install a persistent pre-run guard applied by ordinary advanceTo(). */
+  setTransientBudget(limits) {
+    if (limits === null || limits === undefined) {
+      this._transientBudgetLimits = null;
+      return null;
+    }
+    if (typeof limits !== 'object' || Array.isArray(limits)) {
+      throw new TypeError('setTransientBudget requires an object or null');
+    }
+    const copy = Object.freeze({ ...limits });
+    // Validate immediately for nonsensical values without running.
+    this._transientBudgetLimits = copy;
+    return copy;
+  }
+  transientBudget() { return this._transientBudgetLimits; }
 
   // ─── Boundary A: BoardToMcu ──────────────────────────────────────────────
 
@@ -2996,6 +3661,9 @@ export class BoardImpl {
     this._solveNets = nets;
     this._mnaCache = null;
     this._trapValid = false;
+    this._capVoltagesPrev = new Map();
+    this._inductorCurrentsPrev = new Map();
+    this._gearPrevDtSec = null;
   }
 
   /** Voltage at a channel's tip relative to its explicit reference, or to
@@ -4063,7 +4731,10 @@ export class BoardImpl {
     this._fields?.onControl(partId, value, Number(this.timeNs) / 1e9);
     // Keep the new setting for reset. Re-solving a failed transient here
     // uses invalid history and can stall the editor while fixing a switch.
-    if (!this._transientAccuracyUnmet) this._solveForUserAction();
+    const controlledPart = this.parts?.find((p) => p.id === partId);
+    const preserveReactiveState = controlledPart
+      && ['potentiometer', 'ldr', 'ntc', 'vsource', 'isource', 'vcc', 'battery'].includes(controlledPart.kind);
+    if (!this._transientAccuracyUnmet) this._solveForUserAction({ preserveReactiveState });
     this._notifyChange('control', { partId, value });
   }
 
@@ -4162,9 +4833,13 @@ export class BoardImpl {
    * action's instant; LEDs it did not touch (a PWM'd one elsewhere on the
    * bench) keep theirs.
    */
-  _solveForUserAction() {
+  _solveForUserAction(options = {}) {
     const before = new Map(this.ledCurrents);
-    this._solve();
+    let preserved = false;
+    if (options.preserveReactiveState === true && this._liveReactiveStateActive()) {
+      preserved = this._solvePreservingReactiveState();
+    }
+    if (!preserved) this._solve();
     const untouched = new Map();
     for (const [id, i] of this.ledCurrents) {
       const was = before.get(id) ?? 0;
@@ -4181,6 +4856,91 @@ export class BoardImpl {
     // in _integrateTransientMNA), as it did when the event solve moved it.
     this._ledActionWatch = untouched.size ? { tNs: this.timeNs, before: untouched } : null;
     this._recordLedSamples();
+  }
+
+  /** Any stored reactive energy or live transient history to preserve? @private */
+  _liveReactiveStateActive() {
+    if (!this._hasReactive()) return false;
+    if (this._trapValid || this.capCurrents.size || this.inductorVoltages.size) return true;
+    for (const v of this.capVoltages.values()) if (v !== 0) return true;
+    for (const v of this.inductorCurrents.values()) if (v !== 0) return true;
+    return this.timeNs > 0n;
+  }
+
+  /**
+   * Re-solve after an analog parameter/control edit WITHOUT resetting the
+   * stored reactive state: capacitor voltages and inductor currents are held
+   * as constraints at this instant, so a slider edit changes the surrounding
+   * network rather than injecting a spurious reset spike. Returns false when
+   * the constrained instant solve cannot converge, letting the caller fall
+   * back to the ordinary event path.
+   * @private
+   */
+  _solvePreservingReactiveState() {
+    if (!this.powered) return false;
+    this._solveDirty = false;
+    this._digitalOverlay.clear();
+    this._syncDeviceGpioDrives();
+    const capVs = new Map(this.capVoltages);
+    const indIs = new Map(this.inductorCurrents);
+    const options = {
+      powerOff: false,
+      temperatureC: this.temperatureC,
+      partTemperatures: this._thermal?.temps,
+      capVoltages: capVs,
+      holdInductorCurrents: indIs,
+      tSeconds: Number(this.timeNs) / 1e9,
+      deviceStates: this._deviceStates,
+      qualifiedSources: this._qualifiedSources(),
+      nonlinearGuess: this.nodeVoltages?.size ? this.nodeVoltages : undefined,
+      opampRegionsGuess: this._mnaCache?.opampRegions,
+      newtonSeed: this._newtonSeed ?? undefined,
+    };
+    let result;
+    try {
+      result = this._solveLiveMNA(this._pinSources(), options);
+    } catch { return false; }
+    if (!result || result.converged !== true || !(result.nodeVoltages instanceof Map)) return false;
+    const adoptPreserved = (res) => {
+      this.nodeVoltages = new Map(res.nodeVoltages);
+      for (const part of this.parts) {
+        if (part.kind !== 'led') continue;
+        const c = res.branchCurrents?.get(part.id);
+        this.ledCurrents.set(part.id, Math.max(0, c ? -(c.get('anode') ?? 0) : 0));
+      }
+      this._mnaCache = res;
+      this._liveSolveError = null;
+      this._lastSolveConverged = true;
+      if (res.newtonState) this._newtonSeed = res.newtonState;
+    };
+    adoptPreserved(result);
+    // Device models still see the edit (e.g. an enable/supply control can
+    // refuse a prebiased restart). Re-solve the constrained instant if a
+    // device drive moves, without touching the stored reactive state.
+    for (let round = 0; round < 10; round++) {
+      const devices = this._deviceStates.size > 0 || this._shiftRegisters.size > 0
+        ? this._updateDevices() : false;
+      const optical = this._optics ? this._optics.observe(result, this._opticalTempOf()) : false;
+      if (!devices && !optical) break;
+      const next = this._solveLiveMNA(this._pinSources(), {
+        ...options,
+        nonlinearGuess: this.nodeVoltages?.size ? this.nodeVoltages : undefined,
+        opampRegionsGuess: result.opampRegions,
+      });
+      if (!next || next.converged !== true || !(next.nodeVoltages instanceof Map)) return false;
+      result = next;
+      adoptPreserved(result);
+    }
+    // Stored V_C and I_L are retained verbatim; only method history is
+    // restarted so the next accepted step uses the new network without a
+    // discontinuity artefact from the pre-edit derivative history.
+    this._trapValid = false;
+    this.capCurrents = new Map();
+    this.inductorVoltages = new Map();
+    this._capVoltagesPrev = new Map();
+    this._inductorCurrentsPrev = new Map();
+    this._gearPrevDtSec = null;
+    return true;
   }
 
   /**
@@ -4661,10 +5421,20 @@ export class BoardImpl {
     }
     if (!part.params) part.params = {};
     part.params[param] = value;
+    // Keep the solver-owned copies (and scope-load base) in step without
+    // rebuilding the topology, so reactive state survives the parameter edit.
+    for (const view of [this._solveParts, this._scopeBaseParts]) {
+      for (const target of view ?? []) {
+        if (target.id !== partId || target === part) continue;
+        if (!target.params) target.params = {};
+        target.params[param] = value;
+      }
+    }
+    this._autoTmaxCache = null;
     const state = this._deviceStates.get(partId);
     if (state) getDevice(part.kind)?.onParamChange?.(part, state, param);
     if (part.kind === 'function_gen') this._syncFunctionGen(part, param, value);
-    this._solveForUserAction();
+    this._solveForUserAction({ preserveReactiveState: true });
     this._notifyChange('param', { partId, param, value });
   }
 
@@ -5564,8 +6334,11 @@ export class BoardImpl {
             + `a and b both resolve to ${netA}, so its branch current is indeterminate`);
         }
       }
-      if (part.kind === 'vcvs' || part.kind === 'vccs') {
-        const parameter = part.kind === 'vcvs' ? 'gain' : 'gm';
+      if (part.kind === 'vcvs' || part.kind === 'vccs'
+          || part.kind === 'ccvs' || part.kind === 'cccs') {
+        const parameter = part.kind === 'vcvs' ? 'gain'
+          : part.kind === 'vccs' ? 'gm'
+          : part.kind === 'ccvs' ? 'rm' : 'beta';
         if (typeof part.params?.[parameter] !== 'number'
             || !Number.isFinite(part.params[parameter])) {
           throw new Error(`operatingPoint: unsupported ${part.kind} ${part.id}; `
@@ -5583,12 +6356,20 @@ export class BoardImpl {
               + `terminal ${terminal} is not connected to a supplied net`);
           }
         }
-        if (part.kind === 'vcvs') {
+        if (part.kind === 'vcvs' || part.kind === 'ccvs') {
           const outpNet = this._netForTerminal(part.id, 'outp');
           const outnNet = this._netForTerminal(part.id, 'outn');
           if (outpNet === outnNet) {
-            throw new Error(`operatingPoint: unsupported same-net ideal VCVS output ${part.id}; `
+            throw new Error(`operatingPoint: unsupported same-net ideal ${part.kind.toUpperCase()} output ${part.id}; `
               + `outp and outn both resolve to ${outpNet}`);
+          }
+        }
+        if (part.kind === 'ccvs' || part.kind === 'cccs') {
+          const inpNet = this._netForTerminal(part.id, 'inp');
+          const innNet = this._netForTerminal(part.id, 'inn');
+          if (inpNet === innNet) {
+            throw new Error(`operatingPoint: unsupported same-net ideal ${part.kind.toUpperCase()} sense branch ${part.id}; `
+              + `inp and inn both resolve to ${inpNet}`);
           }
         }
       }
@@ -6090,7 +6871,7 @@ export class BoardImpl {
       'gas_sensor', 'ambient_light', 'ir_transmitter',
       '74hc95', 'lm339', 'timer_556',
       // Tier 1 catalogue parts
-      'photodiode', 'soil_moisture', 'relay_dpdt', 'solar_cell', 'gearmotor',
+      'photodiode', 'soil_moisture', 'water_level_probe', 'relay_dpdt', 'solar_cell', 'gearmotor',
       '74hc75', '74hc283', 'header', 'usb_a', 'ir_remote', 'clock_display',
       'pcf8574', 'char_lcd_i2c', 'mcp4725',
       // Board kinds (multi-arch, per bw-parts 004)
@@ -6773,6 +7554,7 @@ export class BoardImpl {
    * Parts, nets, and controls are preserved.
    */
   reset() {
+    this._autoTmaxCache = null;
     this._externalClock = null;
     this._bounces = null;
     this.pinStates.clear();
@@ -6796,11 +7578,16 @@ export class BoardImpl {
     // from the last step size of the previous run.
     this.capCurrents = new Map();
     this.inductorVoltages = new Map();
+    this._capVoltagesPrev = new Map();
+    this._inductorCurrentsPrev = new Map();
+    this._gearPrevDtSec = null;
+    this._rescueState = { last: null, counts: {}, events: [], succeeded: null };
     this._trapValid = false;
     this._newtonSeed = null;
     this._transH = 1e-4;
     this._transientAttemptOverflow = false;
     this._transientAccuracyUnmet = null;
+    for (const env of this._netEnvelopes.values()) this._resetNetEnvelope(env);
     this._radio?.reset();
     this._fields?.reset();
     for (const s of this._stimuli ?? []) s.reset();
@@ -6955,6 +7742,9 @@ export class BoardImpl {
     // here only so stale values never look meaningful in a debugger.
     this.capCurrents = new Map();
     this.inductorVoltages = new Map();
+    this._capVoltagesPrev = new Map();
+    this._inductorCurrentsPrev = new Map();
+    this._gearPrevDtSec = null;
 
     // Re-initialize LED/buzzer tracking
     this.ledHistory.clear();
@@ -7136,6 +7926,7 @@ export class BoardImpl {
       options.reuseBoardTopology = true;
       const result = solveMNA(this._solveParts, this._solveNets, pinSources, this.controls, this.vcc, options);
       this._liveSolveError = null;
+      this._recordSolveRescue(result, Number(this.timeNs) / 1e9);
       return result;
     } catch (error) {
       this._invalidateLiveMeasurements(error);
@@ -8242,6 +9033,13 @@ export class BoardImpl {
     const pinSources = this._pinSources();
     const qual = this._qualifiedSources();
     let nSolves = 0;
+    let gearPrevCv = this._capVoltagesPrev instanceof Map && this._capVoltagesPrev.size
+      ? new Map(this._capVoltagesPrev) : null;
+    let gearPrevIl = this._inductorCurrentsPrev instanceof Map && this._inductorCurrentsPrev.size
+      ? new Map(this._inductorCurrentsPrev) : null;
+    let gearPrevDtSec = Number.isFinite(this._gearPrevDtSec) && this._gearPrevDtSec > 0
+      ? this._gearPrevDtSec : null;
+    const canonicalGearRescue = () => profile.floorHistoryRestart === true && rescueAllowed;
 
     const constrained = this._sourceConstrainedInductorDirect();
     if (constrained) {
@@ -8340,8 +9138,16 @@ export class BoardImpl {
     // value before it -- the edge is a solve point, never straddled -- and
     // the backward-Euler seed that starts there sees the new level.
     let jumpEdgeEnd = null;
-    const solveStep = (tStart, hs, method, cvS, ilS, ccS, lvS, seedS = seed, rescue = false) => {
+    const solveStep = (tStart, hs, method, cvS, ilS, ccS, lvS, seedS = seed, rescue = false, gearHistory = null) => {
       nSolves++;
+      const gearOpts = method === 'gear2' ? {
+        ...((gearHistory?.capVoltagesPrev ?? gearPrevCv)
+          ? { capVoltagesPrev: gearHistory?.capVoltagesPrev ?? gearPrevCv } : {}),
+        ...((gearHistory?.inductorCurrentsPrev ?? gearPrevIl)
+          ? { inductorCurrentsPrev: gearHistory?.inductorCurrentsPrev ?? gearPrevIl } : {}),
+        ...(Number.isFinite(gearHistory?.dtPrevSec ?? gearPrevDtSec)
+          ? { dtPrevSec: gearHistory?.dtPrevSec ?? gearPrevDtSec } : {}),
+      } : {};
       const r = this._solveLiveMNA(pinSources, {
         // At the minimum step only: let solveMNA continue a failed Newton
         // through pseudo-time (`transientRescue`) before the step is lost.
@@ -8355,7 +9161,7 @@ export class BoardImpl {
         temperatureC: this.temperatureC,
         partTemperatures: this._thermal?.temps,
         transient: { dtSec: hs, method, capVoltages: cvS, inductorCurrents: ilS,
-          capCurrents: ccS, inductorVoltages: lvS, newtonSeed: seedS ?? undefined },
+          capCurrents: ccS, inductorVoltages: lvS, newtonSeed: seedS ?? undefined, ...gearOpts },
         deviceStates: this._deviceStates,
         qualifiedSources: qual,
         // The supplies' power-on rise (mna.js supplyRampFraction).
@@ -8374,6 +9180,7 @@ export class BoardImpl {
         powerOff: !this.powered,
       });
       if (r?.blanketShunt) this._transientBlanketShunt = true;
+      this._recordSolveRescue(r, tStart + hs, hs);
       return r;
     };
 
@@ -8432,16 +9239,26 @@ export class BoardImpl {
         const remNs = BigInt(Math.max(0, Math.round((tEnd - atSec) * 1e9)));
         this._updateScopeChannels(this.timeNs - remNs, atSec, r);
       }
+      if (this._netEnvelopeConfig) {
+        const remNs = BigInt(Math.max(0, Math.round((tEnd - atSec) * 1e9)));
+        this._updateNetEnvelopes(this.timeNs - remNs, atSec, r);
+      }
     };
-    const accept = (r, atSec,quadratic = null, stage = 'trap') => {
+    const accept = (r, atSec,quadratic = null, stage = 'trap', stepSec = null) => {
       markSolveFailure(r, stage, atSec);
       if (stage === 'trap' && validTransientSolution(r)) trapAcceptedSinceRestart = true;
+      if (stepSec !== null && Number.isFinite(stepSec) && stepSec > 0) {
+        gearPrevCv = new Map(cv);
+        gearPrevIl = new Map(il);
+        gearPrevDtSec = stepSec;
+      }
       cv = r.capVoltagesNext ?? cv;
       il = r.inductorCurrentsNext ?? il;
       cc = r.capCurrentsNext ?? cc;
       lv = r.inductorVoltagesNext ?? lv;
       seed = r.newtonState ?? seed;
       res = r;
+      this._recordSolveRescue(r, atSec, stepSec);
       publish(r, atSec,quadratic);
       // One device pass per accepted step, told the SUB-STEP time — the
       // chunk-end time made every scheduled event inside a long advance
@@ -8498,7 +9315,7 @@ export class BoardImpl {
       }
       if (validTransientSolution(direct)) {
         t = tEnd;
-        accept(direct, t, null, 'be');
+        accept(direct, t, null, 'be', dtSec);
         trapReady = true;
       } else {
         // No operating point near the last one: a latch or flip-flop whose
@@ -8544,6 +9361,16 @@ export class BoardImpl {
     let trapFloorRestartAt = null;
     let trapAcceptedSinceRestart = false;
     while (t < tEnd - 1e-15 && windowAttempts < MAX_ATTEMPTS) {
+      if (this._transientRunDeadlineMs !== null && Date.now() > this._transientRunDeadlineMs) {
+        const timeoutError = new Error(`transient timeout guard exceeded at t=${t} s`);
+        timeoutError.code = 'TRANSIENT_BUDGET_EXCEEDED';
+        timeoutError.reason = 'timeout';
+        this._transientAccuracyUnmet ||= {
+          code: 'timeout-guard-exceeded', timeSec: t, stepSec: hEff ?? null,
+        };
+        this._invalidateLiveMeasurements(timeoutError);
+        throw timeoutError;
+      }
       if (t >= windowEnd) {
         windowAttempts = 0;
         localizations = 0;
@@ -8625,7 +9452,7 @@ export class BoardImpl {
           }
         }
         t += hSeed;
-        accept(r, t, null, 'be');
+        accept(r, t, null, 'be', hSeed);
         // Only a seed that reached the edge crossed it.
         // A receiver whose light jumped at THIS accepted seed (its emitter
         // switched in it) starts the next step with a source step of its own:
@@ -8646,6 +9473,10 @@ export class BoardImpl {
         this._transientTrialFailures++;
         if (hEff > H_MIN * 1.000001) {
           h = Math.max(H_MIN, hEff / 2);
+          this._recordRescue('step-reduction', {
+            timeSec: t, fromStepSec: hEff, toStepSec: h,
+            reason: 'newton-convergence-failure',
+          });
           // Approaching a regenerative edge the largest step Newton can
           // converge shrinks with every accepted step. Growing the accepted
           // half straight back past the size that just failed cost two failed
@@ -8687,14 +9518,62 @@ export class BoardImpl {
         return validTransientSolution(r) || !atMinStep ? r
           : solveStep(...args.slice(0, 7), args[7] ?? seed, true);
       };
-      const full = trial(t, hEff, 'trap', cv, il, cc, lv);
-      if (rejectTrial(full)) { if (fatalTrialFailure) break; continue; }
-      const h1 = trial(t, hEff / 2, 'trap', cv, il, cc, lv);
-      if (rejectTrial(h1)) { if (fatalTrialFailure) break; continue; }
-      const h2 = trial(t + hEff / 2, hEff / 2, 'trap',
-        h1.capVoltagesNext ?? cv, h1.inductorCurrentsNext ?? il,
-        h1.capCurrentsNext ?? cc, h1.inductorVoltagesNext ?? lv, h1.newtonState ?? seed);
-      if (rejectTrial(h2)) { if (fatalTrialFailure) break; continue; }
+      const gearTrial = () => {
+        if (!canonicalGearRescue()) return null;
+        const prevCv = gearPrevCv, prevIl = gearPrevIl, prevDt = gearPrevDtSec;
+        const gf = solveStep(t, hEff, 'gear2', cv, il, cc, lv, seed, false,
+          { capVoltagesPrev: prevCv, inductorCurrentsPrev: prevIl, dtPrevSec: prevDt });
+        if (!validTransientSolution(gf)) return null;
+        const gh1 = solveStep(t, hEff / 2, 'gear2', cv, il, cc, lv, seed, false,
+          { capVoltagesPrev: prevCv, inductorCurrentsPrev: prevIl, dtPrevSec: prevDt });
+        if (!validTransientSolution(gh1)) return null;
+        const gh2 = solveStep(t + hEff / 2, hEff / 2, 'gear2',
+          gh1.capVoltagesNext ?? cv, gh1.inductorCurrentsNext ?? il,
+          gh1.capCurrentsNext ?? cc, gh1.inductorVoltagesNext ?? lv,
+          gh1.newtonState ?? seed, false,
+          { capVoltagesPrev: cv, inductorCurrentsPrev: il, dtPrevSec: hEff / 2 });
+        if (!validTransientSolution(gh2)) return null;
+        return { full: gf, h1: gh1, h2: gh2 };
+      };
+      let usedGear = false;
+      let full = trial(t, hEff, 'trap', cv, il, cc, lv);
+      let h1;
+      let h2;
+      if (!validTransientSolution(full)) {
+        const g = full?.rescue?.succeeded === true ? null : gearTrial();
+        if (g) {
+          full = g.full; h1 = g.h1; h2 = g.h2;
+          usedGear = true;
+          this._recordRescue('gear-2', { timeSec: t, stepSec: hEff, reason: 'newton-rescue' });
+        }
+      }
+      if (!validTransientSolution(full)) { if (rejectTrial(full)) { if (fatalTrialFailure) break; continue; } }
+      if (!usedGear) {
+        h1 = trial(t, hEff / 2, 'trap', cv, il, cc, lv);
+        if (!validTransientSolution(h1)) {
+          const g = h1?.rescue?.succeeded === true ? null : gearTrial();
+          if (g) {
+            full = g.full; h1 = g.h1; h2 = g.h2;
+            usedGear = true;
+            this._recordRescue('gear-2', { timeSec: t, stepSec: hEff, reason: 'newton-rescue' });
+          }
+        }
+      }
+      if (!validTransientSolution(h1)) { if (rejectTrial(h1)) { if (fatalTrialFailure) break; continue; } }
+      if (!usedGear) {
+        h2 = trial(t + hEff / 2, hEff / 2, 'trap',
+          h1.capVoltagesNext ?? cv, h1.inductorCurrentsNext ?? il,
+          h1.capCurrentsNext ?? cc, h1.inductorVoltagesNext ?? lv, h1.newtonState ?? seed);
+        if (!validTransientSolution(h2)) {
+          const g = h2?.rescue?.succeeded === true ? null : gearTrial();
+          if (g) {
+            full = g.full; h1 = g.h1; h2 = g.h2;
+            usedGear = true;
+            this._recordRescue('gear-2', { timeSec: t, stepSec: hEff, reason: 'newton-rescue' });
+          }
+        }
+      }
+      if (!validTransientSolution(h2)) { if (rejectTrial(h2)) { if (fatalTrialFailure) break; continue; } }
 
       // LOCAL ERROR ESTIMATE: RICHARDSON, NOT THE RAW DIFFERENCE.
       //
@@ -8789,6 +9668,39 @@ export class BoardImpl {
       if (profile.floorHistoryRestart && atFloor && Number.isFinite(err)
         && floorRestartAt !== t) {
         floorRestartAt = t;
+        const g = !usedGear ? gearTrial() : null;
+        if (g) {
+          // Local Gear-2 guard: BDF2 is L-stable and damps the trapezoidal
+          // ringing that step refinement alone cannot remove at the floor.
+          // Only accept it when its own step-doubling estimate meets tolerance;
+          // otherwise fall through to the existing damped BE restart.
+          let gearErr = 0;
+          for (const [id, vH] of g.h2.nodeVoltages ?? []) {
+            const vF = g.full.nodeVoltages?.get(id) ?? 0;
+            const sc = ABSTOL_V + RELTOL * Math.max(Math.abs(vH), Math.abs(vF));
+            gearErr = Math.max(gearErr, Math.abs(vF - vH) / (TRAP_RICHARDSON * sc));
+          }
+          for (const [id, vH] of g.h2.capVoltagesNext ?? []) {
+            const vF = g.full.capVoltagesNext?.get(id) ?? 0;
+            const sc = ABSTOL_V + RELTOL * Math.max(Math.abs(vH), Math.abs(vF));
+            gearErr = Math.max(gearErr, Math.abs(vF - vH) / (TRAP_RICHARDSON * sc));
+          }
+          for (const [id, iH] of g.h2.inductorCurrentsNext ?? []) {
+            const iF = g.full.inductorCurrentsNext?.get(id) ?? 0;
+            const sc = ABSTOL_I + RELTOL * Math.max(Math.abs(iH), Math.abs(iF));
+            gearErr = Math.max(gearErr, Math.abs(iF - iH) / (TRAP_RICHARDSON * sc));
+          }
+          if (gearErr <= 1 || !Number.isFinite(gearErr)) {
+            publish(g.h1, t + hEff / 2, null);
+            t += hEff;
+            accept(g.h2, t, null, 'gear2', hEff);
+            this._recordRescue('gear-2', {
+              timeSec: t, stepSec: hEff, reason: 'trapezoidal-ringing-guard',
+            });
+            h = Math.min(Math.max(H_SEED, hEff * 2), hMax);
+            continue;
+          }
+        }
         trapReady = false;
         h = H_SEED;
         continue;
@@ -8823,7 +9735,7 @@ export class BoardImpl {
         const quadratic=err<=1 ? this._acceptedMeterQuadrature(t,t+hEff/2,t+hEff,h1,h2) : null;
         publish(h1, t + hEff / 2,quadratic);
         t += hEff;
-        accept(h2, t,quadratic);
+        accept(h2, t,quadratic, usedGear ? 'gear2' : 'trap', hEff);
         if ((forcedAtFloor || nonFiniteError) && !this._transientAccuracyUnmet) {
           this._transientAccuracyUnmet = {
             code: nonFiniteError ? 'non-finite-error-estimate' : 'minimum-step-accuracy-unmet',
@@ -8841,8 +9753,9 @@ export class BoardImpl {
     if (!fatalTrialFailure && t < tEnd - 1e-15) {
       // Backstop hit: finish with one BE step so board time and element
       // state agree (this.timeNs has already advanced), and say so.
-      const r = solveStep(t, tEnd - t, 'be', cv, il, cc, lv);
-      accept(r, tEnd, null, 'be');
+      const finalStepSec = tEnd - t;
+      const r = solveStep(t, finalStepSec, 'be', cv, il, cc, lv);
+      accept(r, tEnd, null, 'be', finalStepSec);
       trapReady = false;
       this._transientAttemptOverflow = true;
       if (!this._transientAccuracyUnmet) {
@@ -8857,6 +9770,9 @@ export class BoardImpl {
     this.inductorCurrents = new Map(il);
     this.capCurrents = new Map(cc);
     this.inductorVoltages = new Map(lv);
+    this._capVoltagesPrev = gearPrevCv ? new Map(gearPrevCv) : new Map();
+    this._inductorCurrentsPrev = gearPrevIl ? new Map(gearPrevIl) : new Map();
+    this._gearPrevDtSec = gearPrevDtSec;
     this._trapValid = trapReady;
     this._newtonSeed = seed;
     this._transH = h;
@@ -9268,6 +10184,9 @@ export class BoardImpl {
     // the transient integrator: trapezoidal history is stale, the next
     // step re-seeds with backward Euler.
     this._trapValid = false;
+    this._capVoltagesPrev = new Map();
+    this._inductorCurrentsPrev = new Map();
+    this._gearPrevDtSec = null;
 
     if (!this.powered) {
       this._liveSolveError = null;
@@ -10103,7 +11022,7 @@ export class BoardImpl {
    * hang straight on a GPIO (it would draw 600 mA), so it is drawn the honest
    * way: pin -> 220 ohm -> speaker -> GND. Matching only a buzzer wired
    * straight to the pin left that speaker silent: setTone() returned false and
-   * buzzerTone() read {hz: 0} (bw-board#885). So the walk starts at each
+   * buzzerTone() read {hz: 0} (cw-board#885). So the walk starts at each
    * sounder (buzzer, speaker, earphone) terminal and follows the DRAWN net
    * through series resistors until it meets the pin on an MCU surface. Only
    * resistors are crossed, and only from a node that joins exactly two

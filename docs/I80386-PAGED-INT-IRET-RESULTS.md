@@ -1,6 +1,6 @@
 # Paged INT/IRET correctness result
 
-The single owned fixture in [run 37247392133](https://github.com/CrispStrobe/bw-board/actions/runs/37247392133), attempt 1, passed its native/JS differential and independent saved-evidence audit. It enters strict 386 protected mode, enables ordinary 4 KiB paging, executes from a nonidentity code mapping, delivers software `INT 30h` through a same-CPL 16-bit interrupt gate, writes the real six-byte frame through a nonidentity SS stack mapping, executes the handler and returns with `IRET`. It stops before HLT. This finite result does not qualify a general OS loader or establish a speed result.
+The single owned fixture in [run 37247392133](https://github.com/CrispStrobe/cw-board/actions/runs/37247392133), attempt 1, passed its native/JS differential and independent saved-evidence audit. It enters strict 386 protected mode, enables ordinary 4 KiB paging, executes from a nonidentity code mapping, delivers software `INT 30h` through a same-CPL 16-bit interrupt gate, writes the real six-byte frame through a nonidentity SS stack mapping, executes the handler and returns with `IRET`. It stops before HLT. This finite result does not qualify a general OS loader or establish a speed result.
 
 The [first actual attempt](../scripts/bochs-cpu3-native-paged-int-iret/FIRST-EXECUTION-FAILURE.md) remains FAIL. Bochs initialization was observed, but its final JSON size assertion lost the capture and any original divergence, leaving instruction, parity and native closure extent unknown. The successful run uses the separately reviewed lossless evidence transport. Its complete logical receipt is **23,559,031 bytes**, exceeding the former 16 MiB JSON-file cap; the single-member gzip is **509,752 bytes** and fits the unchanged 16 MiB worker file cap. This retained body does not reconstruct the original missing receipt.
 
@@ -11,7 +11,7 @@ The [first actual attempt](../scripts/bochs-cpu3-native-paged-int-iret/FIRST-EXE
 | Hosted source | `d46b68c201628a05f5f9934ada7fdddd3a57e683`; 12 tooling files |
 | Driver | `98fb8216aa5bd0fa046cc6388f7ff6c1b22f5750`; 81 authenticated source files |
 | Compilation source | `4a4ec3c92a67c4db6d3bd361f9456d2be144a13c`; 208 source files |
-| Static build | [run 37218196080](https://github.com/CrispStrobe/bw-board/actions/runs/37218196080), artifact `11309320742`; 820 prepared files |
+| Static build | [run 37218196080](https://github.com/CrispStrobe/cw-board/actions/runs/37218196080), artifact `11309320742`; 820 prepared files |
 | Native addon | `92a5121df194c6675303913ebd527e7d0253e29e686b2cbd8dd91fb579489b6f`; 2,074,512 bytes, ABI 4 |
 | Official execution artifact | `11319662434`; 101 members; ZIP 10,763,002 bytes, SHA256 `01fe2bd1bd151ad25328d294b7e50f24f7d27c2538994c896964980e578bab69` |
 | Compressed receipt | SHA256 `1a8ab0e64d714b0c7868fe91ad1ff50bae1daf74d1a88ba73ff4e16fc7b40024` |

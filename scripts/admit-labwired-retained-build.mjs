@@ -17,7 +17,7 @@ const outcomes = ['success', 'success', 'success', 'failure', 'skipped', 'skippe
 
 export function validateMetadata (record, {run, jobs, artifacts}, sourceRef) {
     assert.equal(record.schema, 1, 'retained record schema');
-    assert.equal(record.repository, 'CrispStrobe/bw-board', 'owned repository');
+    assert.equal(record.repository, 'CrispStrobe/cw-board', 'owned repository');
     assert.equal(record.workflowPath, '.github/workflows/labwired-wasm.yml', 'canonical original workflow');
     assert.ok(fullSha(record.sourceRef) && fullSha(record.producerHead), 'exact source and producer');
     assert.equal(sourceRef, record.sourceRef, 'requested source');
@@ -102,7 +102,7 @@ function main () {
     assert.ok(mode === 'metadata' || mode === 'files', 'mode must be metadata or files');
     assert.ok(leg === 'a' || leg === 'b', 'leg must be a or b');
     const record = JSON.parse(readFileSync(recordPath));
-    assert.equal(record.repository, 'CrispStrobe/bw-board', 'owned repository before API access');
+    assert.equal(record.repository, 'CrispStrobe/cw-board', 'owned repository before API access');
     assert.ok(Number.isSafeInteger(record.runId) && record.runId > 0, 'exact original run ID');
     assert.ok(fullSha(sourceRef) && fullSha(record.producerHead), 'exact retained source and producer');
     assert.equal(sourceRef, record.sourceRef, 'explicit retained source');

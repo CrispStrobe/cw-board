@@ -1,17 +1,17 @@
 # Bochs ELF attribution: spent diagnostic and next bounded reader task
 
-Status: ownership [PR697](https://github.com/CrispStrobe/bw-board/pull/697)
-and inactive diagnostic source [PR694](https://github.com/CrispStrobe/bw-board/pull/694)
+Status: ownership [PR697](https://github.com/CrispStrobe/cw-board/pull/697)
+and inactive diagnostic source [PR694](https://github.com/CrispStrobe/cw-board/pull/694)
 are merged. The reviewed source head was
-[`c2930696`](https://github.com/CrispStrobe/bw-board/commit/c293069628e8a9d597308f7b356421cd64545ce3).
+[`c2930696`](https://github.com/CrispStrobe/cw-board/commit/c293069628e8a9d597308f7b356421cd64545ce3).
 Its exact-head qualification had 23 checks (12 successful, 11 declared skips),
 11 automatic runs (nine successful, two declared skips) and 174 terminal steps.
 That inactive qualification did not approve an actual toolchain or reference.
 
-The separately armed [PR699](https://github.com/CrispStrobe/bw-board/pull/699)
+The separately armed [PR699](https://github.com/CrispStrobe/cw-board/pull/699)
 head `347d4fae` then passed 21 checks (16 success, five declared skips), nine
 runs and 231 terminal steps, including an independently admitted ordinary source
-Test. Its one [diagnostic run](https://github.com/CrispStrobe/bw-board/actions/runs/40200959026)
+Test. Its one [diagnostic run](https://github.com/CrispStrobe/cw-board/actions/runs/40200959026)
 failed at the work step; all five other jobs skipped. Once-acquired originals
 are retained. The official standalone reader refused the packet at
 `finite delegated cgroup stat rows`: before and after, both root and controller
@@ -30,7 +30,7 @@ retirement revision requires fresh exact-head source qualification. It retires
 the spent producer/job and leaves the independent
 reader enabled for retained-original acceptance.
 
-The separately selected [Metadata V3 run](https://github.com/CrispStrobe/bw-board/actions/runs/40176241083)
+The separately selected [Metadata V3 run](https://github.com/CrispStrobe/cw-board/actions/runs/40176241083)
 failed in `toolchain-inventory-before` with `no selected tool RPATH/RUNPATH`.
 Its eleven-role partial is refused by the unchanged complete reader. The
 original records neither the offending selected path/role nor the exact ELF

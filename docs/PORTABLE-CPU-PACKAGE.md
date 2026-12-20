@@ -80,7 +80,7 @@ advanced three instructions and halted after 24 cycles. The register
 and RAM results matched the installed CLI, including 42 at address
 `0x4010`. The shipped tarball SHA-256 for both checks was
 `2596f5543ae880865462e7d452b2ad317a59177531f61131d7d9f330d41aca30`.
-The other browser engines and a Brickwright consumer remain open.
+The other browser engines and a CrispWright consumer remain open.
 
 ## Browser ROM runner
 
@@ -99,7 +99,7 @@ separate entry address, rejection of an oversized image while retaining
 the active program, and NMOS fault recovery. Neither viewport had
 horizontal overflow. The tested 0.4.0 tarball SHA-256 was
 `4a923d60a81341d4d77cf6f41275b999aab2df23ad7bce57b2bb6b7b7d3b201d`.
-Brickwright integration and further browser qualification remain open.
+CrispWright integration and further browser qualification remain open.
 
 ## External consumer check for the original API package
 
@@ -116,6 +116,6 @@ installation, including checks for a wrong port callback type and a
 machine-layer method on the Z80 core. Each constructor also ran when
 loaded by relative URL from the packaged ESM entry point in Deno.
 
-This is a local package candidate. Registry publication, a Brickwright
+This is a local package candidate. Registry publication, a CrispWright
 consumer of this artifact, and machine-level APIs remain separate
 milestones.

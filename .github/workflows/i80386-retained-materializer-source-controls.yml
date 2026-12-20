@@ -14,7 +14,7 @@ permissions:
   contents: read
 jobs:
   retained-materializer-source-controls:
-    if: "${{ (github.event.pull_request.head.repo.full_name == github.repository && github.repository == 'CrispStrobe/bw-board' && github.run_attempt == 1) && github.event.pull_request.draft != true }}"
+    if: "${{ (github.event.pull_request.head.repo.full_name == github.repository && github.repository == 'CrispStrobe/cw-board' && github.run_attempt == 1) && github.event.pull_request.draft != true }}"
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

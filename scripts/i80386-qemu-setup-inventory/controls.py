@@ -225,11 +225,13 @@ def workflow_contract(raw):
     marker='\n  qemu-setup-inventory:\n'
     if value.count(marker)!=1:raise AssertionError('one metadata job')
     job=value.split(marker,1)[1]
-    guard_start='    if: >-\n';guard_end='    runs-on: ubuntu-24.04\n'
-    if not job.startswith(guard_start) or guard_end not in job:raise AssertionError('metadata guard')
-    guard=' '.join(job[len(guard_start):job.index(guard_end)].split())
-    expected="${{ true && github.event_name == 'workflow_dispatch' && github.repository == 'CrispStrobe/bw-board' && github.actor == 'CrispStrobe' && github.run_attempt == 1 && github.event.repository.fork == false && inputs.expected_head == github.sha }}"
+    guard_line,rest=job.split('\n',1)
+    guard_prefix='    if: "';guard_suffix='"'
+    if not guard_line.startswith(guard_prefix) or not guard_line.endswith(guard_suffix):raise AssertionError('metadata guard')
+    guard=guard_line[len(guard_prefix):-len(guard_suffix)]
+    expected="${{ (true && github.event_name == 'workflow_dispatch' && github.repository == 'CrispStrobe/cw-board' && github.actor == 'CrispStrobe' && github.run_attempt == 1 && github.event.repository.fork == false && inputs.expected_head == github.sha) && github.event.pull_request.draft != true }}"
     if guard!=expected:raise AssertionError('closed metadata activation guard')
+    job=rest
     required=('timeout-minutes: 5','ref: ${{ inputs.expected_head }}',
       'persist-credentials: false','assert base64.b64encode(raw).decode() == encoded',
       "assert hashlib.sha256(raw).hexdigest() == digest",
@@ -256,7 +258,7 @@ def workflow_contract(raw):
        "assert actual_head == head and actual_tree == tree",
        "root = pathlib.Path(tempfile.mkdtemp(")]
     if any(i<0 for i in indices) or indices!=sorted(indices):raise AssertionError('admission order')
-    if "if: ${{ github.event_name != 'workflow_dispatch' }}" not in value.split(marker,1)[0]:
+    if '    if: "${{ (github.event_name != \'workflow_dispatch\') && github.event.pull_request.draft != true }}"' not in value.split(marker,1)[0]:
         raise AssertionError('controls event split')
 
 class WorkflowPolicyControls(unittest.TestCase):
@@ -265,7 +267,7 @@ class WorkflowPolicyControls(unittest.TestCase):
         raw=path.read_bytes();workflow_contract(raw)
         value=raw.decode()
         cuts=(
-          ('${{ true && github.event_name','${{ false && github.event_name'),
+          ('${{ (true && github.event_name','${{ (false && github.event_name'),
           ("true && github.event_name == 'workflow_dispatch'", "true || github.event_name == 'workflow_dispatch'"),
           ('github.event.repository.fork == false','github.event.repository.fork == true'),
           ('github.run_attempt == 1','github.run_attempt == 2'),

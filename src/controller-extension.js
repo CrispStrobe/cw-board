@@ -410,6 +410,8 @@ export class ControllerExtension {
       p.setTerminalText(name, String(VALUE));
     } else if (w.type === 'mono_lcd') {
       p.setMonoLcdText(name, String(VALUE));
+    } else if (w.type === 'status') {
+      p.setStatusState(name, {lines: String(VALUE).split(/\r?\n/)});
     }
   }
 }

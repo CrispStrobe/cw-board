@@ -19,7 +19,7 @@ function fixture () {
     const artifacts = ['a', 'b'].map((leg, index) => ({id: 20 + index, name: `labwired-wasm-${leg}`,
         size_in_bytes: 100, digest: `sha256:${'c'.repeat(64)}`, expired: false,
         workflow_run: {id: 1, head_sha: producer}}));
-    const record = {schema: 1, repository: 'CrispStrobe/bw-board', sourceRef: source,
+    const record = {schema: 1, repository: 'CrispStrobe/cw-board', sourceRef: source,
         producerHead: producer, runId: 1, workflowPath: '.github/workflows/labwired-wasm.yml',
         wasmBindgen: 'test-version', originalJobs, artifacts: Object.fromEntries(artifacts.map((a, i) =>
             [['a', 'b'][i], {id: a.id, name: a.name, sizeInBytes: a.size_in_bytes,

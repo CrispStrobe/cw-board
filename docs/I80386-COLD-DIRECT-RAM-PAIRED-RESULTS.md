@@ -1,6 +1,6 @@
 # Cold CPU3 direct RAM paired result
 
-Updated 2026-10-07. All 36 fresh children pass the recorded semantic gates, but the direct native path fails the adoption speed gate against ordinary JavaScript. Keep JavaScript as the user-facing default. [Actual run 37609656584](https://github.com/CrispStrobe/bw-board/actions/runs/37609656584) tested harness `447fb5bfbc913db0ef00fca333ecb5be28b0e156` with engine source `acdb5dcef438c0ac7bc3c7794d43af4371d6e0d1`; [PR421](https://github.com/CrispStrobe/bw-board/pull/421) publishes the separate timing harness.
+Updated 2026-10-07. All 36 fresh children pass the recorded semantic gates, but the direct native path fails the adoption speed gate against ordinary JavaScript. Keep JavaScript as the user-facing default. [Actual run 37609656584](https://github.com/CrispStrobe/cw-board/actions/runs/37609656584) tested harness `447fb5bfbc913db0ef00fca333ecb5be28b0e156` with engine source `acdb5dcef438c0ac7bc3c7794d43af4371d6e0d1`; [PR421](https://github.com/CrispStrobe/cw-board/pull/421) publishes the separate timing harness.
 
 ## Measurement
 

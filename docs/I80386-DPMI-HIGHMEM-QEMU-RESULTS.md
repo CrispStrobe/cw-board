@@ -1,9 +1,9 @@
 # Owned high-linear-memory and advancing-timer QEMU result
 
-The first [QEMU attempt](https://github.com/CrispStrobe/bw-board/actions/runs/37764261886),
+The first [QEMU attempt](https://github.com/CrispStrobe/cw-board/actions/runs/37764261886),
 attempt 1, passed at source
-[`6ec767b`](https://github.com/CrispStrobe/bw-board/tree/6ec767b50008beb53b012dafcf55361de3ffb146/scripts/i80386-cwsdpmi-highmem-timer).
-**Source status — 2026-10-26:** [PR458](https://github.com/CrispStrobe/bw-board/pull/458)
+[`6ec767b`](https://github.com/CrispStrobe/cw-board/tree/6ec767b50008beb53b012dafcf55361de3ffb146/scripts/i80386-cwsdpmi-highmem-timer).
+**Source status — 2026-10-26:** [PR458](https://github.com/CrispStrobe/cw-board/pull/458)
 closed without a PR merge; its exact source head above is integrated into master
 history. This changes neither the retained result nor its finite scope.
 Root and peer independently audited the original report-only artifact using

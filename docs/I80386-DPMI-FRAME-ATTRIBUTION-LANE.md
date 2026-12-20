@@ -2,21 +2,21 @@
 
 Status: implemented observer with a finite committed entry and refused return; no completed service-frame pair
 is qualified yet. Start from the frozen [AT source
-41db7ba4](https://github.com/CrispStrobe/bw-board/tree/41db7ba4a0c96076aa6a5e5c74cd70be2a0ad0d7)
+41db7ba4](https://github.com/CrispStrobe/cw-board/tree/41db7ba4a0c96076aa6a5e5c74cd70be2a0ad0d7)
 and preserve its [first finite application result](I80386-DPMI-HIGHMEM-AT-RESULTS.md).
 Use a separate branch and script/workflow namespace. Do not modify or rerun the
 original qualification to manufacture additional evidence.
 
 ## CPU-only source checkpoint
 
-[Draft PR460](https://github.com/CrispStrobe/bw-board/pull/460) is stacked on the
+[Draft PR460](https://github.com/CrispStrobe/cw-board/pull/460) is stacked on the
 frozen AT source. Its reviewed source is
-[`2f979b37`](https://github.com/CrispStrobe/bw-board/commit/2f979b376fdf37cf7126345aa8c9bbd85a4aa3aa).
+[`2f979b37`](https://github.com/CrispStrobe/cw-board/commit/2f979b376fdf37cf7126345aa8c9bbd85a4aa3aa).
 Its two-file delta adds the optional private CPU journal and 24 focused CPU
 tests. Root and peer read-only source audits and independent syntax/whitespace
 checks passed. CPU tests were not executed locally.
 
-The first [PR CI run 37787580143](https://github.com/CrispStrobe/bw-board/actions/runs/37787580143),
+The first [PR CI run 37787580143](https://github.com/CrispStrobe/cw-board/actions/runs/37787580143),
 attempt 1 at that exact source, failed in the 386 regression step before the
 xv6 guest ran. Root and peer independently matched all 24 focused journal test
 names to passing log rows. The complete step reported 1,863 tests: 1,836 pass,
@@ -27,7 +27,7 @@ binding without substituting current hashes or treating old captures as current
 CPU qualification.
 
 The follow-up source checkpoint
-[`13d82f31`](https://github.com/CrispStrobe/bw-board/commit/13d82f3116107a1c4d8dff421db747eaa1bfef23)
+[`13d82f31`](https://github.com/CrispStrobe/cw-board/commit/13d82f3116107a1c4d8dff421db747eaa1bfef23)
 adds five CPU boundary controls: fault fallback, successful task delivery,
 post-commit task failure, excluded 16-bit return and same-CPL 32-bit return.
 All five passed the corrected hosted run described below. The CPU bytes remain identical to
@@ -44,14 +44,14 @@ byte-exact. Root and peer source review and 11 host-only planner/scheduling
 controls passed. Those controls do not execute the emulated CPU.
 
 The original failed runs remain evidence. The corrected
-[push run 37792187626](https://github.com/CrispStrobe/bw-board/actions/runs/37792187626)
+[push run 37792187626](https://github.com/CrispStrobe/cw-board/actions/runs/37792187626)
 passed at exact `13d82f31`: current tests 1,604/1,593 pass/zero fail/11 skip,
 frozen historical tests 288/288 pass/zero fail, then both xv6 memory profiles,
 the filesystem exercise and process-exhaustion regression. Root and independent
 peer matched all 29 journal controls to passing rows and audited the original
 five-JSON guest artifact against Git. See the [bounded receipt and limits](receipts/2026-10-08-0501-journal-xv6/README.md).
 This qualifies those regressions, not an allocation-frame guest or consumer
-adoption. The full [push CI run 37792187810](https://github.com/CrispStrobe/bw-board/actions/runs/37792187810)
+adoption. The full [push CI run 37792187810](https://github.com/CrispStrobe/cw-board/actions/runs/37792187810)
 also passed: current cohort 8,448 tests, 8,146 pass, zero fail and 302 skip;
 historical cohort 288/288 pass. All 12 enabled PR460 checks have now passed at
 `13d82f31`; the two declared `vectors-full` jobs skipped. This does not merge
@@ -59,8 +59,8 @@ the draft source or qualify the later adapter.
 
 ## Unconnected controller-policy checkpoint
 
-[Draft PR461](https://github.com/CrispStrobe/bw-board/pull/461), reviewed head
-[`4457eac3`](https://github.com/CrispStrobe/bw-board/commit/4457eac39de441fdff93f0eeaf05a4e4a7826b64),
+[Draft PR461](https://github.com/CrispStrobe/cw-board/pull/461), reviewed head
+[`4457eac3`](https://github.com/CrispStrobe/cw-board/commit/4457eac39de441fdff93f0eeaf05a4e4a7826b64),
 is stacked on `13d82f31`. Its four new files add private wrapper admission,
 a CPU-free one-shot policy and normal-test-selection controls. The inherited
 CPU, AT driver, inputs and workflows are unchanged by this slice.
@@ -86,8 +86,8 @@ physical mapping, performance or consumer adoption.
 
 ## Runnable adapter source checkpoint
 
-[Draft PR462](https://github.com/CrispStrobe/bw-board/pull/462), final source head
-[`8b82bde4`](https://github.com/CrispStrobe/bw-board/commit/8b82bde41f2fffff07279834a333a47bcd8f5a7f),
+[Draft PR462](https://github.com/CrispStrobe/cw-board/pull/462), final source head
+[`8b82bde4`](https://github.com/CrispStrobe/cw-board/commit/8b82bde41f2fffff07279834a333a47bcd8f5a7f),
 adds the pinned `adapter.mjs`, real driver wrapper and CPU-free orchestration
 under `scripts/i80386-cwsdpmi-0501-frame-at/`. The inherited finite AT driver,
 CPU, media and workflows stay frozen. Root and peer reviewed executable source
@@ -101,13 +101,13 @@ wrapper hashes and separate client/frame verdicts. Reentry, observer failure
 and arm exceptions are terminal even if a caller catches the error.
 
 The executable invocation and pure-control commands are documented in the
-[new namespace README](https://github.com/CrispStrobe/bw-board/blob/8b82bde41f2fffff07279834a333a47bcd8f5a7f/scripts/i80386-cwsdpmi-0501-frame-at/README.md).
+[new namespace README](https://github.com/CrispStrobe/cw-board/blob/8b82bde41f2fffff07279834a333a47bcd8f5a7f/scripts/i80386-cwsdpmi-0501-frame-at/README.md).
 This is runnable source preparation, not an allocation-frame guest result.
 
 ## Hosted gate preparation checkpoint
 
-[Draft PR463](https://github.com/CrispStrobe/bw-board/pull/463), reviewed head
-[`c968428d`](https://github.com/CrispStrobe/bw-board/commit/c968428d4d478ae115b8e9cb1065f8a349b7ccbe),
+[Draft PR463](https://github.com/CrispStrobe/cw-board/pull/463), reviewed head
+[`c968428d`](https://github.com/CrispStrobe/cw-board/commit/c968428d4d478ae115b8e9cb1065f8a349b7ccbe),
 is stacked on `8b82bde4`. Partial progress now retains the wrapper receipt at
 arm and the full terminal CPU journal at complete/invalid. Later routine
 updates preserve that milestone, and a failed progress write does not replace
@@ -124,8 +124,8 @@ Source is checked before and after execution; report upload requires successful
 bounded inventory. Root and independent peer reviewed the exact source; all
 20 CPU-free policy/orchestration controls and source-admission controls passed.
 No compiler, CPU or guest execution occurred during local preparation.
-Subsequent hosted [push xv6 run 37798349010](https://github.com/CrispStrobe/bw-board/actions/runs/37798349010)
-and [PR xv6 run 37798357864](https://github.com/CrispStrobe/bw-board/actions/runs/37798357864)
+Subsequent hosted [push xv6 run 37798349010](https://github.com/CrispStrobe/cw-board/actions/runs/37798349010)
+and [PR xv6 run 37798357864](https://github.com/CrispStrobe/cw-board/actions/runs/37798357864)
 passed at exact `c968428d`. Root and independent peer audited the push run
 original packet and log: all 49 focused controls and three finite guest
 scenarios passed. See the [receipt and limits](receipts/2026-10-08-0501-frame-gate-xv6/README.md).
@@ -144,13 +144,13 @@ Continue with these remaining gates:
    original packet without producer helpers or replay. Require the selected
    committed pair and same-run finite completion; preserve failure otherwise.
 
-Use the [current README](https://github.com/CrispStrobe/bw-board/blob/c968428d4d478ae115b8e9cb1065f8a349b7ccbe/scripts/i80386-cwsdpmi-0501-frame-at/README.md)
-and [dedicated workflow](https://github.com/CrispStrobe/bw-board/blob/c968428d4d478ae115b8e9cb1065f8a349b7ccbe/.github/workflows/i80386-cwsdpmi-0501-frame-at.yml).
+Use the [current README](https://github.com/CrispStrobe/cw-board/blob/c968428d4d478ae115b8e9cb1065f8a349b7ccbe/scripts/i80386-cwsdpmi-0501-frame-at/README.md)
+and [dedicated workflow](https://github.com/CrispStrobe/cw-board/blob/c968428d4d478ae115b8e9cb1065f8a349b7ccbe/.github/workflows/i80386-cwsdpmi-0501-frame-at.yml).
 This checkpoint does not qualify a guest frame, performance or consumer adoption.
 
 ## First actual AT attempt
 
-[Run 37814786319](https://github.com/CrispStrobe/bw-board/actions/runs/37814786319)
+[Run 37814786319](https://github.com/CrispStrobe/cw-board/actions/runs/37814786319)
 at exact `c968428d`, attempt 1, failed with
 `cpu.segmentCaches is not iterable`. The owned main cut passed; the observer
 then treated the real CPU's plain cache object as an iterable. Execution stopped
@@ -159,8 +159,8 @@ confirmed the original packet's identity, source/compiler/media/notice bindings
 and pre-arm failure boundary. See the [preserved failure receipt](receipts/2026-10-08-0501-frame-first-at/README.md).
 
 This is an observer defect. No committed frame or finite client completion was
-qualified. [Draft PR464](https://github.com/CrispStrobe/bw-board/pull/464),
-reviewed head [`4c22a574`](https://github.com/CrispStrobe/bw-board/commit/4c22a574ec50a515fe4954a3fda0ff6a947a5068),
+qualified. [Draft PR464](https://github.com/CrispStrobe/cw-board/pull/464),
+reviewed head [`4c22a574`](https://github.com/CrispStrobe/cw-board/commit/4c22a574ec50a515fe4954a3fda0ff6a947a5068),
 corrects reference capture on an isolated branch stacked on `c968428d`.
 The new CPU-free helper retains the cache parent and six own data slots,
 translation entries and VGA/backing/debug identities without invoking
@@ -173,7 +173,7 @@ All 12 enabled checks on exact `4c22a574` passed, with only the two declared
 `vectors-full` skips. The corrected source also passed the independently
 audited [three-scenario xv6 regression](receipts/2026-10-08-0501-reference-fix-xv6/README.md).
 After those gates, the dedicated label was applied once to PR464, creating
-[new actual run 37818842928](https://github.com/CrispStrobe/bw-board/actions/runs/37818842928).
+[new actual run 37818842928](https://github.com/CrispStrobe/cw-board/actions/runs/37818842928).
 The corrected AT run failed with `unsupported-owned-delivery` after the wrapper
 copy passed and the journal armed. Its [preserved failure receipt](receipts/2026-10-08-0501-reference-fix-at/README.md)
 records the observed boundary. The compound guard does not retain which
@@ -208,8 +208,8 @@ and all enabled exact-head checks, run one separately identified actual probe
 and audit its original packet. Use the recorded facts to scope any later
 mixed-width frame/IRET implementation; do not guess it from final registers.
 
-The diagnostic-only implementation is published in [draft PR465](https://github.com/CrispStrobe/bw-board/pull/465)
-at reviewed head [`0714159c`](https://github.com/CrispStrobe/bw-board/commit/0714159c9875ac17bf5ef5a8e5418f5815fa1608),
+The diagnostic-only implementation is published in [draft PR465](https://github.com/CrispStrobe/cw-board/pull/465)
+at reviewed head [`0714159c`](https://github.com/CrispStrobe/cw-board/commit/0714159c9875ac17bf5ef5a8e5418f5815fa1608),
 stacked on `4c22a574`. Root and independent peer completed source review;
 source controls, syntax and 196-role/62-node source admission passed. Eight
 new focused controls are added for hosted execution. The independently audited
@@ -218,7 +218,7 @@ passed, including all 60 focused names; both Harris checks passed. All twelve
 enabled exact-head checks subsequently passed, with only the two declared
 `vectors-full` skips. After checking those gates and confirming no prior
 actual for this source, the dedicated label was applied once to PR465, creating
-[diagnostic run 37830225406](https://github.com/CrispStrobe/bw-board/actions/runs/37830225406).
+[diagnostic run 37830225406](https://github.com/CrispStrobe/cw-board/actions/runs/37830225406).
 The [audited diagnostic receipt](receipts/2026-10-08-0501-delivery-rejection-facts/README.md)
 records gate type 14/width 32, handler code size 16, stack size 32, CPL 3 to
 CPL 3 and a 12-byte frame. Only the handler code-size guard failed. The run
@@ -248,9 +248,9 @@ frame/return mismatches, context excursions, task/VM86/nested delivery and
 transaction/observer failures. Keep client/media/machine/workflow unchanged;
 use fresh exact source-policy hashes and an isolated branch. Complete source
 review and every enabled exact-head check before one new actual run. The
-profile implementation is published in [draft PR466](https://github.com/CrispStrobe/bw-board/pull/466)
+profile implementation is published in [draft PR466](https://github.com/CrispStrobe/cw-board/pull/466)
 at source-review checkpoint
-[`1ecb987b`](https://github.com/CrispStrobe/bw-board/commit/1ecb987b86217c7c549fffc1d3b7ff498898b9dd),
+[`1ecb987b`](https://github.com/CrispStrobe/cw-board/commit/1ecb987b86217c7c549fffc1d3b7ff498898b9dd),
 stacked on PR465's `0714159c`. It preserves the default observer and selects
 `gate14-code16-stack32-same-cpl3.v1` explicitly through the controller.
 The observer checks handler descriptor contents and live cache identity after
@@ -384,7 +384,7 @@ Next scope is bounded primitive facts at the existing guard; do not relax task
 exclusion or assume a kind/target/outcome from final registers. Earlier pending
 qualification paragraphs above are historical checkpoints, not current status.
 
-The diagnostic-only follow-up is published as [draft PR468](https://github.com/CrispStrobe/bw-board/pull/468),
+The diagnostic-only follow-up is published as [draft PR468](https://github.com/CrispStrobe/cw-board/pull/468),
 reviewed head `f3b8b31d6e403020089f1dee31eaece45c06ac25`, stacked on frozen
 PR466. Four paths change: CPU observer, existing journal tests and exact source
 pins. It records one bounded attempted-task fact at the existing refusal guard:
@@ -405,7 +405,7 @@ actual attempted-task ticket diagnostic remain pending at this checkpoint.
 ## Historical task-attempt checkpoint
 
 PR468's reviewed `f3b8b31d` cleared all 12 enabled checks, then actual
-[run37893093332](https://github.com/CrispStrobe/bw-board/actions/runs/37893093332)
+[run37893093332](https://github.com/CrispStrobe/cw-board/actions/runs/37893093332)
 recorded a JMP attempt to selector `0x70` from CPL3 with NT clear and current
 TR `0x60`. The first task guard refusal and null return remain unchanged.
 The [original receipt](receipts/2026-10-09-task-attempt-and-gc-support/README.md)
@@ -413,7 +413,7 @@ preserves exact source, packet and audit scope. Earlier pending-check notes are
 historical. The next source slice is a bounded post-core return/fault outcome
 receipt, not a task-aware frame profile or relaxed ownership rule.
 
-The four-path outcome slice is published as [draft PR470](https://github.com/CrispStrobe/bw-board/pull/470),
+The four-path outcome slice is published as [draft PR470](https://github.com/CrispStrobe/cw-board/pull/470),
 reviewed head `15afcd6ba9dd1b494c343c6af6307bcf324b0ebd`, stacked on PR468.
 It distinguishes normal core return, recognized faults with or without the
 core's own `taskCommitted` marker, and unclassified throws while preserving

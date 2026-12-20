@@ -1,6 +1,6 @@
 # SAMD engine producer handoff — updated 2026-10-28
 
-[PR711](https://github.com/CrispStrobe/bw-board/pull/711), branch
+[PR711](https://github.com/CrispStrobe/cw-board/pull/711), branch
 `lane/samd-engine-producer-20261026`, head `8ea3767903d5135f4bd1e74914e25663b530d502`,
 is **qualified, merged and released**. The normal merge is
 `1f92a1aa85e808827a4c28b219bf11a572f07882`; parents and predicted tree were
@@ -29,26 +29,26 @@ The PR carries the `ci:full` label on purpose (one full run before release).
   - the motion job prints runner provenance and fails with `INCONCLUSIVE_RUNNER`
     on AMD EPYC 7763 hosts before measuring. On those hosts both the previous and
     current engine run below 1× wall clock; a same-runner A/B on a faster host
-    ([run](https://github.com/CrispStrobe/bw-board/actions/runs/40637093243))
+    ([run](https://github.com/CrispStrobe/cw-board/actions/runs/40637093243))
     measured previous 1.363× vs current 1.340× median. The 1× floor is unchanged.
 
 ## Campaign history (retain all failures)
 
-- [40622298917](https://github.com/CrispStrobe/bw-board/actions/runs/40622298917)
-  (two attempts) and [40649541286](https://github.com/CrispStrobe/bw-board/actions/runs/40649541286):
+- [40622298917](https://github.com/CrispStrobe/cw-board/actions/runs/40622298917)
+  (two attempts) and [40649541286](https://github.com/CrispStrobe/cw-board/actions/runs/40649541286):
   builds, determinism and SAMD game passed; motion 0.71–0.74× on EPYC 7763; suite
   crashed in V8 as above. Not engine regressions.
-- [40625353959](https://github.com/CrispStrobe/bw-board/actions/runs/40625353959):
+- [40625353959](https://github.com/CrispStrobe/cw-board/actions/runs/40625353959):
   diagnostic only, previous pin `de14721`, `rev=diag-baseline`; passed, motion
   1.42–1.49× on an EPYC 9V45 host. Never use it as a release.
-- **[40699886470](https://github.com/CrispStrobe/bw-board/actions/runs/40699886470)**:
+- **[40699886470](https://github.com/CrispStrobe/cw-board/actions/runs/40699886470)**:
   the current campaign at head `8ea3767`, `ref=3b655aef…`, `publish=false`,
   `retained_build=false`, `qualify_motion=false` (the operator deferred motion
   qualification). It completed successfully: both builds, determinism, the125-test suite and three actual Node game instances passed; motion/publication were declared skips.
 
 ## Completed release checkpoint — 2026-10-28
 
-[Immutable release `labwired-wasm-3b655aef-locked`](https://github.com/CrispStrobe/bw-board/releases/tag/labwired-wasm-3b655aef-locked)
+[Immutable release `labwired-wasm-3b655aef-locked`](https://github.com/CrispStrobe/cw-board/releases/tag/labwired-wasm-3b655aef-locked)
 contains the exact retained campaign assets, without rebuilding. All nine
 uploaded asset SHA-256s were checked against the admitted bytes before publishing.
 Core/producer licences and the original profile notices are retained. The API
@@ -70,7 +70,7 @@ rejected. This qualifies those observed boundaries only.
 
 ## Remaining tasks, in order
 
-1. Complete [Brickwright adoption](https://github.com/CrispStrobe/brickwright/blob/main/docs/SAMD-NATIVE-GAME-HANDOFF.md)
+1. Complete [CrispWright adoption](https://github.com/CrispStrobe/crispwright/blob/main/docs/SAMD-NATIVE-GAME-HANDOFF.md)
    using this tag and the exact hashes above. Proposed isolated branch
    qualification is coordinated with the native-package owner; main pin
    publication still requires that coordination. Fresh actual Chromium and

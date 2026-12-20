@@ -300,15 +300,15 @@ jobs:
         # The runner derives every pattern and explicit file from scripts.test.
         run: |
           set -o pipefail
-          node scripts/run-ci-tests-serial.mjs 2>&1 | tee "$RUNNER_TEMP/bw-board-ci-test.log"
+          node scripts/run-ci-tests-serial.mjs 2>&1 | tee "$RUNNER_TEMP/cw-board-ci-test.log"
 
       - name: Upload ordinary test diagnostics
         if: ${{ always() && steps.ordinary_tests.outcome != 'skipped' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: bw-board-test-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}
+          name: cw-board-test-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}
           path: |
-            ${{ runner.temp }}/bw-board-ci-test.log
+            ${{ runner.temp }}/cw-board-ci-test.log
             ${{ runner.temp }}/bw-x86-fixture-failures
             ${{ runner.temp }}/bw-x86-toolchain.json
           if-no-files-found: warn

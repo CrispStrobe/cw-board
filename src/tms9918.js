@@ -156,6 +156,46 @@ export class TMS9918 {
     get spritePatternBase() { return (this.regs[6] & 0x07) << 11; }
     get backdrop() { return this.regs[7] & 0x0f; }
 
+    // ── Tile table addressing (Graphics II / name table) ──────────
+    // Exposed for the color tile editor/tile table: a cell's name entry
+    // address plus the per-screen-third pattern and color addresses the
+    // renderer aliases in Graphics II (§3.4).
+
+    /** VRAM address of the 32x24 name-table cell (col, row). */
+    tileNameAddress(col, row) {
+        if (!Number.isInteger(col) || !Number.isInteger(row)
+            || col < 0 || col >= 32 || row < 0 || row >= 24) return null;
+        return (this.nameBase + row * 32 + col) & 0x3fff;
+    }
+
+    /** Read a name-table entry; null outside the 32x24 grid. */
+    readTileName(col, row) {
+        const addr = this.tileNameAddress(col, row);
+        return addr === null ? null : this.vram[addr];
+    }
+
+    /** Write a name-table entry; returns false outside the 32x24 grid. */
+    writeTileName(col, row, name) {
+        const addr = this.tileNameAddress(col, row);
+        if (addr === null) return false;
+        this.vram[addr] = name & 0xff;
+        return true;
+    }
+
+    /** Pattern-table address of character `name` for screen third `third`. */
+    graphics2PatternAddress(name, third = 0) {
+        const pBank = third & (this.regs[4] & 0x03);
+        const pBase = (this.regs[4] & 0x04) << 11;
+        return (pBase + pBank * 0x800 + (name & 0xff) * 8) & 0x3fff;
+    }
+
+    /** Color-table address of character `name` for screen third `third`. */
+    graphics2ColorAddress(name, third = 0) {
+        const cBank = third & ((this.regs[3] >> 5) & 0x03);
+        const cBase = (this.regs[3] & 0x80) << 6;
+        return (cBase + cBank * 0x800 + (name & 0xff) * 8) & 0x3fff;
+    }
+
     // ── Rendering ─────────────────────────────────────────────────
 
     /**
@@ -243,12 +283,8 @@ export class TMS9918 {
                         // screen third; R4 bit 2 / R3 bit 7 give the base,
                         // R4 bits 0-1 / R3 bits 5-6 AND-mask the bank
                         // (the mask behavior every real program relies on).
-                        const pBank = third & (this.regs[4] & 0x03);
-                        const pBase = (this.regs[4] & 0x04) << 11;
-                        bits = this.vram[pBase + pBank * 0x800 + name * 8 + y];
-                        const cBank = third & ((this.regs[3] >> 5) & 0x03);
-                        const cBase = (this.regs[3] & 0x80) << 6;
-                        color = this.vram[cBase + cBank * 0x800 + name * 8 + y];
+                        bits = this.vram[this.graphics2PatternAddress(name, third) + y];
+                        color = this.vram[this.graphics2ColorAddress(name, third) + y];
                     } else {
                         // Graphics I (§3.3): one color-table byte covers a
                         // GROUP of eight patterns.

@@ -1,5 +1,5 @@
 /**
- * reseat-gate.js — the reseat gate (ROADMAP §3.8.3), the bw-board half.
+ * reseat-gate.js — the reseat gate (ROADMAP §3.8.3), the cw-board half.
  *
  * The owner's ask: an example drawn around one CPU can be RESEATED onto an 8086
  * in the schematic, and still be the same board. "Same board" needs a
@@ -12,7 +12,7 @@
  *   that matters. The gate worth having runs BOTH boards on the SAME program
  *   and demands the SAME OBSERVABLE EDGE SEQUENCE.
  *
- * bw-board is where the gate lives because it is the only place all three
+ * cw-board is where the gate lives because it is the only place all three
  * extractors AND all three machines coexist; the SUBSTITUTION (circuit →
  * circuit) is bw-circuit-ui's half. This module is deliberately family-agnostic
  * — it never names 6502 or 8086; a caller supplies `buildMachine` and a `read`

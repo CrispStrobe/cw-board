@@ -1,10 +1,10 @@
 # Owned DOS/32A LE client: protected file readback, seek and EOF
 
-The [sole hosted four-case gate](https://github.com/CrispStrobe/bw-board/actions/runs/38860693983)
+The [sole hosted four-case gate](https://github.com/CrispStrobe/cw-board/actions/runs/38860693983)
 passed at source `a66718199f9b7d6a1ae8c8e46f6f8d4331b91c6f`, tested tree
 `078c09c4f3e6a9fa5c9c14ef206d5be12c86c65f`, in
-[job 116842056116](https://github.com/CrispStrobe/bw-board/actions/runs/38860693983/job/116842056116).
-The [original artifact](https://api.github.com/repos/CrispStrobe/bw-board/actions/artifacts/12029405468)
+[job 116842056116](https://github.com/CrispStrobe/cw-board/actions/runs/38860693983/job/116842056116).
+The [original artifact](https://api.github.com/repos/CrispStrobe/cw-board/actions/artifacts/12029405468)
 is a 97,032-byte ZIP, SHA-256
 `329c713ab40bea2cd9bd84746bc0815b15620518743c4aea6a214f4be5bae56c`.
 Independent original-only review and the standalone reader accept the 43
@@ -12,7 +12,7 @@ original roles, unchanged 353-row Git/live source census, observed runtime
 identities and successful owned cleanup. The reader reports
 `finiteFileReadbackPass: true` and `wholeDiskByteProof: false`.
 
-[Source PR635](https://github.com/CrispStrobe/bw-board/pull/635) merged as
+[Source PR635](https://github.com/CrispStrobe/cw-board/pull/635) merged as
 `1fbb9e647e830c9dd5af3d6cecfe9cc021b24d8e`, tree
 `3a3733d703e2e36df12ec1843c003f17050b8b2c`. Its ordered parents are
 `a72acc06ac07fcbeb0c4760d0c3a41a7aa6ee8dd` and the tested source above.
@@ -120,7 +120,7 @@ finite protected-buffer file-input boundary. It does not qualify general DOS
 error paths, strict original 386DX behavior, DPMI/high-linear/timer behavior,
 physical timing, mouse/IRQ fidelity, full OS compatibility, installed GUI or a
 release. The next dependency gate is the existing Lite HDD/GUI handoff:
-[runner prerequisite PR986](https://github.com/CrispStrobe/brickwright/pull/986)
+[runner prerequisite PR986](https://github.com/CrispStrobe/crispwright/pull/986)
 remains unmerged with an unrelated WeDo policy unit-check failure. Consumer-owned
 prerequisite checks, explicit dependency adoption and fresh installed acceptance
 remain separate. This result changes no consumer pin or notice and does not

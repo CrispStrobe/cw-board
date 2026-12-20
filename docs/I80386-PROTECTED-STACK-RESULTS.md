@@ -1,6 +1,6 @@
 # Fixed protected DS/SS and stack correctness result
 
-The first hosted protected-stack execution passed at [run 37196612572](https://github.com/CrispStrobe/bw-board/actions/runs/37196612572), attempt 1. Independent, root and coder audits agree. The [upstream result](https://github.com/CrispStrobe/bw-board/pull/347#issuecomment-5979262271) and [compact raw receipts](receipts/2026-10-04-protected-stack-results/index.json) bind the actual outcome; no guest rerun occurred.
+The first hosted protected-stack execution passed at [run 37196612572](https://github.com/CrispStrobe/cw-board/actions/runs/37196612572), attempt 1. Independent, root and coder audits agree. The [upstream result](https://github.com/CrispStrobe/cw-board/pull/347#issuecomment-5979262271) and [compact raw receipts](receipts/2026-10-04-protected-stack-results/index.json) bind the actual outcome; no guest rerun occurred.
 
 The fixed same-ring code16 program completed 30 native instructions and30 successful quanta in 30 resumes, with no zero-Q return. All 32 saved boundaries (reset, 30 returns, final inspect) retain the complete 166 native words. Every represented JavaScript counterpart is compared strictly, alongside complete board state and all three copied 4096-byte GDT/code/stack pages. Thirteen ordinary named cuts establish GDT loading, CR0.PE, the protected far jump, DS/SS loads, PUSH/POP, near CALL/RET and the stop before HLT. This advances the earlier 13-instruction protected fixture; that qualified profile and addon remain unchanged.
 

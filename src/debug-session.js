@@ -8,7 +8,7 @@
  *
  * ## Why it does not own a rAF
  *
- * bw-board has no runtime dependencies and no DOM, which is what lets it be
+ * cw-board has no runtime dependencies and no DOM, which is what lets it be
  * tested in Node and bundled anywhere. So the session is a state machine you
  * PUMP: the host calls `pump()` once per animation frame, and the session
  * decides how much program time to advance and when to stop. A test calls

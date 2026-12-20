@@ -5,7 +5,7 @@ step through a BASIC call, retain the call object while BASIC is suspended,
 then resume BASIC with the returned value and the same RAM.
 
 ```js
-import {createNMOS6502Call} from 'bw-board/nmos6502-guest.js';
+import {createNMOS6502Call} from 'cw-board/nmos6502-guest.js';
 
 const memory = new Uint8Array(65536);
 const pc = 0x2000;

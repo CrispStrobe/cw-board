@@ -1,6 +1,6 @@
 # Functional-JS rollback allocation diagnostic
 
-Status: reviewed source harness in draft [PR467](https://github.com/CrispStrobe/bw-board/pull/467),
+Status: reviewed source harness in draft [PR467](https://github.com/CrispStrobe/cw-board/pull/467),
 head `3269cf1f2e0c009d8e0a331aa93bee498863bc2a`. All 10 enabled checks
 passed, with two declared optional skips. Its first actual diagnostic refused
 the GC-support fixture before any guest child; see the
@@ -37,7 +37,7 @@ Do not mix dispatcher modes or time profiled children as a speed comparison.
 Use an isolated branch and a new `scripts/xv6-js-rollback-profile/` namespace,
 its dedicated hosted workflow and CPU-free profile/source controls. Reuse the
 reviewed reversible probe-admission pattern from
-[PR431](https://github.com/CrispStrobe/bw-board/pull/431); inspect its exact
+[PR431](https://github.com/CrispStrobe/cw-board/pull/431); inspect its exact
 source and retained limits first. Keep emulator bytes unchanged. Any derivative
 probe must have an exact reversible edit limited to profiling setup, guest-loop
 boundaries and report collection, with all source/import roles bound to Git.
@@ -92,13 +92,13 @@ Only then select one measured hotspot. Review rollback/reentry ownership and
 precise exception behavior before changing snapshot storage or lifetime. Require
 an affected fault/rollback oracle and a separate unprofiled same-workload paired
 gate with two warm-up pairs and seven alternating fresh-child measured pairs,
-following [PR429](https://github.com/CrispStrobe/bw-board/pull/429). Declare the
+following [PR429](https://github.com/CrispStrobe/cw-board/pull/429). Declare the
 performance threshold before running; report whole-child CPU/wall ratios and
 all individual pairs. This plan establishes no speedup, physical RTx or adoption.
 
 ## Reviewed support-fixture correction awaiting hosted qualification
 
-[Draft PR469](https://github.com/CrispStrobe/bw-board/pull/469), reviewed head
+[Draft PR469](https://github.com/CrispStrobe/cw-board/pull/469), reviewed head
 `f2971d8ae7bd67a30f13baa45b63956790d9b975`, is stacked on the frozen first
 attempt. Six support/workflow/source-admission paths change; the held emulator,
 probe derivative, image tooling and guest runner remain unchanged. The minor

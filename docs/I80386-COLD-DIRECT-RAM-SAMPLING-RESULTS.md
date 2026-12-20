@@ -1,6 +1,6 @@
 # Cold direct-RAM sampling results and next task
 
-Updated 2026-10-07. The corrected [run 37619955001](https://github.com/CrispStrobe/bw-board/actions/runs/37619955001)
+Updated 2026-10-07. The corrected [run 37619955001](https://github.com/CrispStrobe/cw-board/actions/runs/37619955001)
 passed nine semantic children and retained six profiles, with complete direct
 provider attribution. JavaScript reconciliation is the next narrow optimization
 candidate. These diagnostic samples establish no speed improvement; ordinary
@@ -10,10 +10,10 @@ timestamp-parser failure are preserved below alongside the completed result.
 ## First diagnostic: source and evidence
 
 - Diagnostic harness: `97aff55fe60c4ac5506048a5a0c8863898389eb6`,
-  [draft PR425](https://github.com/CrispStrobe/bw-board/pull/425).
+  [draft PR425](https://github.com/CrispStrobe/cw-board/pull/425).
 - Qualified engine: `acdb5dcef438c0ac7bc3c7794d43af4371d6e0d1`,
   [direct-RAM correctness evidence](I80386-COLD-DIRECT-RAM-RESULTS.md).
-- Official artifact: [11480796452](https://api.github.com/repos/CrispStrobe/bw-board/actions/artifacts/11480796452),
+- Official artifact: [11480796452](https://api.github.com/repos/CrispStrobe/cw-board/actions/artifacts/11480796452),
   `cold-direct-ram-sampling-37616446785-1`; ZIP 2,136,213 bytes,
   SHA256 `6aed3a75f0238d268214001c73d457b0c7871ca9214ce25b1e610fa6fd3ae491`.
 - Host: AMD EPYC 7763, four logical CPUs, Node 22.23.3. This differs from
@@ -61,14 +61,14 @@ host policy was left unchanged.
 
 The file-backed repair was subsequently tested at
 `0e3ea417241ee61c1598aa8a7f14d173678a62fb` in
-[run 37618929164](https://github.com/CrispStrobe/bw-board/actions/runs/37618929164).
+[run 37618929164](https://github.com/CrispStrobe/cw-board/actions/runs/37618929164).
 Its direct sampled child passed semantics and retained the exact provider file
 with a complete URL and matching loaded-source hash. The parent then failed
 because its parser rejected one raw timestamp delta of **−53 microseconds**.
 Four children had completed summaries; the additional direct child retained a
 passing receipt, but the full nine-child diagnostic did not finish.
 
-Preserve this separate [failure artifact 11480674918](https://api.github.com/repos/CrispStrobe/bw-board/actions/artifacts/11480674918):
+Preserve this separate [failure artifact 11480674918](https://api.github.com/repos/CrispStrobe/cw-board/actions/artifacts/11480674918):
 ZIP 1,291,397 bytes, SHA256
 `90b3ae3e1cb6f4842a4a635af503317478476b584e12d90d20da8268f84ad074`.
 The original 1,168-sample direct profile contains that negative delta at index
@@ -85,7 +85,7 @@ Wrong-file/hash, symlink, truncated-URL and blank-native-leaf controls remain.
 
 ## Completed corrected diagnostic
 
-[Run 37619955001](https://github.com/CrispStrobe/bw-board/actions/runs/37619955001)
+[Run 37619955001](https://github.com/CrispStrobe/cw-board/actions/runs/37619955001)
 passed all nine semantic children at harness
 `9198a522965ae35db4aff36aad63655b8a59b6fb`. The six retained profiles have
 monotonic timestamps in this run; both direct profiles authenticate the complete
@@ -94,7 +94,7 @@ the original artifact, source/build/config/reference bindings, full guest
 projections, closure and profile counts. Host: EPYC 9V74, four logical CPUs,
 Node 22.23.3. This is a diagnostic result, not a paired adoption measurement.
 
-Official [artifact 11481841500](https://api.github.com/repos/CrispStrobe/bw-board/actions/artifacts/11481841500):
+Official [artifact 11481841500](https://api.github.com/repos/CrispStrobe/cw-board/actions/artifacts/11481841500):
 ZIP 2,136,786 bytes, 122 members, SHA256
 `e054c45a996e15ca4f1373adbdf89e047eb1ee588e5c90c294654a8d4121cbaa`.
 

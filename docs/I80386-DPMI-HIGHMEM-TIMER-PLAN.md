@@ -1,28 +1,28 @@
 # Owned DPMI high-linear-memory and BIOS timer gate
 
-This is a separate free/owned fixture under draft qualification. The [current DJGPP client](https://github.com/CrispStrobe/bw-board/blob/cc5b2ac7a40788f7d0100c4a1b5b5a9996bc2c66/scripts/i80386-cwsdpmi-owned/client.c) allocates 4,096 bytes, checks 256 bytes through an LDT selector, and checks that one simulated BIOS timer interrupt returns successfully. It does **not** require an address above 1 MiB or advancing ticks. Preserve that client and its existing QEMU and [AT completion evidence](I80386-DPMI-AT-COMPLETION-RESULTS.md). [PR456](https://github.com/CrispStrobe/bw-board/pull/456) remains a draft at this checkpoint; its observed result is not a merge or a qualification of this later fixture.
+This is a separate free/owned fixture under draft qualification. The [current DJGPP client](https://github.com/CrispStrobe/cw-board/blob/cc5b2ac7a40788f7d0100c4a1b5b5a9996bc2c66/scripts/i80386-cwsdpmi-owned/client.c) allocates 4,096 bytes, checks 256 bytes through an LDT selector, and checks that one simulated BIOS timer interrupt returns successfully. It does **not** require an address above 1 MiB or advancing ticks. Preserve that client and its existing QEMU and [AT completion evidence](I80386-DPMI-AT-COMPLETION-RESULTS.md). [PR456](https://github.com/CrispStrobe/cw-board/pull/456) remains a draft at this checkpoint; its observed result is not a merge or a qualification of this later fixture.
 
-The [fourth AT loaded-main diagnostic](https://github.com/CrispStrobe/bw-board/blob/cc5b2ac7a40788f7d0100c4a1b5b5a9996bc2c66/scripts/i80386-cwsdpmi-at-owned-code/FOURTH-RESULTS.md) retained a strict whole-`.text` **FAIL**. Its authenticated comparator reported exact bytes for the owned `main` and seven wrapper extents, but the original packet omitted executable and guest code bytes. That finding motivated a separately named owned-code-at-entry profile; it did not qualify client completion or any interrupt service trace. Review the linked, audited [AT completion outcome](I80386-DPMI-AT-COMPLETION-RESULTS.md) before building on it.
+The [fourth AT loaded-main diagnostic](https://github.com/CrispStrobe/cw-board/blob/cc5b2ac7a40788f7d0100c4a1b5b5a9996bc2c66/scripts/i80386-cwsdpmi-at-owned-code/FOURTH-RESULTS.md) retained a strict whole-`.text` **FAIL**. Its authenticated comparator reported exact bytes for the owned `main` and seven wrapper extents, but the original packet omitted executable and guest code bytes. That finding motivated a separately named owned-code-at-entry profile; it did not qualify client completion or any interrupt service trace. Review the linked, audited [AT completion outcome](I80386-DPMI-AT-COMPLETION-RESULTS.md) before building on it.
 
 ## Current source checkpoint
 
-[Draft PR458](https://github.com/CrispStrobe/bw-board/pull/458) implements the
+[Draft PR458](https://github.com/CrispStrobe/cw-board/pull/458) implements the
 separate QEMU gate at
-[`6ec767b`](https://github.com/CrispStrobe/bw-board/tree/6ec767b50008beb53b012dafcf55361de3ffb146/scripts/i80386-cwsdpmi-highmem-timer).
+[`6ec767b`](https://github.com/CrispStrobe/cw-board/tree/6ec767b50008beb53b012dafcf55361de3ffb146/scripts/i80386-cwsdpmi-highmem-timer).
 Root and peer source review passed, together with pure compiler-adapter,
 strict-output, media, observer, artifact-inventory and source-admission controls.
 Exact source admission binds 105 roles and three reachable JavaScript modules.
 These controls do not execute a compiler or guest.
 
-The first [hosted QEMU attempt](https://github.com/CrispStrobe/bw-board/actions/runs/37764261886),
+The first [hosted QEMU attempt](https://github.com/CrispStrobe/cw-board/actions/runs/37764261886),
 attempt 1, passed; root and peer independently audited its original report-only
 artifact. Read the [finite QEMU result and evidence boundary](I80386-DPMI-HIGHMEM-QEMU-RESULTS.md)
 before continuing. The original source and outcome remain frozen; no rerun was
 needed. The subsequent AT outcome is recorded below. The earlier client
 and its AT evidence are unchanged.
 
-The separate AT source gate is published as [draft PR459](https://github.com/CrispStrobe/bw-board/pull/459)
-at [`41db7ba4`](https://github.com/CrispStrobe/bw-board/tree/41db7ba4a0c96076aa6a5e5c74cd70be2a0ad0d7/scripts/i80386-cwsdpmi-highmem-at).
+The separate AT source gate is published as [draft PR459](https://github.com/CrispStrobe/cw-board/pull/459)
+at [`41db7ba4`](https://github.com/CrispStrobe/cw-board/tree/41db7ba4a0c96076aa6a5e5c74cd70be2a0ad0d7/scripts/i80386-cwsdpmi-highmem-at).
 Root and peer source review and pure binding, cut, grade, driver and source
 controls passed; source admission binds 184 roles and 53 reachable JavaScript
 modules. The gate pins the QEMU executable, linker map and initial-media hashes,
@@ -30,7 +30,7 @@ authenticates ten owned code extents, and binds later observations to a private
 copy of the approved client output. Its declared limits are 120 million steps
 and 640 seconds of scenario wall time.
 
-Its first [hosted AT attempt](https://github.com/CrispStrobe/bw-board/actions/runs/37776895780),
+Its first [hosted AT attempt](https://github.com/CrispStrobe/cw-board/actions/runs/37776895780),
 attempt 1, passed; root and peer independently audited the original report-only
 artifact. Read the [finite AT result and retained strict-text failure](I80386-DPMI-HIGHMEM-AT-RESULTS.md).
 The original source and outcome remain frozen; no rerun was needed. This

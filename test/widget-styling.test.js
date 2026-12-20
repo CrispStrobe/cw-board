@@ -67,7 +67,7 @@ describe('Widget styling layout fields', () => {
     const types = [
       'joystick', 'button', 'slider', 'dpad', 'dial', 'gauge',
       'matrix', 'sevenseg', 'keyboard', 'bargraph', 'simplevga',
-      'mono_lcd', 'rgb_light', 'keypad', 'lcd', 'oled',
+      'mono_lcd', 'rgb_light', 'audio', 'status', 'keypad', 'lcd', 'oled',
     ];
     for (const t of types) {
       const name = `w_${t}`;

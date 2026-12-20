@@ -7,8 +7,8 @@ lookup and mapping addresses back to source. See [Z80 assembly](z80-assembly.md)
 for the instruction codec and the standalone source frontend.
 
 ```js
-import {assembleZ80} from 'bw-board/z80-assemble.js';
-import {createZ80Call} from 'bw-board/z80-guest.js';
+import {assembleZ80} from 'cw-board/z80-assemble.js';
+import {createZ80Call} from 'cw-board/z80-guest.js';
 
 const {entry, bytes} = assembleZ80(`
     LD B,6

@@ -86,7 +86,7 @@ jobs:
         run: |
           set -euo pipefail
           ulimit -c 0
-          timeout 180s gh api /repos/CrispStrobe/bw-board/actions/artifacts/11474662523/zip \
+          timeout 180s gh api /repos/CrispStrobe/cw-board/actions/artifacts/11474662523/zip \
             > "$RUNNER_TEMP/cold-direct-actual-qualified.zip"
           python3 -B harness/scripts/cold-direct-ram-paired/reference.py \
             "$RUNNER_TEMP/cold-direct-actual-qualified.zip" \
@@ -143,7 +143,7 @@ jobs:
           set -euo pipefail
           ulimit -c 0
           evidence="$RUNNER_TEMP/cold-direct-sampling-evidence"
-          timeout 180s gh run download 37260140804 --repo CrispStrobe/bw-board \
+          timeout 180s gh run download 37260140804 --repo CrispStrobe/cw-board \
             --name cold-compact-progress-build-only-37260140804-1 \
             --dir "$RUNNER_TEMP/cold-direct-baseline"
           baseline="$RUNNER_TEMP/cold-direct-baseline/cold-compact-progress-build-evidence/bw_direct.node"

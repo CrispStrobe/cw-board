@@ -139,7 +139,7 @@ jobs:
           set -euo pipefail
           ulimit -c 0
           evidence="$RUNNER_TEMP/cold-direct-evidence"
-          timeout 180s gh run download 37260140804 --repo CrispStrobe/bw-board \
+          timeout 180s gh run download 37260140804 --repo CrispStrobe/cw-board \
             --name cold-compact-progress-build-only-37260140804-1 \
             --dir "$RUNNER_TEMP/cold-direct-baseline"
           baseline="$RUNNER_TEMP/cold-direct-baseline/cold-compact-progress-build-evidence/bw_direct.node"

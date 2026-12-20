@@ -1,6 +1,6 @@
 # Finite ordinary-JS HDD persistence result
 
-The [hosted run38806122785](https://github.com/CrispStrobe/bw-board/actions/runs/38806122785)
+The [hosted run38806122785](https://github.com/CrispStrobe/cw-board/actions/runs/38806122785)
 passed independent original-byte review on 2026-10-15. Two fresh ordinary CLI
 processes booted the same admitted FreeDOS floppy and attached a 306×4×17
 FAT16 **master data disk**. The first wrote and closed `C:\BWKEEP.TXT`, observed
@@ -13,14 +13,14 @@ compatibility, performance, physical timing or release redistribution.
 
 ## Original identities
 
-- Tested source: [`b8f95cfdb8ee654407b63e626e46eb8859ce7b41`](https://github.com/CrispStrobe/bw-board/tree/b8f95cfdb8ee654407b63e626e46eb8859ce7b41),
+- Tested source: [`b8f95cfdb8ee654407b63e626e46eb8859ce7b41`](https://github.com/CrispStrobe/cw-board/tree/b8f95cfdb8ee654407b63e626e46eb8859ce7b41),
   tree `c459bc54c7f8e71ea2633fa07746121b4668e2c7`.
-- Attempt1, actual [job116667315031](https://github.com/CrispStrobe/bw-board/actions/runs/38806122785/job/116667315031),
-  [workflow source](https://github.com/CrispStrobe/bw-board/blob/b8f95cfdb8ee654407b63e626e46eb8859ce7b41/.github/workflows/i80386-hdd-export.yml).
-- Sole official [artifact12007362159](https://api.github.com/repos/CrispStrobe/bw-board/actions/artifacts/12007362159):
+- Attempt1, actual [job116667315031](https://github.com/CrispStrobe/cw-board/actions/runs/38806122785/job/116667315031),
+  [workflow source](https://github.com/CrispStrobe/cw-board/blob/b8f95cfdb8ee654407b63e626e46eb8859ce7b41/.github/workflows/i80386-hdd-export.yml).
+- Sole official [artifact12007362159](https://api.github.com/repos/CrispStrobe/cw-board/actions/artifacts/12007362159):
   82,511-byte ZIP, SHA-256
   `7b03d62d48907737c4774476b2a8145300d96e55ec16cacddde4126acc91b5e6`.
-- [PR625](https://github.com/CrispStrobe/bw-board/pull/625) merged at
+- [PR625](https://github.com/CrispStrobe/cw-board/pull/625) merged at
   `cb5058e5f8865110aa099ff3fbc84092668563c0` after all nine enabled checks passed.
   All 87 selected source rows, including the 79-row console map, match the
   tested source at the landed merge.
@@ -73,7 +73,7 @@ the independent acceptance authority.
 
 ## Preserved failure and next handoff
 
-The [first run38790214003](https://github.com/CrispStrobe/bw-board/actions/runs/38790214003)
+The [first run38790214003](https://github.com/CrispStrobe/cw-board/actions/runs/38790214003)
 failed with a truncated ECHO command, no completing prompt and an unchanged
 exported disk; no second process ran. Its originals remain unchanged. Accepted
 controller scan bytes did not prove guest consumption. The corrected CLI paces

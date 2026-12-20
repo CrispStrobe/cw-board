@@ -142,7 +142,12 @@ function makeMatrixModel(defaultRows, defaultCols) {
           state.brightness[i] = b;
           // Quantize: map [0,1] → 0..MATRIX_LEVELS with equal-width bins.
           // level = round(b * MATRIX_LEVELS), clamped to [0, MATRIX_LEVELS].
-          const lev = Math.min(MATRIX_LEVELS, Math.round(b * MATRIX_LEVELS));
+          // A multiplexed matrix at 1/8 duty has b = 0.125; round(0.375)
+          // would quantize it to "off" even though the eye sees a dim LED.
+          // Keep any real duty above the display floor at level 1 (dim) so a
+          // complete 1/8-duty scan stays visible, matching ledDisplayLevel.
+          const q = Math.min(MATRIX_LEVELS, Math.round(b * MATRIX_LEVELS));
+          const lev = b > 0.004 ? Math.max(1, q) : 0;
           if (state.levels[i] !== lev) changed = true;
           state.levels[i] = lev;
           state._onNs[i] = 0;

@@ -12,9 +12,12 @@ import assert from 'node:assert/strict';
 import { extractZ80Machine } from '../src/z80-extract.js';
 import { Z80Machine } from '../src/z80-machine.js';
 import { FUNSCII } from '../src/funscii-font.js';
-import { PS2Keyboard, PS2Capture } from '../src/ps2.js';
+import { PS2Keyboard, PS2Capture, SCAN_CODES } from '../src/ps2.js';
+import { createZ80Adapter } from '../src/z80-adapter.js';
+import { createDebugTarget } from '../src/debug-target-factory.js';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { ancestorCandidates } from './helpers/sibling-checkout.mjs';
 
 // The CRTC renderer reads glyph bytes MSB-left; FUNSCII is LSB-left.
 const FONT = Uint8Array.from(FUNSCII, (byte) => {
@@ -212,20 +215,33 @@ test('removing the CRTC chip select refuses by pin name', () => {
     assert.match(r.reasons.join('; '), /crtc1\.csb is undriven/);
 });
 
-test('BBC BASIC evaluates 6*7 through the CRTC terminal path', (t) => {
+test('BBC BASIC runs on the terminal I/O map from PS/2 keyboard input and prints 42', (t) => {
     const candidates = [
         process.env.BBCZ80_COM,
-        join(import.meta.dirname, '..', '..', 'brickwright', 'overlay', 'scratch-gui', 'static', 'roms', 'bbcbasic.com'),
+        ...ancestorCandidates(import.meta.dirname, ['brickwright', 'overlay', 'scratch-gui', 'static', 'roms', 'bbcbasic.com']),
         join(process.env.HOME || '', 'code', 'BBCZ80', 'bin', 'cpm', 'BBCBASIC.COM'),
     ].filter(Boolean);
     const comPath = candidates.find((p) => existsSync(p));
     if (!comPath) { t.skip('no redistributable BBCBASIC.COM beside this checkout'); return; }
     const com = readFileSync(comPath);
-    const crtcCfg = { kind: 'crtc', name: 'crtc1', at: 0x00, vramAt: 0xf000, vramSize: 0x0800, charset: FONT };
+
+    // Start from the extracted terminal map: CRTC at $00/$01, PS/2 IN buffer
+    // at $40 and ACIA at $80. CP/M needs writable page zero + code RAM for
+    // BBCBASIC.COM (loaded at $0100), so the memory layout is all-RAM while
+    // the I/O devices and PS/2 peripheral come straight from the bench.
+    const r = extractZ80Machine(textTerminalCircuit());
+    assert.ok(r.ok, r.reasons.join('; '));
+    const crtcCfg = r.ports.find((p) => p.kind === 'crtc');
+    crtcCfg.charset = FONT;
+    const bufCfg = r.ports.find((p) => p.kind === 'buffer');
+    assert.equal(bufCfg?.at, 0x40, 'PS/2 buffer is at port $40 on the extracted map');
+    assert.ok(r.peripherals.some((p) => p.kind === 'ps2' && p.buffer === 'buf1'));
+
     const m = new Z80Machine({
         clockHz: 4_000_000,
         regions: [{ kind: 'ram', start: 0, end: 0xffff }],
-        ports: [crtcCfg, { kind: 'acia6850', name: 'acia1', at: 0x80 }],
+        ports: r.ports,
+        peripherals: r.peripherals,
     }, {});
     m.load(com, 0x0100);
     m.mem[0x0000] = 0x76;
@@ -238,11 +254,86 @@ test('BBC BASIC evaluates 6*7 through the CRTC terminal path', (t) => {
     for (const [reg, val] of [[0, 49], [1, 40], [6, 25], [9, 7], [10, 0x20]]) {
         crtc.write(0, reg); crtc.write(1, val);
     }
-    const BDOS = 0xfe00;
-    const keys = [];
-    const lines = ['10 PRINT 6*7'];
+
+    // A PS/2 capture fills the same $40 buffer the bench wires. The guest
+    // console reads a byte once while DA is asserted, like an IN read.
+    const kbd = new PS2Keyboard();
+    let pending = null;
+    let scanReads = 0;
+    const cap = new PS2Capture(kbd, {
+        gapCycles: 4000,
+        onByte: (byte) => { pending = byte; },
+        onDa: (level) => { if (!level) pending = null; },
+    });
+    m.attachDevice('ps2_kbd1', cap);
+    m.chips.buf1.read = () => {
+        if (!cap.da || pending === null) return 0;
+        const byte = pending;
+        pending = null;
+        scanReads++;
+        return byte;
+    };
+
+    // Minimal CP/M BIOS keyboard driver: translate Set 2 make codes (with
+    // Shift) read from the $40 buffer into ASCII for BBC BASIC.
+    const keyForCode = new Map(Object.entries(SCAN_CODES).map(([key, code]) => [code, key]));
+    const named = {
+        space: ' ', enter: '\r', minus: '-', equals: '=', comma: ',', period: '.',
+        slash: '/', semicolon: ';', lbracket: '[', rbracket: ']'
+    };
+    const shiftedSymbols = {
+        '1': '!', '2': '"', '3': '#', '4': '$', '5': '%', '6': '^', '7': '&',
+        '8': '*', '9': '(', '0': ')', '-': '_', '=': '+', '[': '{', ']': '}',
+        ',': '<', '.': '>', '/': '?'
+    };
+    const shiftKeyFor = new Map(Object.entries(shiftedSymbols).map(([key, ch]) => [ch, key]));
+    let shift = false, breakNext = false, extendedNext = false;
+    const asciiKeys = [];
+    const pumpScan = () => {
+        for (let n = 0; n < 16; n++) {
+            const byte = m.chips.buf1.read();
+            if (byte === 0) break;
+            if (byte === 0xe0) { extendedNext = true; continue; }
+            if (extendedNext) { extendedNext = false; continue; }
+            if (byte === 0xf0) { breakNext = true; continue; }
+            const key = keyForCode.get(byte);
+            if (!key) { breakNext = false; continue; }
+            if (breakNext) {
+                breakNext = false;
+                if (key === 'lshift' || key === 'rshift') shift = false;
+                continue;
+            }
+            if (key === 'lshift' || key === 'rshift') { shift = true; continue; }
+            let ch = named[key] ?? (key.length === 1 ? key : null);
+            if (ch && shift) ch = /[a-z]/.test(ch) ? ch.toUpperCase() : (shiftedSymbols[ch] ?? ch);
+            if (ch) asciiKeys.push(ch.charCodeAt(0));
+        }
+    };
+    // Queue scan codes and put them on the PS/2 wire one frame at a time, so
+    // a slow guest echo cannot miss a frame before it reads the previous byte.
+    const scanQueue = [];
+    const enqueueKey = (fn) => {
+        const before = kbd.fifo.length;
+        fn();
+        scanQueue.push(...kbd.fifo.splice(before));
+    };
+    const typeAscii = (text) => {
+        for (const ch of text) {
+            let key;
+            let needShift = false;
+            if (ch === '\r' || ch === '\n') key = 'enter';
+            else if (ch === ' ') key = 'space';
+            else if (/[A-Z]/.test(ch)) { key = ch.toLowerCase(); needShift = true; }
+            else if (shiftKeyFor.has(ch)) { key = shiftKeyFor.get(ch); needShift = true; }
+            else key = ch;
+            if (needShift) enqueueKey(() => kbd.keyDown('lshift'));
+            enqueueKey(() => kbd.keyDown(key));
+            enqueueKey(() => kbd.keyUp(key));
+            if (needShift) enqueueKey(() => kbd.keyUp('lshift'));
+        }
+    };
+
     let raw = '', phase = 'boot', runMark = -1, prevCh = 10, tailPrompt = false, cursor = 0;
-    const type = (s) => { for (const ch of s) keys.push(ch.charCodeAt(0)); };
     const emit = (ch) => {
         raw += String.fromCharCode(ch);
         crtc.vram[cursor] = ch & 0xff;
@@ -253,19 +344,29 @@ test('BBC BASIC evaluates 6*7 through the CRTC terminal path', (t) => {
     };
     const ret = () => { m.cpu.pc = m.cpu._pop16(); };
     const setA = (v) => { m.cpu.a = v & 0xff; m.cpu.l = v & 0xff; };
-    m.pcTraps.set(BDOS, () => {
+    const waitRead = (cpu) => { ret(); cpu.pc = 0x0005; return 17; };
+    m.pcTraps.set(0xfe00, () => {
         const cpu = m.cpu;
+        const keys = asciiKeys;
         switch (cpu.c) {
             case 0: return 17;
             case 1:
-                if (!keys.length) { ret(); cpu.pc = 0x0005; return 17; }
+                pumpScan();
+                if (!keys.length) return waitRead(cpu);
                 setA(keys.shift()); break;
             case 2: emit(cpu.e); break;
             case 6:
-                if (cpu.e === 0xff) setA(keys.length ? keys.shift() : 0);
-                else if (cpu.e === 0xfe) setA(keys.length ? 0xff : 0);
-                else if (cpu.e === 0xfd) { if (!keys.length) { ret(); cpu.pc = 0x0005; return 17; } setA(keys.shift()); }
-                else emit(cpu.e);
+                if (cpu.e === 0xff) {
+                    pumpScan();
+                    setA(keys.length ? keys.shift() : 0);
+                } else if (cpu.e === 0xfe) {
+                    pumpScan();
+                    setA(keys.length ? 0xff : 0);
+                } else if (cpu.e === 0xfd) {
+                    pumpScan();
+                    if (!keys.length) return waitRead(cpu);
+                    setA(keys.shift());
+                } else emit(cpu.e);
                 break;
             case 9: {
                 let a = cpu.de;
@@ -279,14 +380,17 @@ test('BBC BASIC evaluates 6*7 through the CRTC terminal path', (t) => {
             case 10: {
                 const buf = cpu.de; const max = m.mem[buf]; let count = 0;
                 while (count < max) {
-                    if (!keys.length) { ret(); cpu.pc = 0x0005; return 17; }
+                    pumpScan();
+                    if (!keys.length) return waitRead(cpu);
                     const ch = keys.shift();
                     if (ch === 13) break;
                     m.mem[(buf + 2 + count) & 0xffff] = ch; emit(ch); count++;
                 }
                 m.mem[(buf + 1) & 0xffff] = count; emit(13); emit(10); break;
             }
-            case 11: setA(keys.length ? 0xff : 0); break;
+            case 11:
+                pumpScan();
+                setA(keys.length ? 0xff : 0); break;
             case 12: cpu.hl = 0x0022; setA(0x22); break;
             default: setA(0); break;
         }
@@ -294,23 +398,31 @@ test('BBC BASIC evaluates 6*7 through the CRTC terminal path', (t) => {
         return 17;
     });
 
-    let spent = 0;
+    let spent = 0, typedProgram = false, typedRun = false;
     while (spent < 6_000_000) {
-        if (tailPrompt && !keys.length) {
+        if (tailPrompt) {
             tailPrompt = false;
             if (phase === 'boot' || phase === 'typing') {
-                phase = 'typing';
-                if (lines.length) type(`${lines.shift()}\r`);
-                else { runMark = -1; type('RUN\r'); phase = 'running'; }
-            } else {
-                break; // back at prompt after the run
+                if (!typedProgram) {
+                    typedProgram = true; phase = 'typing';
+                    typeAscii('10 PRINT 6*7\r');
+                } else if (!typedRun) {
+                    typedRun = true; runMark = -1;
+                    typeAscii('RUN\r');
+                    phase = 'running';
+                }
+            } else if (phase === 'running') {
+                break;
             }
+        }
+        if (scanQueue.length && pending === null && kbd.fifo.length === 0) {
+            kbd.fifo.push(scanQueue.shift());
         }
         m.step(); spent++;
     }
     const out = runMark > 0 ? raw.slice(runMark) : raw;
-    assert.match(out, /\b42\b/, `BBC BASIC prints the evaluated result: ${JSON.stringify(out)}`);
-    // Output was written to the CRTC's shared RAM at $F000, not just the host string.
+    assert.match(out, /\b42\b/, `BBC BASIC prints the evaluated result from PS/2 input: ${JSON.stringify(out)}`);
+    assert.ok(scanReads > 0, 'the program\'s keys entered through the PS/2 buffer, not a host array');
     const screen = String.fromCharCode(...Array.from(crtc.vram.slice(0, cursor)));
     assert.match(screen, /42/, 'the BASIC output is in the CRTC shared-RAM screen');
     const f = crtc.videoFrame();
@@ -319,3 +431,139 @@ test('BBC BASIC evaluates 6*7 through the CRTC terminal path', (t) => {
     assert.ok(f.rgba.some((v) => v > 0), 'the terminal frame contains rendered glyph pixels');
 });
 
+test('Z80 PS/2 bridge requires the DA wire and delivers a captured byte once', () => {
+    const makeBoard = (withDa) => {
+        const kbd = new PS2Keyboard();
+        const nets = [
+            { id: 'n_da', terminals: withDa
+                ? [{ part: 'kbd1', terminal: 'da' }, { part: 'cpu1', terminal: 'intb' }]
+                : [{ part: 'kbd1', terminal: 'da' }] },
+        ];
+        for (let bit = 0; bit < 8; bit++) {
+            const group = bit < 4 ? 1 : 2;
+            nets.push({ id: `n_d${bit}`, terminals: [
+                { part: 'kbd1', terminal: `d${bit}` },
+                { part: 'buf1', terminal: `${group}a${bit % 4}` },
+            ] });
+        }
+        const board = {
+            parts: [{ id: 'kbd1', kind: 'ps2' }, { id: 'buf1', kind: '74hc244' }],
+            nets,
+            getDeviceState(id) { return id === 'kbd1' ? { _kbd: kbd } : null; },
+            readPin() { return 0; },
+            setPin() {},
+            advanceTo() {},
+        };
+        return { board, kbd };
+    };
+    const runRead = (adapter) => {
+        const m = adapter.machine;
+        m.mem[0] = 0xdb; m.mem[1] = 0x40; m.mem[2] = 0x76; // IN A,($40); HALT
+        m.cpu.pc = 0;
+        m.cpu.halted = 0;
+        m.step();
+        return m.cpu.a;
+    };
+    const config = {
+        clockHz: 4_000_000,
+        regions: [{ kind: 'ram', start: 0, end: 0xffff }],
+        ports: [{ kind: 'buffer', name: 'buf1', at: 0x40 }],
+    };
+
+    {
+        const { board, kbd } = makeBoard(true);
+        const adapter = createZ80Adapter({ config });
+        adapter.attachBoard(board);
+        assert.equal(runRead(adapter), 0, 'no key yet');
+        kbd.fifo.push(0x32);
+        adapter.advanceNs(1_000_000);
+        assert.equal(runRead(adapter), 0x32, 'DA delivers the captured scan code');
+        assert.equal(runRead(adapter), 0, 'the captured byte is consumed once');
+    }
+    {
+        const { board, kbd } = makeBoard(false);
+        const adapter = createZ80Adapter({ config });
+        adapter.attachBoard(board);
+        kbd.fifo.push(0x32);
+        adapter.advanceNs(1_000_000);
+        assert.equal(runRead(adapter), 0, 'cutting the DA wire prevents input');
+    }
+});
+
+test('Z80 CP/M console reads PS/2 keys through the wired $40 buffer', () => {
+    const r = extractZ80Machine(textTerminalCircuit());
+    assert.ok(r.ok, r.reasons.join('; '));
+    const kbd = new PS2Keyboard();
+    const nets = [{ id: 'n_da', terminals: [{ part: 'kbd1', terminal: 'da' }, { part: 'cpu1', terminal: 'intb' }] }];
+    for (let bit = 0; bit < 8; bit++) {
+        const group = bit < 4 ? 1 : 2;
+        nets.push({ id: `n_d${bit}`, terminals: [
+            { part: 'kbd1', terminal: `d${bit}` },
+            { part: 'buf1', terminal: `${group}a${bit % 4}` },
+        ] });
+    }
+    const board = {
+        parts: [{ id: 'kbd1', kind: 'ps2' }, { id: 'buf1', kind: '74hc244' }],
+        nets,
+        getDeviceState(id) { return id === 'kbd1' ? { _kbd: kbd } : null; },
+        readPin() { return 0; }, setPin() {}, advanceTo() {},
+    };
+    // A three-character console program: read char, echo it, repeat, warm boot.
+    const com = [];
+    for (let i = 0; i < 3; i++) {
+        com.push(0x0e, 0x01, 0xcd, 0x05, 0x00, // LD C,1; CALL 5 (console input)
+            0x5f, 0x0e, 0x02, 0xcd, 0x05, 0x00); // LD E,A; LD C,2; CALL 5 (console output)
+    }
+    com.push(0x0e, 0x00, 0xcd, 0x05, 0x00, 0x76); // LD C,0; CALL 5; HALT
+    const serial = [];
+    const adapter = createZ80Adapter({
+        config: { clockHz: 4_000_000, regions: r.regions, ports: r.ports, peripherals: r.peripherals },
+        cpm: { com: Uint8Array.from(com) },
+    });
+    adapter.onSerial(byte => serial.push(byte));
+    adapter.attachBoard(board);
+    kbd.fifo.push(
+        SCAN_CODES['6'], 0xf0, SCAN_CODES['6'],
+        SCAN_CODES.lshift, SCAN_CODES['8'], 0xf0, SCAN_CODES['8'], 0xf0, SCAN_CODES.lshift,
+        SCAN_CODES['7'], 0xf0, SCAN_CODES['7']);
+    for (let i = 0; i < 30 && serial.length < 3; i++) adapter.advanceNs(1_000_000);
+    assert.equal(String.fromCharCode(...serial), '6*7', 'Shift+8 became *, proving Set 2 decoding');
+});
+
+test('Z80 passive peripheral snapshot exposes CRTC geometry/registers and PS/2 capture byte', async () => {
+    const r = extractZ80Machine(textTerminalCircuit());
+    assert.ok(r.ok, r.reasons.join('; '));
+    const crtcPort = r.ports.find((p) => p.kind === 'crtc');
+    crtcPort.charset = FONT;
+    const { target, adapter } = await createDebugTarget('z80', {
+        config: { clockHz: 1_000_000, regions: r.regions, ports: r.ports, peripherals: r.peripherals },
+        rom: terminalRom(),
+    });
+    adapter.machine.chips.buf1.read = () => 0;
+    adapter.advanceNs(5_000_000);
+    const crtc = target.peripheralState('crtc');
+    assert.equal(crtc.cols, 40);
+    assert.equal(crtc.rows, 25);
+    assert.equal(crtc.charH, 8);
+    assert.equal(crtc.fontMissing, false);
+    assert.equal(crtc.cells[0], 0x41, 'the live screen cell is A');
+    assert.equal(crtc.regs[1], 40);
+    assert.equal(crtc.firstCellAddr, 0);
+    assert.equal(crtc.lastCellAddr, 40 * 25 - 1, 'observable MA address of the last visible cell');
+    assert.deepEqual(crtc.scanRow[0], {
+        addr: 0, char: 0x41, scanLine: 0,
+        glyphByte: FONT[0x41 * 8], cursor: false,
+        bits: Array.from({ length: 8 }, (_, px) => Boolean((FONT[0x41 * 8] >> (7 - px)) & 1)),
+    });
+    assert.equal(target.peripheralState('ps2'), null, 'no capture attached yet');
+
+    const kbd = new PS2Keyboard();
+    const cap = new PS2Capture(kbd);
+    adapter.machine.attachDevice('ps2_kbd1', cap);
+    kbd.fifo.push(0x32);
+    adapter.advanceNs(5_000_000);
+    const ps2 = target.peripheralState('ps2');
+    assert.equal(ps2.byte, 0x32);
+    assert.equal(ps2.parityOk, true);
+    assert.equal(target.peripheralState('vdp'), null);
+});

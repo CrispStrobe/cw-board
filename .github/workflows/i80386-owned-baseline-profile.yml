@@ -39,8 +39,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir "$RUNNER_TEMP/owned-bulk-context"
-          gh api /repos/CrispStrobe/bw-board/actions/artifacts/11226630502 > "$RUNNER_TEMP/owned-bulk-context/artifact-metadata.json"
-          gh api /repos/CrispStrobe/bw-board/actions/artifacts/11226630502/zip > "$RUNNER_TEMP/original-build.zip"
+          gh api /repos/CrispStrobe/cw-board/actions/artifacts/11226630502 > "$RUNNER_TEMP/owned-bulk-context/artifact-metadata.json"
+          gh api /repos/CrispStrobe/cw-board/actions/artifacts/11226630502/zip > "$RUNNER_TEMP/original-build.zip"
           {
             sha256sum publication/scripts/ci-profile-i80386-owned-baseline.py
             cat /proc/loadavg

@@ -37,7 +37,7 @@ jobs:
           evidence="$RUNNER_TEMP/direct-v8-first-build-profiler-header-evidence"
           mkdir -m 700 "$evidence"
           test "$(git --no-replace-objects rev-parse HEAD)" = "$BW_EXPECTED_HEAD"
-          timeout 120s git --no-replace-objects fetch --no-tags --depth 1 https://github.com/CrispStrobe/bw-board.git 77fd5fbbc132d48622eb0790c0b2d66a6e66a5a4
+          timeout 120s git --no-replace-objects fetch --no-tags --depth 1 https://github.com/CrispStrobe/cw-board.git 77fd5fbbc132d48622eb0790c0b2d66a6e66a5a4
           git --no-replace-objects cat-file -e 77fd5fbbc132d48622eb0790c0b2d66a6e66a5a4^{commit}
           test -z "$(git --no-replace-objects status --porcelain=v1 -uall)"
           timeout 30s python3 -B scripts/xv6-js-rollback-direct-v8-first-build-profiler-header/source-control.py > "$evidence/control.stdout" 2> "$evidence/control.stderr"

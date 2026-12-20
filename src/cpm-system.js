@@ -123,7 +123,7 @@ export function buildCpmDisk(ccpBdos, files = {}) {
  * the CPM64K config, so its MC6850 ACIA console is present): load CCP+BDOS +
  * BIOS, mount a saved RAM-disk or build one from starter files, wire its host controller onto ports
  * $10–$15, and cold-boot at the BIOS entry. This is the one place the boot is
- * defined; both the standalone {@link createCpmSystem} and bw-board's z80
+ * defined; both the standalone {@link createCpmSystem} and cw-board's z80
  * adapter's `cpmSystem` path call it, so the GUI and the CLI boot identically.
  *
  * @param {object} machine a Z80Machine on the CPM64K config

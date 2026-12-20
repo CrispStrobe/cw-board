@@ -82,7 +82,7 @@ export const ELECTRICAL_FIELDS = Object.freeze(new Set([
 /**
  * @typedef {object} Card
  * @property {string} id            part number as printed on the device
- * @property {string} kind          the bw-board kind whose stamp it uses
+ * @property {string} kind          the cw-board kind whose stamp it uses
  * @property {string} provenance    WHERE each number came from — required
  * @property {object} params        parameters, keys drawn from ELECTRICAL_FIELDS
  * @property {string} [spiceModel]  the SPICE .model body, derived if absent
@@ -150,7 +150,7 @@ const CARDS = {
         id: '2N2222', kind: 'npn',
         provenance: "bw-circuit-ui exporters/spice.js '.model 2N2222 NPN "
             + "(Bf=200 Is=1e-14)' — the fleet's existing figure, moved here "
-            + 'rather than restated; vbe 0.7 is bw-board\'s npn default',
+            + 'rather than restated; vbe 0.7 is cw-board\'s npn default',
         params: {beta: 200, is: 1e-14, vbe: 0.7}
     },
     // ---- VHF bipolar (radio front end) -------------------------------------

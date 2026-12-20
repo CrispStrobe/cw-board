@@ -1044,7 +1044,7 @@ function snapshot(rows) {
         // So the consumer's check is `schema >= 1`, not "does the field look
         // present". Bump this on any change to row shape or field meaning.
         schema: 1,
-        source: { repo: 'https://github.com/CrispStrobe/bw-board', sha, read },
+        source: { repo: 'https://github.com/CrispStrobe/cw-board', sha, read },
         rows,
     };
 }

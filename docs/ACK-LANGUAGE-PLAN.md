@@ -4,7 +4,7 @@ Status: DOS standard-handle repair implemented; review candidate, 2026-11-29.
 Source inspected: `7edad380200f800fd42b4fee6c859d1cf908db33`.
 
 This is the engine part of the
-[Brickwright ANSI C, Pascal and BASIC plan](https://github.com/CrispStrobe/brickwright/blob/main/docs/ACK-LANGUAGE-PLAN.md).
+[CrispWright ANSI C, Pascal and BASIC plan](https://github.com/CrispStrobe/crispwright/blob/main/docs/ACK-LANGUAGE-PLAN.md).
 The existing [CrispStrobe/ack fork](https://github.com/CrispStrobe/ack) owns compiler
 work; its [integration plan](https://github.com/CrispStrobe/ack/blob/default/doc/BRICKWRIGHT-PLAN.md)
 records upstream provenance and compiler qualification. Keep this work in the
@@ -13,8 +13,8 @@ destinations; the coordinated changes may initially be under review.
 
 ## Ownership and current evidence
 
-`bw-board` owns instruction execution, machine state, loaders and supported
-hardware behaviour. Brickwright owns the editor, compile-service client and
+`cw-board` owns instruction execution, machine state, loaders and supported
+hardware behaviour. CrispWright owns the editor, compile-service client and
 application-level DOS/CP/M routing. `brickwright-media-lab` owns redistributable
 samples, build recipes, hashes and captured execution evidence. A compiler
 response is not an engine acceptance result.
@@ -24,7 +24,7 @@ ACK already has two useful integration points:
 | Target | Existing repository evidence | What it establishes |
 | --- | --- | --- |
 | `msdos86` | [Media-lab ACK project](https://github.com/CrispStrobe/brickwright-media-lab/tree/main/projects/ack), including Pascal, C and Modula-2 samples run through `scripts/run-dos.mjs` | Specific 8086 DOS programs ran. The recorded Pascal sample also reports an `OUTPUT` close diagnostic; retain that observation until a fresh run diagnoses it. |
-| `cpm` | [Brickwright ACK workflow](https://github.com/CrispStrobe/brickwright/blob/main/.github/workflows/ack-z80-cpm.yml) and [CP/M test](https://github.com/CrispStrobe/brickwright/blob/main/test/cpm-z80.test.mjs) | A real ACK Pascal `.COM` is exercised by Brickwright's CP/M program runner on the Z80 core. This is distinct from qualification of a complete booted CP/M system. |
+| `cpm` | [CrispWright ACK workflow](https://github.com/CrispStrobe/crispwright/blob/main/.github/workflows/ack-z80-cpm.yml) and [CP/M test](https://github.com/CrispStrobe/crispwright/blob/main/test/cpm-z80.test.mjs) | A real ACK Pascal `.COM` is exercised by CrispWright's CP/M program runner on the Z80 core. This is distinct from qualification of a complete booted CP/M system. |
 
 The table describes committed tests and historical receipts, not a fresh run
 at every later branch head. The bounded diagnostic below preserves the original
@@ -34,7 +34,7 @@ The whole language matrix and downstream adoption remain separate gates.
 ## Observed DOS Pascal standard-handle failure — 2026-11-29
 
 The [minimal trace](receipts/ack-dos-close-20261129/trace.json) records a real
-Pascal `.COM` on **unmodified `bw-board` revision
+Pascal `.COM` on **unmodified `cw-board` revision
 `7edad380200f800fd42b4fee6c859d1cf908db33`**. It prints the expected line, then
 reports `file OUTPUT: close error` and exits **103** after 5,457 runner steps.
 The 100,000-step diagnostic budget was not exhausted. This is a failed guest,
@@ -58,7 +58,7 @@ without changing guest registers, handlers or return values.
 | `INT 21h`, `AX=4C67h` — terminate | Exit code `67h` = 103 |
 
 The cause is the DOS layer's inconsistent standard-handle bookkeeping.
-[`src/i8086-dos.js`](https://github.com/CrispStrobe/bw-board/blob/7edad380200f800fd42b4fee6c859d1cf908db33/src/i8086-dos.js)
+[`src/i8086-dos.js`](https://github.com/CrispStrobe/cw-board/blob/7edad380200f800fd42b4fee6c859d1cf908db33/src/i8086-dos.js)
 starts its handle map empty. Write, IOCTL and duplication treat standard
 handles implicitly, but close requires a map entry. Consequently closing the
 already-used stdout handle fails. `unsupported: []` is expected here: function
@@ -126,7 +126,7 @@ JS
 ### Standard-handle lifetime repair — implemented candidate
 
 The focused ownership claim was accepted in
-[PR #793](https://github.com/CrispStrobe/bw-board/pull/793), merged at
+[PR #793](https://github.com/CrispStrobe/cw-board/pull/793), merged at
 `af56b14a1f02ae7ff88e9245891aa2ee27b6a3d0`, before implementation. The repair
 is in the existing `src/i8086-dos.js`; no CPU or compiler change is needed.
 
@@ -177,7 +177,7 @@ node --test test/i8086-dos.test.mjs test/i8086-ack-pascal.test.mjs
 
 These local results do not represent hosted CI, a merged implementation or a
 refreshed whole language matrix. Engine review/qualification precedes an exact
-Brickwright package adoption and new media execution receipts. The compiler
+CrispWright package adoption and new media execution receipts. The compiler
 pin, consumer route, release and endpoint remain unchanged.
 
 ## Target identity is part of the contract
@@ -209,7 +209,7 @@ an actual unsupported-operation failure without widening the advertised support.
 - [x] Record ownership, existing evidence and ABI boundaries in this plan.
 - [ ] Consume the exact compiler revision, source fixtures, compiler arguments
   and output hashes from the coordinated ACK/media-lab work.
-- [ ] Record the precise `bw-board` commit used for execution separately from
+- [ ] Record the precise `cw-board` commit used for execution separately from
   the application's shipping pin. A moving branch is not a reproducible input.
 - [ ] Retain compiler/runtime notices with any new checked-in compiled fixture.
   Follow [the contribution guide](CONTRIBUTING.md) and [third-party notices](../THIRD-PARTY.md).
@@ -237,8 +237,8 @@ or missing output is a failed or explicitly blocked result.
   adoption as separate reported results.
 
 The initial implementation is the ACK fork's reproducible build/compile helpers
-and the media lab's execution-receipt consumer. Brickwright's service claim was
-merged in [PR 1870](https://github.com/CrispStrobe/brickwright/pull/1870);
+and the media lab's execution-receipt consumer. CrispWright's service claim was
+merged in [PR 1870](https://github.com/CrispStrobe/crispwright/pull/1870);
 service implementation, qualification and deployment remain separate steps.
 The concrete engine failure above supplied the focused follow-up accepted in
 PR #793. Its implementation and local regression are recorded above; hosted
@@ -247,7 +247,7 @@ qualification, implementation landing and downstream adoption remain separate.
 ### 3. Adopt qualified changes downstream
 
 If engine code changes become necessary, qualify them here first and land them
-through the repository's normal review process. Brickwright then adopts the
+through the repository's normal review process. CrispWright then adopts the
 reviewed full SHA through its existing package-pin workflow and runs its own
 consumer checks. A documentation-only engine plan requires no package pin bump.
 

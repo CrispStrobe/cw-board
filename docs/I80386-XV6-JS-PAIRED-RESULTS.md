@@ -1,9 +1,9 @@
 # Stock xv6 JavaScript accelerator paired result
 
-Updated 2026-10-07. [Actual run 37627659600](https://github.com/CrispStrobe/bw-board/actions/runs/37627659600)
+Updated 2026-10-07. [Actual run 37627659600](https://github.com/CrispStrobe/cw-board/actions/runs/37627659600)
 passes semantic and performance gates at source
 `22ca742ed60e1350ed96110986a09b2ce84620ac` in
-[PR429](https://github.com/CrispStrobe/bw-board/pull/429).
+[PR429](https://github.com/CrispStrobe/cw-board/pull/429).
 Root and a separate reviewer independently audited the original artifact with
 standard-library readers, without importing producer helpers or rerunning the guest.
 
@@ -48,7 +48,7 @@ Raw RAM/disk/media/kernel bytes are omitted; their matching hashes and fresh
 build receipt are bindings, not independent replay of omitted guest memory.
 Interrupt logs are capped at 64 entries, not a complete ordered bus trace.
 
-[Artifact 11484909563](https://api.github.com/repos/CrispStrobe/bw-board/actions/artifacts/11484909563)
+[Artifact 11484909563](https://api.github.com/repos/CrispStrobe/cw-board/actions/artifacts/11484909563)
 contains 89 members, ZIP 140,040 bytes, SHA256
 `9dbe478782e2a0ddbbc75d19ec6c2389a55473cc9517908d376b476e39740330`.
 The inventory binds all closed evidence files; parent stdout/stderr are retained

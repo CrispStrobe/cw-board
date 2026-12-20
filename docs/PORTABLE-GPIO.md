@@ -47,7 +47,7 @@ that branch; no default branch is merged. Consumers adopt the exact producer SHA
 import {
   PORTABLE_GPIO_PROFILES, getPortableGpioProfile, logicalPinForTerminal,
   resolvePortableGpioController,
-} from 'bw-board/portable-gpio.js';
+} from 'cw-board/portable-gpio.js';
 
 const { controller, profile, pins, pinMap } = resolvePortableGpioController(board);
 console.log(profile.label, profile.nominalVoltage, profile.numbering);

@@ -16,7 +16,7 @@ It records a KVM Skylake 4-vCPU host running Node 20.20.2 at source revision
 `853c667de3f7025eb3bc6342d1c7f5f1e74b76cf`.
 The [GitHub receipt](receipts/2026-09-28-x86-platform-gh.json) and
 [runner CPU details](receipts/2026-09-28-x86-platform-gh-lscpu.txt) are from
-[run 36422589375](https://github.com/CrispStrobe/bw-board/actions/runs/36422589375)
+[run 36422589375](https://github.com/CrispStrobe/cw-board/actions/runs/36422589375)
 at source revision `6b74b9364e706ca11e00178e6e67e22f619aac67`: an AMD
 EPYC 7763 runner with four logical CPUs and Node 22.23.2. Its 8086 core and
 machine measured 47.19× and 29.84× XT; the 386 core and AT machine measured
@@ -43,8 +43,8 @@ git archive --format=tar HEAD package.json src scripts/bench-x86-platforms.mjs \
   | tar -xf - -C x86-kaggle-bundle/source
 git rev-parse HEAD > x86-kaggle-bundle/source/source-revision.txt
 tar -C x86-kaggle-bundle/source -czf \
-  x86-kaggle-bundle/bw-board-x86-bench.tar.gz .
-sha256sum x86-kaggle-bundle/bw-board-x86-bench.tar.gz
+  x86-kaggle-bundle/cw-board-x86-bench.tar.gz .
+sha256sum x86-kaggle-bundle/cw-board-x86-bench.tar.gz
 ```
 
 Upload the directory as a Kaggle dataset with its usual `dataset-metadata.json`,
@@ -60,8 +60,8 @@ push after the source dataset and kernel metadata are ready.
 ## Kaggle receipts
 
 Both Kaggle runs used bundle revision `853c667de3f7025eb3bc6342d1c7f5f1e74b76cf`
-with Node 20.19.0 and four logical CPUs. The [CPU run](https://www.kaggle.com/code/chr1s4/bw-board-x86-rtx-cpu)
-reported a Xeon at 2.20 GHz; the [GPU-attached run](https://www.kaggle.com/code/chr1s4/bw-board-x86-rtx-gpu)
+with Node 20.19.0 and four logical CPUs. The [CPU run](https://www.kaggle.com/code/chr1s4/cw-board-x86-rtx-cpu)
+reported a Xeon at 2.20 GHz; the [GPU-attached run](https://www.kaggle.com/code/chr1s4/cw-board-x86-rtx-gpu)
 reported a Xeon at 2.00 GHz and two Tesla T4s. Raw [CPU](receipts/2026-09-28-x86-platform-kaggle-cpu.json)
 and [GPU-attached](receipts/2026-09-28-x86-platform-kaggle-gpu.json) JSON
 receipts preserve all three pass times and final guest state.
@@ -81,9 +81,9 @@ GPU host. The 386 configured virtual-time factors were 0.165×/0.556× and
 
 ## Hosted ordinary-JS diagnostic — 2026-10-14
 
-[Run38628917093](https://github.com/CrispStrobe/bw-board/actions/runs/38628917093)
+[Run38628917093](https://github.com/CrispStrobe/cw-board/actions/runs/38628917093)
 passed root and independent original-packet consistency audits at
-[source c2f0936d](https://github.com/CrispStrobe/bw-board/blob/c2f0936d5fcc22e3757531eeaa30828413a6ede7/scripts/bench-x86-platforms.mjs).
+[source c2f0936d](https://github.com/CrispStrobe/cw-board/blob/c2f0936d5fcc22e3757531eeaa30828413a6ede7/scripts/bench-x86-platforms.mjs).
 The media-free five-operation real-mode loop used one million steps, three
 measured passes and an excluded warmup. All four paths reached AX65534,
 BX65535, IP0 and memory word65535. This covers functional core/machine paths,
@@ -103,7 +103,7 @@ the AT scheduler charges six. Their factors against the declared 16 MHz
 profile therefore are not physical clock throughput or comparable speed-target
 measurements. The core-versus-AT gap does not establish a CPU cost share.
 
-The sole [original artifact11925262354](https://api.github.com/repos/CrispStrobe/bw-board/actions/artifacts/11925262354)
+The sole [original artifact11925262354](https://api.github.com/repos/CrispStrobe/cw-board/actions/artifacts/11925262354)
 is 2245 bytes, SHA256 `7f5124e6aefaea6fe082e1cc30ce1b4ca519e33f74a830ce9a6a8bc2d87c1da6`.
 This current-source diagnostic is GitHub-only; the historical VPS and Kaggle
 receipts above retain their own source/runtime/workload scope.
@@ -119,7 +119,7 @@ running it. No additional profile, benchmark or GUI adoption is reported here.
 
 ## Adopted literal-mask operational checkpoint — 2026-10-15
 
-The sole [run38711737457](https://github.com/CrispStrobe/bw-board/actions/runs/38711737457)
+The sole [run38711737457](https://github.com/CrispStrobe/cw-board/actions/runs/38711737457)
 succeeded on merged source `bfe99d562e9b57a819ec92025faafba271b8751c`, after
 isolated literal-mask adoption. Original metadata, artifact, arithmetic and
 three source roles (benchmark, workflow and CPU) passed independent review.
@@ -152,7 +152,7 @@ observed checkpoints are not a paired experiment; do not infer a speedup or
 regression ratio between them. The separate authored paired gate retains its
 own workload and limits.
 
-The sole [artifact11963296391](https://api.github.com/repos/CrispStrobe/bw-board/actions/artifacts/11963296391)
+The sole [artifact11963296391](https://api.github.com/repos/CrispStrobe/cw-board/actions/artifacts/11963296391)
 is 2173 bytes, ZIP SHA256
 `bdb9984286d5a8d480e9861ec432b67a27e72979159fe7771fe4f05779b24e3b`.
 No benchmark retry, guest replay or consumer pin update was needed for this

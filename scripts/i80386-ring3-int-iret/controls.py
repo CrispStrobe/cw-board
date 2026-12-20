@@ -3768,7 +3768,7 @@ def setup_v6_controls(export_sample=False):
                 lines.append(line)
             route=''.join(lines)
             self.assertTrue(route and route != tail)
-            self.assertIn("if: ${{ github.event.action == 'labeled'",route)
+            self.assertIn("if: \"${{ (github.event.action == 'labeled'",route)
             checkout='actions/checkout@11d5960a326750d5838078e36cf38b85af677262'
             node='actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020'
             self.assertEqual(route.count(checkout),1);self.assertEqual(route.count(node),1)
@@ -4380,7 +4380,7 @@ def setup_v7_controls(export_sample=False):
                 lines.append(line)
             route=''.join(lines)
             self.assertTrue(route and route != tail)
-            self.assertIn("if: ${{ github.event.action == 'labeled' && github.event.label.name == 'x86-ring3-setup-runtime-inventory-v7' && github.actor == 'CrispStrobe' && github.run_attempt == '1' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false }}",route)
+            self.assertIn("if: \"${{ (github.event.action == 'labeled' && github.event.label.name == 'x86-ring3-setup-runtime-inventory-v7' && github.actor == 'CrispStrobe' && github.run_attempt == '1' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false) && github.event.pull_request.draft != true }}\"",route)
             checkout='actions/checkout@11d5960a326750d5838078e36cf38b85af677262'
             node='actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020'
             self.assertEqual(route.count(checkout),1);self.assertEqual(route.count(node),1)
@@ -5249,7 +5249,7 @@ def setup_v8_controls(export_sample=False,export_ops=False):
                 lines.append(line)
             route=''.join(lines)
             self.assertTrue(route and route != tail)
-            self.assertIn("if: ${{ github.event.action == 'labeled' && github.event.label.name == 'x86-ring3-setup-runtime-inventory-v8' && github.actor == 'CrispStrobe' && github.run_attempt == '1' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false }}",route)
+            self.assertIn("if: \"${{ (github.event.action == 'labeled' && github.event.label.name == 'x86-ring3-setup-runtime-inventory-v8' && github.actor == 'CrispStrobe' && github.run_attempt == '1' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false) && github.event.pull_request.draft != true }}\"",route)
             checkout='actions/checkout@11d5960a326750d5838078e36cf38b85af677262'
             node='actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020'
             self.assertEqual(route.count(checkout),1);self.assertEqual(route.count(node),1)
@@ -6313,7 +6313,7 @@ def image_env_diagnostic_controls():
         def test_workflow_activated_only_for_distinct_owner_event_and_forwards_through_env_i(self):
             workflow=(HERE.parent.parent/'.github/workflows/i80386-ring3-int-iret.yml').read_text()
             route=workflow.split('  image-env-diagnostic-v1:\n',1)[1]
-            self.assertIn("if: ${{ true && github.event.action == 'labeled'",route)
+            self.assertIn("if: \"${{ (true && github.event.action == 'labeled'",route)
             self.assertIn("github.event.label.name == 'x86-ring3-image-env-diagnostic-v1'",route)
             self.assertIn("github.run_attempt == '1'",route)
             self.assertIn("github.event.pull_request.head.repo.full_name == github.repository",route)
@@ -7950,7 +7950,7 @@ def setup_v9_controls():
             start=workflow.index('  setup-runtime-inventory-v9:\n')
             end=workflow.index('  setup-runtime-inventory-v8:\n',start)
             route=workflow[start:end]
-            self.assertIn("if: ${{ github.event.action == 'labeled' && github.event.label.name == 'x86-ring3-setup-runtime-inventory-v9'",route)
+            self.assertIn("if: \"${{ (github.event.action == 'labeled' && github.event.label.name == 'x86-ring3-setup-runtime-inventory-v9'",route)
             self.assertEqual(route.count('actions/checkout@11d5960a326750d5838078e36cf38b85af677262'),1)
             self.assertEqual(route.count('actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020'),1)
             for term in ('node-version: 22.23.3','--setup-v9-image-shell','--setup-runtime-inventory-v9',
@@ -9868,8 +9868,8 @@ def same_job_actual_controls():
                 '  ring3-same-job-actual-v1:\n',1)[0]
             v1=workflow.split('  ring3-same-job-actual-v1:\n',1)[1].split(
                 '  host-baseline-v1:\n',1)[0]
-            self.assertIn("if: ${{ github.event.action == 'labeled'",v2)
-            self.assertIn("if: ${{ false && github.event.action == 'labeled'",v1)
+            self.assertIn("if: \"${{ (github.event.action == 'labeled'",v2)
+            self.assertIn("if: \"${{ (false && github.event.action == 'labeled'",v1)
             for mode in ('same-job-setup-v2','same-job-cleanup-v2',
                          'same-job-image-shell-v2','same-job-guest-service-v2'):
                 with self.subTest(mode=mode),patch.object(p,'SAME_JOB_ACTUAL_V2_ENABLED',False),\
@@ -9921,7 +9921,7 @@ def same_job_actual_controls():
             start=workflow.index('  ring3-same-job-actual-v1:\n')
             end=workflow.index('  host-baseline-v1:\n',start)
             route=workflow[start:end]
-            self.assertIn("if: ${{ false && github.event.action == 'labeled'",route)
+            self.assertIn("if: \"${{ (false && github.event.action == 'labeled'",route)
             self.assertIn("github.event.label.name == 'x86-ring3-same-job-actual-v1'",route)
             self.assertEqual(route.count('actions/checkout@11d5960a326750d5838078e36cf38b85af677262'),1)
             self.assertEqual(route.count('actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020'),1)

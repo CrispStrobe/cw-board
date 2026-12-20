@@ -2,7 +2,7 @@
  * Current ratings — two budgets: chip I/O pins and supply rail.
  *
  * OWNERSHIP: bw-parts owns the rating DATA (bw-parts/current-ratings.json).
- * bw-board owns the SEMANTICS and the DRC checks.
+ * cw-board owns the SEMANTICS and the DRC checks.
  *
  * Schema (from bw-parts cf3eb7d):
  *   { chip_mA: number|'circuit'|null, supply_mA: number|'circuit'|null }

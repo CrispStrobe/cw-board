@@ -31,6 +31,7 @@ import { getDevice } from './devices.js';
 import { JUNCTION_TEMPCO_V_PER_K, ntcResistanceAt } from './thermal.js';
 import { CooMatrix, SparseLU, toCSC } from './sparse.js';
 import { spiceExpValue, spicePulseVoltage, spicePwlValue, spiceSineValue } from './source-waveforms.js';
+import { bsim3Params, bsim3Eval, isBsim3Part } from './mos-bsim3.js';
 
 class Matrix {
   /**
@@ -1000,10 +1001,24 @@ function bjtTransientCharge(part, vbe, vbc, em, transient) {
   const charge = ebersMollCharges(vbe, vbc, em);
   const slope = ebersMollChargeCompanion(vbe, vbc, em);
   const trap = transient.method === 'trap';
-  const rate = (trap ? 2 : 1) / Math.max(transient.dtSec, 1e-15);
-  const ibe = rate * (charge.qbe - previous.qbe) - (trap ? transient.capCurrents?.get(be) ?? 0 : 0);
-  const ibc = rate * (charge.qbc - previous.qbc) - (trap ? transient.capCurrents?.get(bc) ?? 0 : 0);
-  const gpi = rate * slope.cbe, gmu = rate * (slope.cbc + slope.cbeVbc), gcR = -rate * slope.cbc;
+  let ibe, ibc, gpi, gmu, gcR;
+  if (transient.method === 'gear2' && gear2HasHistory(transient, be) && gear2HasHistory(transient, bc)) {
+    const { a0, a1, a2 } = bdf2Coefficients(transient.dtSec, transient.dtPrevSec);
+    const prev2 = ebersMollCharges(transient.capVoltagesPrev.get(be) ?? 0,
+      transient.capVoltagesPrev.get(bc) ?? 0, em);
+    ibe = a0 * charge.qbe + a1 * previous.qbe + a2 * prev2.qbe;
+    ibc = a0 * charge.qbc + a1 * previous.qbc + a2 * prev2.qbc;
+    gpi = a0 * slope.cbe;
+    gmu = a0 * (slope.cbc + slope.cbeVbc);
+    gcR = -a0 * slope.cbc;
+  } else {
+    const rate = (trap ? 2 : 1) / Math.max(transient.dtSec, 1e-15);
+    ibe = rate * (charge.qbe - previous.qbe) - (trap ? transient.capCurrents?.get(be) ?? 0 : 0);
+    ibc = rate * (charge.qbc - previous.qbc) - (trap ? transient.capCurrents?.get(bc) ?? 0 : 0);
+    gpi = rate * slope.cbe;
+    gmu = rate * (slope.cbc + slope.cbeVbc);
+    gcR = -rate * slope.cbc;
+  }
   return {ibe, ibc, gpi, gmu, gcF: 0, gcR,
     ieqB: ibe + ibc - gpi * vbe - gmu * vbc,
     ieqC: -ibc - gcR * vbc};
@@ -1582,7 +1597,7 @@ const WINDING_TERMINALS = { inductor: ['a', 'b'], transformer: ['p1', 'p2', 's1'
 const LIVE_MNA_TOPOLOGY = new WeakMap();
 
 const SOURCE_SPAN_PARAMS = ['volts', 'emf', 'vcc'];
-const VOLTAGE_ROW_KINDS = new Set(['vcc', 'opamp', 'vcvs', 'vsource', 'capacitor']);
+const VOLTAGE_ROW_KINDS = new Set(['vcc', 'opamp', 'vcvs', 'ccvs', 'cccs', 'vsource', 'capacitor']);
 
 function indexMnaParts(parts) {
   const bipolars = [], voltageSources = [], voltageRows = [], capacitors = [];
@@ -1751,7 +1766,258 @@ function prepareMnaTopology(parts, nets, powerOff, testNodeB) {
   return { nets, groundNetId, mergedGndIds, partMap, nodeIndex, nodeCount, explicitGround };
 }
 
+/**
+ * Normalize transient integration method selector (`'trapezoidal' | 'trap'` → `'trap'`,
+ * `'euler' | 'be'` → `'be'`, defaulting to `'be'` for backward compatibility with stiff
+ * digital/MCU circuits).
+ *
+ * @param {string | undefined | null} method
+ * @returns {'trap' | 'be'}
+ */
+export function normalizeIntegrationMethod(method) {
+  if (typeof method === 'string') {
+    const m = method.trim().toLowerCase();
+    if (m === 'trap' || m === 'trapezoidal') return 'trap';
+    if (m === 'gear' || m === 'gear2' || m === 'gear-2' || m === 'bdf2') return 'gear2';
+    if (m === 'euler' || m === 'be' || m === 'backward-euler' || m === 'backward_euler') return 'be';
+  }
+  return 'be';
+}
+
+/** Variable-step BDF2 coefficients for derivative at t_{n+1}. */
+function bdf2Coefficients(dtSec, dtPrevSec) {
+  const h = Math.max(Number(dtSec) || 0, 1e-15);
+  const hp = Number.isFinite(dtPrevSec) && dtPrevSec > 0 ? dtPrevSec : h;
+  const denom = h * (h + hp);
+  return {
+    h, hp,
+    a0: (2 * h + hp) / denom,
+    a1: -(h + hp) / (h * hp),
+    a2: h / (hp * (h + hp)),
+  };
+}
+
+function gear2HasHistory(transient, key) {
+  return transient?.method === 'gear2' && Number.isFinite(transient.dtPrevSec)
+    && transient.dtPrevSec > 0 && transient.capVoltagesPrev instanceof Map
+    && transient.capVoltagesPrev.has(key);
+}
+
+function gear2HasInductorHistory(transient, key) {
+  return transient?.method === 'gear2' && Number.isFinite(transient.dtPrevSec)
+    && transient.dtPrevSec > 0 && transient.inductorCurrentsPrev instanceof Map
+    && transient.inductorCurrentsPrev.has(key);
+}
+
+/**
+ * Capacitor companion as Norton `{ g, iHist }` with
+ * `i(a -> b) = g*v - iHist`.  Supports BE, trapezoidal and Gear-2/BDF2.
+ */
+function capacitorCompanion(transient, key, farads, forceBe = false) {
+  const C = farads;
+  const h = Math.max(transient.dtSec, 1e-15);
+  const method = forceBe ? 'be' : transient.method;
+  if (method === 'gear2' && gear2HasHistory(transient, key)) {
+    const { a0, a1, a2 } = bdf2Coefficients(h, transient.dtPrevSec);
+    const vPrev = transient.capVoltages?.get(key) ?? 0;
+    const vPrev2 = transient.capVoltagesPrev.get(key);
+    const g = C * a0;
+    return { g, iHist: -C * (a1 * vPrev + a2 * vPrev2) };
+  }
+  if (method === 'trap') {
+    const g = 2 * C / h;
+    const vPrev = transient.capVoltages?.get(key) ?? 0;
+    const iPrev = transient.capCurrents?.get(key) ?? 0;
+    return { g, iHist: g * vPrev + iPrev };
+  }
+  const g = C / h;
+  const vPrev = transient.capVoltages?.get(key) ?? 0;
+  return { g, iHist: g * vPrev };
+}
+
+/** Inductor companion `{ g, iNorton }` with `i(a -> b) = g*v + iNorton`. */
+function inductorCompanion(transient, key, henrys) {
+  const L = Math.max(henrys, 1e-12);
+  const h = Math.max(transient.dtSec, 1e-15);
+  if (transient.method === 'gear2' && gear2HasInductorHistory(transient, key)) {
+    const { a0, a1, a2 } = bdf2Coefficients(h, transient.dtPrevSec);
+    const iPrev = transient.inductorCurrents?.get(key) ?? 0;
+    const iPrev2 = transient.inductorCurrentsPrev.get(key);
+    return {
+      g: 1 / (a0 * L),
+      iNorton: -(a1 * iPrev + a2 * iPrev2) / a0,
+      order: 2,
+    };
+  }
+  if (transient.method === 'trap') {
+    const g = h / (2 * L);
+    const iPrev = transient.inductorCurrents?.get(key) ?? 0;
+    const vPrev = transient.inductorVoltages?.get(key) ?? 0;
+    return { g, iNorton: iPrev + g * vPrev, order: 2 };
+  }
+  const g = h / L;
+  const iPrev = transient.inductorCurrents?.get(key) ?? 0;
+  return { g, iNorton: iPrev, order: 1 };
+}
+
+/**
+ * Expand optional first-class passive parasitics on capacitors (`esr`, `esl`, `rleak`)
+ * and inductors (`dcr`, `rcore`, `cp`) into explicit internal MNA nodes and elements.
+ *
+ * Equivalent networks:
+ *   - Capacitor (a--b): a --[C]-- (nC) --[ESR]-- (nESL) --[ESL]-- b, with [Rleak] across a--b.
+ *   - Inductor  (a--b): a --[L]-- (nDCR) --[DCR]-- b, with [Rcore] and [Cp] across a--b.
+ *
+ * Idempotent: stripped parasitic keys are removed from the expanded core part, so
+ * repeated calls return `{ parts, nets, expanded: false }` with zero allocations.
+ *
+ * @param {import('./types.js').Part[]} parts
+ * @param {import('./types.js').Net[]} nets
+ * @returns {{ parts: import('./types.js').Part[], nets: import('./types.js').Net[], expanded: boolean }}
+ */
+export function expandPassiveParasitics(parts, nets) {
+  let hasAny = false;
+  for (const p of parts) {
+    const P = p.params;
+    if (!P) continue;
+    if (p.kind === 'capacitor'
+        && ((Number(P.esr) > 0) || (Number(P.esl) > 0) || (Number(P.rleak) > 0))) {
+      hasAny = true;
+      break;
+    }
+    if (p.kind === 'inductor'
+        && ((Number(P.dcr) > 0) || (Number(P.rcore) > 0) || (Number(P.cp) > 0))) {
+      hasAny = true;
+      break;
+    }
+  }
+  if (!hasAny) return { parts, nets, expanded: false };
+
+  const outParts = [];
+  const outNets = nets.map((n) => ({ ...n, terminals: n.terminals.map((t) => ({ ...t })) }));
+  const netById = new Map(outNets.map((n) => [n.id, n]));
+  const ensureNet = (id) => {
+    let net = netById.get(id);
+    if (!net) {
+      net = { id, terminals: [] };
+      outNets.push(net);
+      netById.set(id, net);
+    }
+    return net;
+  };
+  const findNetObj = (partId, terminal) =>
+    outNets.find((n) => n.terminals.some((t) => t.part === partId && t.terminal === terminal));
+  const moveTerminal = (fromNet, partId, terminal, toNetId) => {
+    const idx = fromNet.terminals.findIndex((t) => t.part === partId && t.terminal === terminal);
+    if (idx >= 0) fromNet.terminals.splice(idx, 1);
+    ensureNet(toNetId).terminals.push({ part: partId, terminal });
+  };
+
+  for (const p of parts) {
+    const P = p.params ?? {};
+    if (p.kind === 'capacitor') {
+      const esr = Number(P.esr) > 0 ? Number(P.esr) : 0;
+      const esl = Number(P.esl) > 0 ? Number(P.esl) : 0;
+      const rleak = Number(P.rleak) > 0 ? Number(P.rleak) : 0;
+      if (!esr && !esl && !rleak) {
+        outParts.push(p);
+        continue;
+      }
+      const netA = findNetObj(p.id, 'a');
+      const netB = findNetObj(p.id, 'b');
+      if (!netA || !netB) {
+        outParts.push(p);
+        continue;
+      }
+      const coreParams = { ...P };
+      delete coreParams.esr;
+      delete coreParams.esl;
+      delete coreParams.rleak;
+      outParts.push({ ...p, params: coreParams });
+
+      if (esr > 0 || esl > 0) {
+        const nC = `__par_${p.id}_c`;
+        moveTerminal(netB, p.id, 'b', nC);
+        let curNetId = nC;
+        if (esr > 0) {
+          const esrId = `__par_${p.id}_esr`;
+          const nextNetId = esl > 0 ? `__par_${p.id}_esl` : netB.id;
+          outParts.push({ id: esrId, kind: 'resistor', params: { ohms: esr }, terminals: ['a', 'b'] });
+          ensureNet(curNetId).terminals.push({ part: esrId, terminal: 'a' });
+          ensureNet(nextNetId).terminals.push({ part: esrId, terminal: 'b' });
+          curNetId = nextNetId;
+        }
+        if (esl > 0) {
+          const eslId = `__par_${p.id}_esl`;
+          outParts.push({ id: eslId, kind: 'inductor', params: { henrys: esl }, terminals: ['a', 'b'] });
+          ensureNet(curNetId).terminals.push({ part: eslId, terminal: 'a' });
+          netB.terminals.push({ part: eslId, terminal: 'b' });
+        }
+      }
+      if (rleak > 0) {
+        const rleakId = `__par_${p.id}_rleak`;
+        outParts.push({ id: rleakId, kind: 'resistor', params: { ohms: rleak }, terminals: ['a', 'b'] });
+        netA.terminals.push({ part: rleakId, terminal: 'a' });
+        netB.terminals.push({ part: rleakId, terminal: 'b' });
+      }
+      continue;
+    }
+
+    if (p.kind === 'inductor') {
+      const dcr = Number(P.dcr) > 0 ? Number(P.dcr) : 0;
+      const rcore = Number(P.rcore) > 0 ? Number(P.rcore) : 0;
+      const cp = Number(P.cp) > 0 ? Number(P.cp) : 0;
+      if (!dcr && !rcore && !cp) {
+        outParts.push(p);
+        continue;
+      }
+      const netA = findNetObj(p.id, 'a');
+      const netB = findNetObj(p.id, 'b');
+      if (!netA || !netB) {
+        outParts.push(p);
+        continue;
+      }
+      const coreParams = { ...P };
+      delete coreParams.dcr;
+      delete coreParams.rcore;
+      delete coreParams.cp;
+      outParts.push({ ...p, params: coreParams });
+
+      if (dcr > 0) {
+        const nDcr = `__par_${p.id}_dcr`;
+        const dcrId = `__par_${p.id}_dcr`;
+        moveTerminal(netB, p.id, 'b', nDcr);
+        outParts.push({ id: dcrId, kind: 'resistor', params: { ohms: dcr }, terminals: ['a', 'b'] });
+        ensureNet(nDcr).terminals.push({ part: dcrId, terminal: 'a' });
+        netB.terminals.push({ part: dcrId, terminal: 'b' });
+      }
+      if (rcore > 0) {
+        const rcoreId = `__par_${p.id}_rcore`;
+        outParts.push({ id: rcoreId, kind: 'resistor', params: { ohms: rcore }, terminals: ['a', 'b'] });
+        netA.terminals.push({ part: rcoreId, terminal: 'a' });
+        netB.terminals.push({ part: rcoreId, terminal: 'b' });
+      }
+      if (cp > 0) {
+        const cpId = `__par_${p.id}_cp`;
+        outParts.push({ id: cpId, kind: 'capacitor', params: { farads: cp }, terminals: ['a', 'b'] });
+        netA.terminals.push({ part: cpId, terminal: 'a' });
+        netB.terminals.push({ part: cpId, terminal: 'b' });
+      }
+      continue;
+    }
+
+    outParts.push(p);
+  }
+
+  return { parts: outParts, nets: outNets, expanded: true };
+}
+
 export function solveMNA(parts, nets, pinSources, controls, vcc, opts = {}) {
+  const parExp = expandPassiveParasitics(parts, nets);
+  if (parExp.expanded) {
+    parts = parExp.parts;
+    nets = parExp.nets;
+  }
   const powerOff = opts.powerOff ?? false;
   const testNodeA = opts.testNodeA;
   const testNodeB = opts.testNodeB;
@@ -1769,7 +2035,22 @@ export function solveMNA(parts, nets, pinSources, controls, vcc, opts = {}) {
   benchTemperatureC = opts.temperatureC ?? 25;
   tempVfShiftV = (benchTemperatureC - 25) * JUNCTION_TEMPCO_V_PER_K;
   partTemperatures = opts.partTemperatures && opts.partTemperatures.size ? opts.partTemperatures : null;
-  const transient = opts.transient ?? null;
+  const rawTransient = opts.transient ?? null;
+  const transient = rawTransient
+    ? {
+        ...rawTransient,
+        method: normalizeIntegrationMethod(
+          rawTransient.integrationMethod ?? rawTransient.method ?? opts.integrationMethod,
+        ),
+        capVoltages: rawTransient.capVoltages ?? new Map(),
+        inductorCurrents: rawTransient.inductorCurrents ?? new Map(),
+        capVoltagesPrev: rawTransient.capVoltagesPrev instanceof Map
+          ? rawTransient.capVoltagesPrev : null,
+        inductorCurrentsPrev: rawTransient.inductorCurrentsPrev instanceof Map
+          ? rawTransient.inductorCurrentsPrev : null,
+        dtPrevSec: Number.isFinite(rawTransient.dtPrevSec) ? rawTransient.dtPrevSec : null,
+      }
+    : null;
   const reuseTopology = opts.reuseBoardTopology === true && !powerOff && !testNodeA && !testNodeB;
   const cached = reuseTopology ? LIVE_MNA_TOPOLOGY.get(nets) : undefined;
   const cachedTopology = cached?.parts === parts ? cached.topology : undefined;
@@ -1890,10 +2171,43 @@ export function solveMNA(parts, nets, pinSources, controls, vcc, opts = {}) {
     }
   }
 
+  // VDMOS power MOSFET intrinsic nodes when series rd, rs, or rg > 0.
+  /** @type {Map<string, number>} */
+  const vdmosDrainIndex = new Map();
+  /** @type {Map<string, number>} */
+  const vdmosSourceIndex = new Map();
+  /** @type {Map<string, number>} */
+  const vdmosGateIndex = new Map();
+  for (const part of parts) {
+    if (part.kind !== 'vdmos') continue;
+    const vp = vdmosParams(part);
+    if (reuseTopology && preparedTopology.explicitGround
+        && (vp.rd > 0 || vp.rs > 0 || vp.rg > 0) && nodeIndex === preparedTopology.nodeIndex) {
+      nodeIndex = new Map(nodeIndex);
+    }
+    if (vp.rd > 0) {
+      const key = `\u0000vdmos-drain:${part.id}`;
+      vdmosDrainIndex.set(part.id, nodeCount);
+      nodeIndex.set(key, nodeCount++);
+    }
+    if (vp.rs > 0) {
+      const key = `\u0000vdmos-source:${part.id}`;
+      vdmosSourceIndex.set(part.id, nodeCount);
+      nodeIndex.set(key, nodeCount++);
+    }
+    if (vp.rg > 0) {
+      const key = `\u0000vdmos-gate:${part.id}`;
+      vdmosGateIndex.set(part.id, nodeCount);
+      nodeIndex.set(key, nodeCount++);
+    }
+  }
+
   // Count voltage sources (VCC only, unless powerOff)
   let vsCount = 0;
   /** @type {Map<string, number>} part id → voltage source index in the extra rows */
   const vsIndex = new Map();
+  /** @type {Map<string, number>} part id → 0V sensing branch index (ccvs/cccs) */
+  const senseIndex = new Map();
   const railOwner = new Map();   // vcc netId -> the part that owns its row
   /** Rails driven to two different voltages — a short, worth reporting. */
   const railConflicts = [];
@@ -1940,6 +2254,30 @@ export function solveMNA(parts, nets, pinSources, controls, vcc, opts = {}) {
         if ((outpNet && nodeIndex.has(outpNet)) ||
             (outnNet && nodeIndex.has(outnNet))) {
           vsIndex.set(part.id, vsCount++);
+        }
+      }
+      // Current-controlled voltage source (H): 0V sensing branch + controlled output row
+      if (part.kind === 'ccvs') {
+        const inpNet = findNet(nets, part.id, 'inp');
+        const innNet = findNet(nets, part.id, 'inn');
+        if ((inpNet && nodeIndex.has(inpNet)) ||
+            (innNet && nodeIndex.has(innNet))) {
+          senseIndex.set(part.id, vsCount++);
+        }
+        const outpNet = findNet(nets, part.id, 'outp');
+        const outnNet = findNet(nets, part.id, 'outn');
+        if ((outpNet && nodeIndex.has(outpNet)) ||
+            (outnNet && nodeIndex.has(outnNet))) {
+          vsIndex.set(part.id, vsCount++);
+        }
+      }
+      // Current-controlled current source (F): 0V sensing branch row
+      if (part.kind === 'cccs') {
+        const inpNet = findNet(nets, part.id, 'inp');
+        const innNet = findNet(nets, part.id, 'inn');
+        if ((inpNet && nodeIndex.has(inpNet)) ||
+            (innNet && nodeIndex.has(innNet))) {
+          senseIndex.set(part.id, vsCount++);
         }
       }
       // Independent voltage source (may have current limit for CC mode)
@@ -2007,6 +2345,8 @@ export function solveMNA(parts, nets, pinSources, controls, vcc, opts = {}) {
   // dense semantics; reset() keeps the slot pattern across NR iterations.
   const A = new CooMatrix(dim);
   const b = new Float64Array(dim);
+  const useMosBatch = opts.useMosBatch !== false;
+  const mosBatch = useMosBatch ? buildMosBatch(parts, nets, nodeIndex, groundNetId, A) : null;
 
   // ─── Stamp elements ─────────────────────────────────────────────────────
 
@@ -2071,7 +2411,7 @@ export function solveMNA(parts, nets, pinSources, controls, vcc, opts = {}) {
       && (!findNet(nets, part.id, 'anode') || !findNet(nets, part.id, 'cathode'))) continue;
     if (part.kind === 'led' || part.kind === 'diode' || part.kind === 'npn'
         || part.kind === 'pnp' || part.kind === 'zener'
-        || part.kind === 'nmos' || part.kind === 'pmos') {
+        || part.kind === 'nmos' || part.kind === 'pmos' || part.kind === 'vdmos') {
       diodeVoltages.set(part.id, 0); // initial guess
       if ((part.kind === 'npn' || part.kind === 'pnp') && ebersMollParams(part)) {
         bjtVbc.set(part.id, 0);
@@ -2083,6 +2423,9 @@ export function solveMNA(parts, nets, pinSources, controls, vcc, opts = {}) {
           mosVsb.set(part.id, 0);
           mosVdb.set(part.id, 0);
         }
+      }
+      if (part.kind === 'vdmos') {
+        mosVds.set(part.id, 0);
       }
     }
     // Region memory (`opts.opampRegionsGuess`, the previous solution's map):
@@ -2227,6 +2570,10 @@ export function solveMNA(parts, nets, pinSources, controls, vcc, opts = {}) {
         if (mosVdb.has(part.id)) mosVdb.set(part.id, s * (wv(part.id, 'drain') - wv(part.id, 'bulk')));
         const region = warm.mosRegions?.get(part.id);
         if (typeof region === 'string') mosRegions.set(part.id, region);
+      } else if (k === 'vdmos') {
+        const vp = vdmosParams(part);
+        diodeVoltages.set(part.id, vp.sign * (wv(part.id, 'gate') - wv(part.id, 'source')));
+        if (mosVds.has(part.id)) mosVds.set(part.id, vp.sign * (wv(part.id, 'drain') - wv(part.id, 'source')));
       } else {
         diodeVoltages.set(part.id, wv(part.id, 'anode') - wv(part.id, 'cathode'));
       }
@@ -2627,12 +2974,21 @@ export function solveMNA(parts, nets, pinSources, controls, vcc, opts = {}) {
             //   trap: i(t+h) = i(t) + (h/2L)·(v(t+h) + v(t))
             //         → G = h/2L, Norton I = i(t) + G·v(t)
             const L = /** @type {number} */ (part.params.henrys ?? part.params.henries ?? 0.001);
-            const h = Math.max(transient.dtSec, 1e-15);
-            const iPrev = transient.inductorCurrents.get(part.id) ?? 0;
-            const trap = transient.method === 'trap';
-            const g = trap ? h / (2 * Math.max(L, 1e-12)) : h / Math.max(L, 1e-12);
-            const vPrev = trap ? (transient.inductorVoltages?.get(part.id) ?? 0) : 0;
-            const iNorton = iPrev + (trap ? g * vPrev : 0);
+            let g, iNorton;
+            if (transient.method === 'gear2' && gear2HasInductorHistory(transient, part.id)) {
+              const companion = inductorCompanion(transient, part.id, L);
+              g = companion.g; iNorton = companion.iNorton;
+            } else if (transient.method === 'gear2') {
+              g = Math.max(transient.dtSec, 1e-15) / Math.max(L, 1e-12);
+              iNorton = transient.inductorCurrents.get(part.id) ?? 0;
+            } else {
+              const h = Math.max(transient.dtSec, 1e-15);
+              const iPrev = transient.inductorCurrents.get(part.id) ?? 0;
+              const trap = transient.method === 'trap';
+              g = trap ? h / (2 * Math.max(L, 1e-12)) : h / Math.max(L, 1e-12);
+              const vPrev = trap ? (transient.inductorVoltages?.get(part.id) ?? 0) : 0;
+              iNorton = iPrev + (trap ? g * vPrev : 0);
+            }
             const netA = findNet(nets, part.id, 'a');
             const netB = findNet(nets, part.id, 'b');
             stampTwoTerminal(A, netA, netB, g, nodeIndex);
@@ -2640,6 +2996,16 @@ export function solveMNA(parts, nets, pinSources, controls, vcc, opts = {}) {
             const idxB = netB ? nodeIndex.get(netB) : undefined;
             if (idxA !== undefined) b[idxA] -= iNorton; // i flows a→b
             if (idxB !== undefined) b[idxB] += iNorton;
+          } else if (opts.holdInductorCurrents instanceof Map) {
+            // State-preserving live edit: enforce the stored winding current
+            // as an ideal current source at this instant.
+            const iHold = opts.holdInductorCurrents.get(part.id) ?? 0;
+            const netA = findNet(nets, part.id, 'a');
+            const netB = findNet(nets, part.id, 'b');
+            const idxA = netA ? nodeIndex.get(netA) : undefined;
+            const idxB = netB ? nodeIndex.get(netB) : undefined;
+            if (idxA !== undefined) b[idxA] -= iHold;
+            if (idxB !== undefined) b[idxB] += iHold;
           } else {
             // DC steady-state: an inductor is a short (1 mΩ wire).
             stampTwoTerminal(A,
@@ -2664,14 +3030,28 @@ export function solveMNA(parts, nets, pinSources, controls, vcc, opts = {}) {
           if (transient) {
             const { g11, g12, g22 } = transformerGamma(part);
             const h = Math.max(transient.dtSec, 1e-15);
-            const trap = transient.method === 'trap';
-            const sc = trap ? h / 2 : h;
-            const iP = transient.inductorCurrents.get(part.id + ':p') ?? 0;
-            const iS = transient.inductorCurrents.get(part.id + ':s') ?? 0;
-            const vpP = trap ? (transient.inductorVoltages?.get(part.id + ':p') ?? 0) : 0;
-            const vpS = trap ? (transient.inductorVoltages?.get(part.id + ':s') ?? 0) : 0;
-            const inP = iP + (trap ? sc * (g11 * vpP + g12 * vpS) : 0);
-            const inS = iS + (trap ? sc * (g12 * vpP + g22 * vpS) : 0);
+            const keyP = part.id + ':p', keyS = part.id + ':s';
+            let sc, inP, inS;
+            if (transient.method === 'gear2' && gear2HasInductorHistory(transient, keyP)
+                && gear2HasInductorHistory(transient, keyS)) {
+              const { a0, a1, a2 } = bdf2Coefficients(h, transient.dtPrevSec);
+              sc = 1 / a0;
+              const iP = transient.inductorCurrents.get(keyP) ?? 0;
+              const iS = transient.inductorCurrents.get(keyS) ?? 0;
+              const iP2 = transient.inductorCurrentsPrev.get(keyP);
+              const iS2 = transient.inductorCurrentsPrev.get(keyS);
+              inP = -(a1 * iP + a2 * iP2) / a0;
+              inS = -(a1 * iS + a2 * iS2) / a0;
+            } else {
+              const trap = transient.method === 'trap';
+              sc = trap ? h / 2 : h;
+              const iP = transient.inductorCurrents.get(keyP) ?? 0;
+              const iS = transient.inductorCurrents.get(keyS) ?? 0;
+              const vpP = trap ? (transient.inductorVoltages?.get(keyP) ?? 0) : 0;
+              const vpS = trap ? (transient.inductorVoltages?.get(keyS) ?? 0) : 0;
+              inP = iP + (trap ? sc * (g11 * vpP + g12 * vpS) : 0);
+              inS = iS + (trap ? sc * (g12 * vpP + g22 * vpS) : 0);
+            }
             stampPortCoupling(A, netP1, netP2, netP1, netP2, sc * g11, nodeIndex);
             stampPortCoupling(A, netP1, netP2, netS1, netS2, sc * g12, nodeIndex);
             stampPortCoupling(A, netS1, netS2, netP1, netP2, sc * g12, nodeIndex);
@@ -2718,12 +3098,23 @@ export function solveMNA(parts, nets, pinSources, controls, vcc, opts = {}) {
             const damp = part.params.dampedBy;
             const damped = damp
               && opts.deviceStates?.get(damp.part)?.poleClamped?.[damp.channel] === true;
-            const trap = transient.method === 'trap' && !damped;
-            const vPrev = transient.capVoltages.get(part.id) ?? 0;
-            const iPrev = trap ? (transient.capCurrents?.get(part.id) ?? 0) : 0;
-            const resistance = h / ((trap ? 2 : 1) * C);
-            stampCapTransientSource(A, b, part, nets, nodeIndex, vsIndex,
-              resistance, vPrev + resistance * iPrev);
+            if (transient.method === 'gear2' && !damped
+                && gear2HasHistory(transient, part.id)) {
+              const { a0, a1, a2 } = bdf2Coefficients(h, transient.dtPrevSec);
+              const vPrev = transient.capVoltages.get(part.id) ?? 0;
+              const vPrev2 = transient.capVoltagesPrev.get(part.id);
+              const resistance = 1 / (C * a0);
+              const vHistory = -(a1 * vPrev + a2 * vPrev2) / a0;
+              stampCapTransientSource(A, b, part, nets, nodeIndex, vsIndex,
+                resistance, vHistory);
+            } else {
+              const trap = transient.method === 'trap' && !damped;
+              const vPrev = transient.capVoltages.get(part.id) ?? 0;
+              const iPrev = trap ? (transient.capCurrents?.get(part.id) ?? 0) : 0;
+              const resistance = h / ((trap ? 2 : 1) * C);
+              stampCapTransientSource(A, b, part, nets, nodeIndex, vsIndex,
+                resistance, vPrev + resistance * iPrev);
+            }
           } else if (capVoltagesIn && vsIndex.has(part.id)) {
             // Instantaneous solve: hold the stored voltage as a source row.
             // (Only the first cap of each net pair carries the row — see
@@ -2753,13 +3144,22 @@ export function solveMNA(parts, nets, pinSources, controls, vcc, opts = {}) {
           break;
 
         case 'nmos':
-          stampNMOS(A, b, part, nets, nodeIndex, groundNetId, diodeVoltages, mosRegions.get(part.id), mosVds, mosVsb, mosVdb);
+          if (!mosBatch) {
+            stampNMOS(A, b, part, nets, nodeIndex, groundNetId, diodeVoltages, mosRegions.get(part.id), mosVds, mosVsb, mosVdb);
+          }
           stampParasitics(A, b, part, nets, nodeIndex, transient ?? parasiticHold, parasiticsOf.get(part.id));
           break;
 
         case 'pmos':
-          stampPMOS(A, b, part, nets, nodeIndex, groundNetId, diodeVoltages, mosRegions.get(part.id), mosVds, mosVsb, mosVdb);
+          if (!mosBatch) {
+            stampPMOS(A, b, part, nets, nodeIndex, groundNetId, diodeVoltages, mosRegions.get(part.id), mosVds, mosVsb, mosVdb);
+          }
           stampParasitics(A, b, part, nets, nodeIndex, transient ?? parasiticHold, parasiticsOf.get(part.id));
+          break;
+
+        case 'vdmos':
+          stampVDMOS(A, b, part, nets, nodeIndex, diodeVoltages, mosVds,
+            vdmosDrainIndex, vdmosSourceIndex, vdmosGateIndex, transient);
           break;
 
         case 'opamp':
@@ -2775,6 +3175,14 @@ export function solveMNA(parts, nets, pinSources, controls, vcc, opts = {}) {
           // meaning and makes the macromodel's operating point a clamp±
           // ping-pong through the rails — so it engages only in transient.
           stampVCCS(A, b, part, nets, nodeIndex, transient ? vccsClamps : null);
+          break;
+
+        case 'ccvs':
+          stampCCVS(A, b, part, nets, nodeIndex, vsIndex, senseIndex);
+          break;
+
+        case 'cccs':
+          stampCCCS(A, b, part, nets, nodeIndex, senseIndex);
           break;
 
         case 'vsource':
@@ -2946,6 +3354,10 @@ export function solveMNA(parts, nets, pinSources, controls, vcc, opts = {}) {
       if (idxB !== undefined) b[idxB] -= testCurrent;
     }
 
+    if (mosBatch) {
+      stampMosBatch(mosBatch, A, b, diodeVoltages, mosRegions, mosVds, mosVsb, mosVdb);
+    }
+
     // GMIN, AND WHERE NGSPICE ACTUALLY PUTS IT.
     //
     // ngspice puts GMIN across pn JUNCTIONS and nothing on a node diagonal.
@@ -3060,6 +3472,15 @@ export function solveMNA(parts, nets, pinSources, controls, vcc, opts = {}) {
         const vG = idxG !== undefined ? solution[idxG] : 0;
         const vS = idxS !== undefined ? solution[idxS] : 0;
         vNew = part.kind === 'nmos' ? (vG - vS) : (vS - vG);
+      } else if (part.kind === 'vdmos') {
+        const vp = vdmosParams(part);
+        const netG = findNet(nets, part.id, 'gate');
+        const netS = findNet(nets, part.id, 'source');
+        const idxG = vdmosGateIndex.get(part.id) ?? (netG ? nodeIndex.get(netG) : undefined);
+        const idxS = vdmosSourceIndex.get(part.id) ?? (netS ? nodeIndex.get(netS) : undefined);
+        const vG = idxG !== undefined ? solution[idxG] : 0;
+        const vS = idxS !== undefined ? solution[idxS] : 0;
+        vNew = vp.sign * (vG - vS);
       } else {
         // LED, diode, zener: anode - cathode
         const anodeNet = findNet(nets, part.id, 'anode');
@@ -3110,17 +3531,40 @@ export function solveMNA(parts, nets, pinSources, controls, vcc, opts = {}) {
       }
 
       if (mosVds.has(part.id)) {
-        const netD3 = findNet(nets, part.id, 'drain');
-        const netS3 = findNet(nets, part.id, 'source');
-        const iD3 = netD3 ? nodeIndex.get(netD3) : undefined;
-        const iS3 = netS3 ? nodeIndex.get(netS3) : undefined;
-        const vD3 = iD3 !== undefined ? solution[iD3] : 0;
-        const vS3 = iS3 !== undefined ? solution[iS3] : 0;
-        const vNew3 = part.kind === 'nmos' ? (vD3 - vS3) : (vS3 - vD3);
-        const vOld3 = mosVds.get(part.id) ?? 0;
-        maxDelta = Math.max(maxDelta, Math.abs(vNew3 - vOld3));
-        mosVds.set(part.id,
-          vOld3 + Math.max(-NR_MAX_STEP, Math.min(NR_MAX_STEP, vNew3 - vOld3)));
+        if (part.kind === 'vdmos') {
+          const vp = vdmosParams(part);
+          const netD3 = findNet(nets, part.id, 'drain');
+          const netS3 = findNet(nets, part.id, 'source');
+          const iD3 = vdmosDrainIndex.get(part.id) ?? (netD3 ? nodeIndex.get(netD3) : undefined);
+          const iS3 = vdmosSourceIndex.get(part.id) ?? (netS3 ? nodeIndex.get(netS3) : undefined);
+          const vD3 = iD3 !== undefined ? solution[iD3] : 0;
+          const vS3 = iS3 !== undefined ? solution[iS3] : 0;
+          const vNew3 = vp.sign * (vD3 - vS3);
+          const vOld3 = mosVds.get(part.id) ?? 0;
+          maxDelta = Math.max(maxDelta, Math.abs(vNew3 - vOld3));
+          // In reverse drain-source polarity (vNew3 < 0), the intrinsic body diode is
+          // forward-biased (-vNew3 > 0): apply logarithmic pnjlim to prevent exp() overflow.
+          if (vNew3 < 0 || vOld3 < 0) {
+            const nVt = vp.n * JUNCTION_THERMAL_VOLTAGE;
+            const vcrit = junctionVcrit(vp.is, nVt);
+            const vBodyLim = pnjlim(-vNew3, -vOld3, nVt, vcrit);
+            mosVds.set(part.id, -vBodyLim);
+          } else {
+            mosVds.set(part.id, vNew3);
+          }
+        } else {
+          const netD3 = findNet(nets, part.id, 'drain');
+          const netS3 = findNet(nets, part.id, 'source');
+          const iD3 = netD3 ? nodeIndex.get(netD3) : undefined;
+          const iS3 = netS3 ? nodeIndex.get(netS3) : undefined;
+          const vD3 = iD3 !== undefined ? solution[iD3] : 0;
+          const vS3 = iS3 !== undefined ? solution[iS3] : 0;
+          const vNew3 = part.kind === 'nmos' ? (vD3 - vS3) : (vS3 - vD3);
+          const vOld3 = mosVds.get(part.id) ?? 0;
+          maxDelta = Math.max(maxDelta, Math.abs(vNew3 - vOld3));
+          mosVds.set(part.id,
+            vOld3 + Math.max(-NR_MAX_STEP, Math.min(NR_MAX_STEP, vNew3 - vOld3)));
+        }
       }
 
       // SECOND JUNCTION, EBERS-MOLL ONLY. Vbc (npn) / Vcb (pnp) is an
@@ -3226,6 +3670,9 @@ export function solveMNA(parts, nets, pinSources, controls, vcc, opts = {}) {
         const vth = Math.abs(/** @type {number} */ (
           part.params.vth ?? (part.kind === 'nmos' ? 2.0 : -2.0)));
         vLimited = fetlim(vNew, vOld, vth);
+      } else if (part.kind === 'vdmos') {
+        const vp = vdmosParams(part);
+        vLimited = fetlim(vNew, vOld, Math.abs(vp.vthMag));
       } else if (part.kind === 'zener') {
         vLimited = vOld + Math.max(-NR_MAX_STEP, Math.min(NR_MAX_STEP, rawDelta));
       } else {
@@ -3421,6 +3868,7 @@ export function solveMNA(parts, nets, pinSources, controls, vcc, opts = {}) {
     // to the convergence loop; choose its value from the exact boundary.
     for (const part of parts) {
       if (part.kind !== 'nmos' && part.kind !== 'pmos') continue;
+      if (isBsim3Part(part)) continue; // BSIM3v3 is C-infinity smooth across all regions
       const netD = findNet(nets, part.id, 'drain');
       const netS = findNet(nets, part.id, 'source');
       const idxD = netD ? nodeIndex.get(netD) : undefined;
@@ -3568,7 +4016,18 @@ export function solveMNA(parts, nets, pinSources, controls, vcc, opts = {}) {
     };
   };
   const restoreStart = transient ? null : snapshotNewton();
+  // Ordered rescue ladder metadata (SPICE-RESCUE-BUDGET). An untouched
+  // direct Newton solve is the voltage-limiting rung; each fallback appends
+  // its canonical stage name so callers can see exactly what rescued it.
+  const rescueOrder = ['voltage-limiting', 'gmin-stepping', 'source-stepping',
+    'pseudo-transient', 'gear-2', 'step-reduction'];
+  const rescueAttempted = ['voltage-limiting'];
+  let rescueRung = null;
+  let rescueFallbackUsed = false;
+  let rescueDetail = null;
+  if (transient?.method === 'gear2') rescueAttempted.push('gear-2');
   converged = runNewton(GMIN, 1, transient !== null && !blanketShunt);
+  if (converged) rescueRung = 'voltage-limiting';
   // A transient step whose selective shunt leaves an ISLAND with no path to
   // the reference (resistors hanging between two high-Z MCU input pins,
   // say) is singular: every row has a diagonal, so none kept its GMIN. That
@@ -3580,6 +4039,7 @@ export function solveMNA(parts, nets, pinSources, controls, vcc, opts = {}) {
   if (!converged && transient !== null && !blanketShunt) {
     converged = runNewton(GMIN, 1, false);
     blanketShunt = converged;
+    if (converged) { rescueRung = 'voltage-limiting'; rescueDetail = 'blanket-shunt'; }
   }
 
   // E1.4 fallback ladder: GMIN stepping. A heavily inflated gmin makes any
@@ -3590,11 +4050,14 @@ export function solveMNA(parts, nets, pinSources, controls, vcc, opts = {}) {
   // (Source stepping is the spec's rung (b) and is NOT implemented yet —
   // stated in spec-updates/shockley-junction-limiting.md.)
   if (!converged && !transient) {
+    rescueAttempted.push('gmin-stepping');
+    rescueFallbackUsed = true;
     let laddered = true;
     for (let k = 9; k >= 0; k--) {
       if (!runNewton(GMIN * DMath.pow(10, k))) { laddered = false; break; }
     }
     converged = laddered;
+    if (converged) { rescueRung = 'gmin-stepping'; rescueDetail = 'gmin-ladder'; }
   }
 
   // Rung (b): source stepping. Every source ramps together from a tenth of
@@ -3604,11 +4067,14 @@ export function solveMNA(parts, nets, pinSources, controls, vcc, opts = {}) {
   // its trouble is the region FSMs flip-flopping at full drive, not a
   // floating node).
   if (!converged && !transient) {
+    rescueAttempted.push('source-stepping');
+    rescueFallbackUsed = true;
     let laddered = true;
     for (const s of [0.1, 0.2, 0.4, 0.6, 0.8, 1.0]) {
       if (!runNewton(GMIN, s)) { laddered = false; break; }
     }
     converged = laddered;
+    if (converged) { rescueRung = 'source-stepping'; rescueDetail = 'source-ramp'; }
   }
 
   // Rung (c): PSEUDO-TRANSIENT CONTINUATION, from where the circuit WAS.
@@ -3638,6 +4104,8 @@ export function solveMNA(parts, nets, pinSources, controls, vcc, opts = {}) {
   // Only reached when everything above failed, so every circuit that
   // converged before converges to exactly what it did.
   if (!converged && !transient) {
+    rescueAttempted.push('pseudo-transient');
+    rescueFallbackUsed = true;
     restoreStart();
     const guess = opts.warmStart?.nodeVoltages instanceof Map ? opts.warmStart.nodeVoltages
       : opts.nonlinearGuess instanceof Map ? opts.nonlinearGuess : null;
@@ -3668,6 +4136,7 @@ export function solveMNA(parts, nets, pinSources, controls, vcc, opts = {}) {
     }
     if (done) converged = runNewton(GMIN);
     if (!converged) accepted();
+    else { rescueRung = 'pseudo-transient'; rescueDetail = 'pseudo-transient-continuation'; }
   }
 
   // Rung (c) for ONE TRANSIENT STEP, on request only (`opts.transientRescue`:
@@ -3685,6 +4154,8 @@ export function solveMNA(parts, nets, pinSources, controls, vcc, opts = {}) {
   // Only failing minimum-size steps reach this, so no converging solve
   // changes.
   if (!converged && transient && opts.transientRescue === true) {
+    rescueAttempted.push('pseudo-transient');
+    rescueFallbackUsed = true;
     const guess = opts.warmStart?.nodeVoltages instanceof Map ? opts.warmStart.nodeVoltages
       : opts.nonlinearGuess instanceof Map ? opts.nonlinearGuess : null;
     let anchor = new Float64Array(dim);
@@ -3709,6 +4180,7 @@ export function solveMNA(parts, nets, pinSources, controls, vcc, opts = {}) {
       }
     }
     if (done) converged = runNewton(GMIN);
+    if (converged) { rescueRung = 'pseudo-transient'; rescueDetail = 'transient-pseudo-time'; }
   }
 
   // THE REFINEMENT. Everything above ran with the blanket node shunt, because
@@ -4243,6 +4715,33 @@ export function solveMNA(parts, nets, pinSources, controls, vcc, opts = {}) {
       const rawVds = part.kind === 'nmos' ? vD - vS : vS - vD;
       const rawVsb = part.kind === 'nmos' ? vS - vB : vB - vS;
       const rawVdb = part.kind === 'nmos' ? vD - vB : vB - vD;
+      if (isBsim3Part(part)) {
+        const bp = bsim3Params(part);
+        const ev = bsim3Eval(vG - vS, vD - vS, vB - vS, bp);
+        // ev.ids is positive for NMOS drain->source and negative for PMOS drain->source
+        // Convention here: positive = out of part into net, so drain gets -ev.ids.
+        currents.set('drain', -ev.ids);
+        currents.set('source', ev.ids);
+        currents.set('gate', 0);
+        if (part.params?.bulkAtGround || part.params?.bulkOnSource || netB !== undefined) {
+          const stateS = part.kind === 'nmos' ? (vS - vB) : (vB - vS);
+          const stateD = part.kind === 'nmos' ? (vD - vB) : (vB - vD);
+          const nodeIsCathode = part.kind === 'nmos' ? 1 : -1;
+          const jS = mosBulkJunction(-stateS, part.params);
+          const jD = mosBulkJunction(-stateD, part.params);
+          const iS = (jS.iEq + jS.gEq * -stateS) * nodeIsCathode;
+          const iD = (jD.iEq + jD.gEq * -stateD) * nodeIsCathode;
+          currents.set('drain', (currents.get('drain') ?? 0) + iD);
+          if (part.params?.bulkOnSource && netB === undefined) {
+            currents.set('source', (currents.get('source') ?? 0) - iD);
+          } else {
+            currents.set('source', (currents.get('source') ?? 0) + iS);
+            currents.set('bulk', -(iS + iD));
+          }
+        }
+        branchCurrents.set(part.id, currents);
+        continue;
+      }
       const bias = mosChannelBias(part, rawVgs, rawVds, rawVsb, rawVdb);
       const vth = mosVth(
         { ...part.params, vth: part.params.vth ?? (part.kind === 'nmos' ? 2.0 : -2.0),
@@ -4325,6 +4824,56 @@ export function solveMNA(parts, nets, pinSources, controls, vcc, opts = {}) {
       }
     }
 
+    if (part.kind === 'vdmos') {
+      const vp = vdmosParams(part);
+      const netG = findNet(nets, part.id, 'gate');
+      const netD = findNet(nets, part.id, 'drain');
+      const netS = findNet(nets, part.id, 'source');
+      const vExtG = netG ? (nodeVoltages.get(netG) ?? 0) : 0;
+      const vExtD = netD ? (nodeVoltages.get(netD) ?? 0) : 0;
+      const vExtS = netS ? (nodeVoltages.get(netS) ?? 0) : 0;
+      const vG = vdmosGateIndex.has(part.id) ? solution[vdmosGateIndex.get(part.id)] : vExtG;
+      const vD = vdmosDrainIndex.has(part.id) ? solution[vdmosDrainIndex.get(part.id)] : vExtD;
+      const vS = vdmosSourceIndex.has(part.id) ? solution[vdmosSourceIndex.get(part.id)] : vExtS;
+      const vgs = vG - vS;
+      const vds = vD - vS;
+      const ch = vdmosChannelEval(vgs, vds, vp);
+      const vBody = vp.isPchan ? vds : -vds;
+      const bd = vdmosBodyDiodeEval(vBody, vp);
+      // Total intrinsic current flowing D' -> S'
+      let iDIn = ch.id - vp.sign * bd.iBody;
+      let iGIn = 0;
+      let iSIn = -iDIn;
+      if (transient) {
+        const capI = (key, C, vNow) => {
+          if (!(C > 0)) return 0;
+          if (transient.method === 'gear2' && gear2HasHistory(transient, key)) {
+            const { a0, a1, a2 } = bdf2Coefficients(transient.dtSec, transient.dtPrevSec);
+            const vPrev = transient.capVoltages?.get(key) ?? 0;
+            const vPrev2 = transient.capVoltagesPrev.get(key);
+            return C * (a0 * vNow + a1 * vPrev + a2 * vPrev2);
+          }
+          const h = Math.max(transient.dtSec, 1e-15);
+          const trap = transient.method === 'trap';
+          const g = (trap ? 2 : 1) * C / h;
+          const vPrev = transient.capVoltages?.get(key) ?? 0;
+          const iPrev = trap ? (transient.capCurrents?.get(key) ?? 0) : 0;
+          return g * (vNow - vPrev) - (trap ? iPrev : 0);
+        };
+        const iCgs = capI(`${part.id}:cgs`, vp.cgs, vG - vS);
+        const cgdVal = vdmosCgd(vG - vD, vp);
+        const iCgd = capI(`${part.id}:cgd`, cgdVal, vG - vD);
+        const iCds = capI(`${part.id}:cds`, vp.cds, vD - vS);
+        iGIn += iCgs + iCgd;
+        iDIn += iCds - iCgd;
+        iSIn -= iCgs + iCds;
+      }
+      // Out-of-part positive convention: negative of current entering each terminal
+      currents.set('drain', -iDIn);
+      currents.set('source', -iSIn);
+      currents.set('gate', -iGIn);
+    }
+
     if (part.kind === 'isource') {
       const amps = dcSources ? sourceDcValue(part, 0.001) : sourceCurrent(part, tSeconds);
       currents.set('pos', amps);
@@ -4358,14 +4907,27 @@ export function solveMNA(parts, nets, pinSources, controls, vcc, opts = {}) {
       let i;
       if (transient) {
         const L = /** @type {number} */ (part.params.henrys ?? part.params.henries ?? 0.001);
-        const iPrev = transient.inductorCurrents.get(part.id) ?? 0;
-        const h = Math.max(transient.dtSec, 1e-15);
-        if (transient.method === 'trap') {
-          const vPrev = transient.inductorVoltages?.get(part.id) ?? 0;
-          i = iPrev + (h / (2 * Math.max(L, 1e-12))) * ((vA - vB) + vPrev);
-        } else {
+        if (transient.method === 'gear2' && gear2HasInductorHistory(transient, part.id)) {
+          const companion = inductorCompanion(transient, part.id, L);
+          i = companion.g * (vA - vB) + companion.iNorton;
+        } else if (transient.method === 'gear2') {
+          const iPrev = transient.inductorCurrents.get(part.id) ?? 0;
+          const h = Math.max(transient.dtSec, 1e-15);
           i = iPrev + (h / Math.max(L, 1e-12)) * (vA - vB);
+        } else {
+          const iPrev = transient.inductorCurrents.get(part.id) ?? 0;
+          const h = Math.max(transient.dtSec, 1e-15);
+          if (transient.method === 'trap') {
+            const vPrev = transient.inductorVoltages?.get(part.id) ?? 0;
+            i = iPrev + (h / (2 * Math.max(L, 1e-12))) * ((vA - vB) + vPrev);
+          } else {
+            i = iPrev + (h / Math.max(L, 1e-12)) * (vA - vB);
+          }
         }
+      } else if (opts.holdInductorCurrents instanceof Map) {
+        // State-preserving live edit: hold the winding current as a current
+        // source at this instant instead of collapsing the coil to a wire.
+        i = opts.holdInductorCurrents.get(part.id) ?? 0;
       } else {
         // DC: inductor is a wire, current = V_drop / R_wire
         i = (vA - vB) / 0.001;
@@ -4409,14 +4971,35 @@ export function solveMNA(parts, nets, pinSources, controls, vcc, opts = {}) {
       if (transient) {
         const { g11, g12, g22 } = transformerGamma(part);
         const h = Math.max(transient.dtSec, 1e-15);
-        const trap = transient.method === 'trap';
-        const sc = trap ? h / 2 : h;
-        const iPp = transient.inductorCurrents.get(part.id + ':p') ?? 0;
-        const iSp = transient.inductorCurrents.get(part.id + ':s') ?? 0;
-        const vpP = trap ? (transient.inductorVoltages?.get(part.id + ':p') ?? 0) : 0;
-        const vpS = trap ? (transient.inductorVoltages?.get(part.id + ':s') ?? 0) : 0;
-        iP = iPp + sc * (g11 * (vP + vpP) + g12 * (vS + vpS));
-        iS = iSp + sc * (g12 * (vP + vpP) + g22 * (vS + vpS));
+        const keyP = part.id + ':p', keyS = part.id + ':s';
+        if (transient.method === 'gear2' && gear2HasInductorHistory(transient, keyP)
+            && gear2HasInductorHistory(transient, keyS)) {
+          const { a0, a1, a2 } = bdf2Coefficients(h, transient.dtPrevSec);
+          const sc = 1 / a0;
+          const iPp = transient.inductorCurrents.get(keyP) ?? 0;
+          const iSp = transient.inductorCurrents.get(keyS) ?? 0;
+          const iP2 = transient.inductorCurrentsPrev.get(keyP);
+          const iS2 = transient.inductorCurrentsPrev.get(keyS);
+          const hP = -(a1 * iPp + a2 * iP2) / a0;
+          const hS = -(a1 * iSp + a2 * iS2) / a0;
+          iP = hP + sc * (g11 * vP + g12 * vS);
+          iS = hS + sc * (g12 * vP + g22 * vS);
+        } else if (transient.method === 'gear2') {
+          const sc = h;
+          const iPp = transient.inductorCurrents.get(keyP) ?? 0;
+          const iSp = transient.inductorCurrents.get(keyS) ?? 0;
+          iP = iPp + sc * (g11 * vP + g12 * vS);
+          iS = iSp + sc * (g12 * vP + g22 * vS);
+        } else {
+          const trap = transient.method === 'trap';
+          const sc = trap ? h / 2 : h;
+          const iPp = transient.inductorCurrents.get(keyP) ?? 0;
+          const iSp = transient.inductorCurrents.get(keyS) ?? 0;
+          const vpP = trap ? (transient.inductorVoltages?.get(keyP) ?? 0) : 0;
+          const vpS = trap ? (transient.inductorVoltages?.get(keyS) ?? 0) : 0;
+          iP = iPp + sc * (g11 * (vP + vpP) + g12 * (vS + vpS));
+          iS = iSp + sc * (g12 * (vP + vpP) + g22 * (vS + vpS));
+        }
       } else {
         iP = vP / 0.001;
         iS = vS / 0.001;
@@ -4476,6 +5059,37 @@ export function solveMNA(parts, nets, pinSources, controls, vcc, opts = {}) {
       currents.set('outn', -i);
       currents.set('inp', 0);
       currents.set('inn', 0);
+    }
+
+    if (part.kind === 'ccvs') {
+      if (vsIndex.has(part.id)) {
+        const iOut = solution[nodeCount + /** @type {number} */ (vsIndex.get(part.id))];
+        currents.set('outp', -iOut);
+        currents.set('outn', iOut);
+      } else {
+        currents.set('outp', 0);
+        currents.set('outn', 0);
+      }
+      if (senseIndex.has(part.id)) {
+        const iSense = solution[nodeCount + /** @type {number} */ (senseIndex.get(part.id))];
+        currents.set('inp', -iSense);
+        currents.set('inn', iSense);
+      } else {
+        currents.set('inp', 0);
+        currents.set('inn', 0);
+      }
+    }
+
+    if (part.kind === 'cccs') {
+      const beta = /** @type {number} */ (part.params.beta ?? part.params.gain ?? 1);
+      const iSense = senseIndex.has(part.id)
+        ? solution[nodeCount + /** @type {number} */ (senseIndex.get(part.id))]
+        : 0;
+      const iOut = beta * iSense;
+      currents.set('outp', iOut);
+      currents.set('outn', -iOut);
+      currents.set('inp', -iSense);
+      currents.set('inn', iSense);
     }
 
     if (part.kind === 'vsource' && vsIndex.has(part.id)) {
@@ -4589,6 +5203,17 @@ export function solveMNA(parts, nets, pinSources, controls, vcc, opts = {}) {
       Object.freeze({region: bjtVbc.has(id) ? 'ebers-moll' : region,
         saturationVoltage: bjtVbc.has(id) ? null
           : parts.find(part => part.id === id)?.params?.vceSat ?? bjtVceSat.get(id) ?? .2})])) : undefined;
+  const rescue = {
+    order: rescueOrder,
+    attempted: rescueAttempted,
+    rung: converged ? rescueRung : null,
+    stage: converged ? rescueRung : null,
+    succeeded: converged,
+    fallbackUsed: rescueFallbackUsed,
+    method: transient?.method ?? 'dc',
+    ...(rescueDetail ? { detail: rescueDetail } : {}),
+  };
+
   if (transient) {
     const capVoltagesNext = new Map();
     const capCurrentsNext = new Map();
@@ -4614,6 +5239,37 @@ export function solveMNA(parts, nets, pinSources, controls, vcc, opts = {}) {
         capVoltagesNext.set(bjtHistoryKey(part.id, 'bc'), vbc);
         capCurrentsNext.set(bjtHistoryKey(part.id, 'be'), dyn.ibe);
         capCurrentsNext.set(bjtHistoryKey(part.id, 'bc'), dyn.ibc);
+      }
+      if (part.kind === 'vdmos') {
+        const vp = vdmosParams(part);
+        if (vp.cgs > 0 || vp.cgd > 0 || vp.cgdmax > 0 || vp.cds > 0) {
+          const netG = findNet(nets, part.id, 'gate');
+          const netD = findNet(nets, part.id, 'drain');
+          const netS = findNet(nets, part.id, 'source');
+          const vG = vdmosGateIndex.has(part.id) ? solution[vdmosGateIndex.get(part.id)] : (netG ? (nodeVoltages.get(netG) ?? 0) : 0);
+          const vD = vdmosDrainIndex.has(part.id) ? solution[vdmosDrainIndex.get(part.id)] : (netD ? (nodeVoltages.get(netD) ?? 0) : 0);
+          const vS = vdmosSourceIndex.has(part.id) ? solution[vdmosSourceIndex.get(part.id)] : (netS ? (nodeVoltages.get(netS) ?? 0) : 0);
+          const h = Math.max(transient.dtSec, 1e-15);
+          const recordCap = (key, C, vNow) => {
+            if (!(C > 0)) return;
+            capVoltagesNext.set(key, vNow);
+            if (transient.method === 'gear2' && gear2HasHistory(transient, key)) {
+              const { a0, a1, a2 } = bdf2Coefficients(h, transient.dtPrevSec);
+              const vPrev = transient.capVoltages?.get(key) ?? 0;
+              const vPrev2 = transient.capVoltagesPrev.get(key);
+              capCurrentsNext.set(key, C * (a0 * vNow + a1 * vPrev + a2 * vPrev2));
+            } else {
+              const trap = transient.method === 'trap';
+              const g = (trap ? 2 : 1) * C / h;
+              const vPrev = transient.capVoltages?.get(key) ?? 0;
+              const iPrev = trap ? (transient.capCurrents?.get(key) ?? 0) : 0;
+              capCurrentsNext.set(key, g * (vNow - vPrev) - (trap ? iPrev : 0));
+            }
+          };
+          recordCap(`${part.id}:cgs`, vp.cgs, vG - vS);
+          recordCap(`${part.id}:cgd`, vdmosCgd(vG - vD, vp), vG - vD);
+          recordCap(`${part.id}:cds`, vp.cds, vD - vS);
+        }
       }
       if (part.kind === 'capacitor') {
         const netA = findNet(nets, part.id, 'a');
@@ -4650,7 +5306,8 @@ export function solveMNA(parts, nets, pinSources, controls, vcc, opts = {}) {
     dropOpenEnds(nodeVoltages);
     const result = { nodeVoltages, branchCurrents, indeterminateBranchCurrents, railCurrents,
       capVoltagesNext, capCurrentsNext, inductorCurrentsNext, inductorVoltagesNext,
-      converged, opampRegions, deviceStamps, blanketShunt,
+      converged, opampRegions, deviceStamps, blanketShunt, rescue,
+      rescueRung: rescue.rung, rescueLadder: rescue,
       newtonState: converged ? captureNewtonState() : undefined };
     if (bjtRegionDiagnostics) result.bjtRegionDiagnostics = bjtRegionDiagnostics;
     result.warmState = { bjtRegions, bjtVceSat, mosRegions };
@@ -4662,6 +5319,9 @@ export function solveMNA(parts, nets, pinSources, controls, vcc, opts = {}) {
   const result = { nodeVoltages, branchCurrents, indeterminateBranchCurrents, railCurrents };
   if (opts.capVoltages && chargedBjtIds.length) result.deferredBjtChargeIds = chargedBjtIds;
   result.converged = converged;
+  result.rescue = rescue;
+  result.rescueRung = rescue.rung;
+  result.rescueLadder = rescue;
   result.opampRegions = opampRegions;
   result.deviceStamps = deviceStamps;
   if (bjtRegionDiagnostics) result.bjtRegionDiagnostics = bjtRegionDiagnostics;
@@ -5434,6 +6094,14 @@ export function parasiticCaps(part) {
 /** Companion {g, iHist} of a parasitic: i(v) = g*v - iHist; null with no history. */
 function parasiticCompanion(cap, transient) {
   if (!transient) return null;
+  if (transient.method === 'gear2' && gear2HasHistory(transient, cap.key)) {
+    const h = Math.max(transient.dtSec, 1e-15);
+    const { a0, a1, a2 } = bdf2Coefficients(h, transient.dtPrevSec);
+    const vPrev = transient.capVoltages?.get(cap.key) ?? 0;
+    const vPrev2 = transient.capVoltagesPrev.get(cap.key);
+    const g = cap.farads * a0;
+    return { g, iHist: -cap.farads * (a1 * vPrev + a2 * vPrev2) };
+  }
   const h = Math.max(transient.dtSec, 1e-15);
   const trap = transient.method === 'trap';
   const g = (trap ? 2 : 1) * cap.farads / h;
@@ -6315,7 +6983,69 @@ function mosChannelBias(part, vgs, vds, vsb = 0, vdb = 0) {
   };
 }
 
+/**
+ * Stamp a BSIM3v3 (`LEVEL=49`) NMOS or PMOS transistor into the MNA system
+ * using its smooth channel current and consistent small-signal derivatives
+ * (`gm`, `gds`, `gmb`).
+ */
+function stampBSIM3(A, b, part, nets, nodeIndex, groundNetId, diodeVoltages, mosVds, mosVsb, mosVdb) {
+  const netG = findNet(nets, part.id, 'gate');
+  const netD = findNet(nets, part.id, 'drain');
+  const netS = findNet(nets, part.id, 'source');
+  const netB = findNet(nets, part.id, 'bulk');
+
+  const idxG = netG ? nodeIndex.get(netG) : undefined;
+  const authoredIdxD = netD ? nodeIndex.get(netD) : undefined;
+  const authoredIdxS = netS ? nodeIndex.get(netS) : undefined;
+  const idxB = netB ? nodeIndex.get(netB) : (part.params?.bulkOnSource ? authoredIdxS : undefined);
+
+  const bias = mosChannelBias(part, diodeVoltages.get(part.id) ?? 0,
+    mosVds?.get(part.id) ?? 0, mosVsb?.get(part.id) ?? 0, mosVdb?.get(part.id) ?? 0);
+  const idxD = bias.reverse ? authoredIdxS : authoredIdxD;
+  const idxS = bias.reverse ? authoredIdxD : authoredIdxS;
+
+  stampMosBulkDiodes(A, b, part, nets, nodeIndex, groundNetId,
+    authoredIdxS, authoredIdxD, mosVsb, mosVdb, mosVds);
+
+  const bp = part._bsim3Params ?? (part._bsim3Params = bsim3Params(part));
+  const ev = bsim3Eval(bias.vgs, bias.vds, -bias.vsb, bp, { normalized: true });
+  const gm = ev.gm;
+  const gds = ev.gds;
+  const gmb = ev.gmb;
+  const iEq = ev.ids - gm * bias.vgs - gds * bias.vds + gmb * bias.vsb;
+
+  if (idxD !== undefined) A.add(idxD, idxD, gds);
+  if (idxS !== undefined) A.add(idxS, idxS, gds);
+  if (idxD !== undefined && idxS !== undefined) {
+    A.add(idxD, idxS, -gds);
+    A.add(idxS, idxD, -gds);
+  }
+  if (idxD !== undefined && idxG !== undefined) A.add(idxD, idxG, gm);
+  if (idxD !== undefined && idxS !== undefined) A.add(idxD, idxS, -gm);
+  if (idxS !== undefined && idxG !== undefined) A.add(idxS, idxG, -gm);
+  if (idxS !== undefined) A.add(idxS, idxS, gm);
+
+  if (gmb !== 0) {
+    if (idxD !== undefined && idxB !== undefined) A.add(idxD, idxB, gmb);
+    if (idxD !== undefined && idxS !== undefined) A.add(idxD, idxS, -gmb);
+    if (idxS !== undefined && idxB !== undefined) A.add(idxS, idxB, -gmb);
+    if (idxS !== undefined) A.add(idxS, idxS, gmb);
+  }
+
+  if (part.kind === 'nmos') {
+    if (idxD !== undefined) b[idxD] -= iEq;
+    if (idxS !== undefined) b[idxS] += iEq;
+  } else {
+    if (idxS !== undefined) b[idxS] -= iEq;
+    if (idxD !== undefined) b[idxD] += iEq;
+  }
+}
+
 function stampNMOS(A, b, part, nets, nodeIndex, groundNetId, diodeVoltages, region = 'saturation', mosVds, mosVsb, mosVdb) {
+  if (isBsim3Part(part)) {
+    stampBSIM3(A, b, part, nets, nodeIndex, groundNetId, diodeVoltages, mosVds, mosVsb, mosVdb);
+    return;
+  }
   // ONE definition of the threshold, read by the stamp, the region FSM and the
   // extraction alike. Three readers of one number is how the vceSat split
   // happened; this one is a function call in all three places.
@@ -6429,6 +7159,10 @@ function stampNMOS(A, b, part, nets, nodeIndex, groundNetId, diodeVoltages, regi
 
 /** P-channel MOSFET: mirror of NMOS with reversed gate sense. */
 function stampPMOS(A, b, part, nets, nodeIndex, groundNetId, diodeVoltages, region = 'saturation', mosVds, mosVsb, mosVdb) {
+  if (isBsim3Part(part)) {
+    stampBSIM3(A, b, part, nets, nodeIndex, groundNetId, diodeVoltages, mosVds, mosVsb, mosVdb);
+    return;
+  }
   // See stampNMOS. A p-channel's Vsb is V(bulk) - V(source); with the bulk at
   // ground and the source above it that is negative, i.e. a forward-biased
   // body junction, and `mosVth` clamps it to the no-shift case rather than
@@ -6504,6 +7238,851 @@ function stampPMOS(A, b, part, nets, nodeIndex, groundNetId, diodeVoltages, regi
       A.add(idxD, idxS, -gds);
       A.add(idxS, idxD, -gds);
     }
+  }
+}
+
+// ─── Structure-of-Arrays (SoA) Batch MOSFET Evaluation (`SPICE-BATCH-MOS`) ──
+
+/**
+ * Group Level-1 and BSIM3v3 MOSFETs into contiguous Structure-of-Arrays (SoA)
+ * typed-array buffers with pre-resolved `CooMatrix` slots so Newton–Raphson
+ * inner iterations evaluate and stamp all MOSFETs in tight monomorphic loops
+ * with zero per-device object allocations and zero `findNet`/`_slot` lookups.
+ *
+ * Returns `null` when the circuit contains no `nmos`/`pmos` parts.
+ *
+ * @param {import('./types.js').Part[]} parts
+ * @param {import('./types.js').Net[]} nets
+ * @param {Map<string, number>} nodeIndex
+ * @param {string|null|undefined} groundNetId
+ * @param {CooMatrix} A
+ */
+export function buildMosBatch(parts, nets, nodeIndex, groundNetId, A) {
+  const l1Parts = [];
+  const b3Parts = [];
+  for (let i = 0; i < parts.length; i++) {
+    const p = parts[i];
+    if (p.kind !== 'nmos' && p.kind !== 'pmos') continue;
+    if (isBsim3Part(p)) b3Parts.push(p);
+    else l1Parts.push(p);
+  }
+  const nL1 = l1Parts.length;
+  const nB3 = b3Parts.length;
+  if (nL1 === 0 && nB3 === 0) return null;
+
+  const slotOf = (r, c) => (r >= 0 && c >= 0 ? A._slot(r, c) : -1);
+  const idxGround = groundNetId !== undefined && groundNetId !== null
+    ? (nodeIndex.get(groundNetId) ?? -1) : -1;
+
+  // ── Level-1 SoA arrays ────────────────────────────────────────────────
+  const l1Ids = new Array(nL1);
+  const l1IsPmos = new Uint8Array(nL1);
+  const l1BulkMode = new Uint8Array(nL1); // 0=none, 1=explicitBulk, 2=bulkOnSource, 3=bulkAtGround
+  const l1BulkOnSource = new Uint8Array(nL1);
+  const l1BulkUnplaced = new Uint8Array(nL1);
+  const l1BodyActive = new Uint8Array(nL1);
+  const l1IdxG = new Int32Array(nL1);
+  const l1IdxD = new Int32Array(nL1);
+  const l1IdxS = new Int32Array(nL1);
+  const l1IdxB = new Int32Array(nL1);
+  const l1K = new Float64Array(nL1);
+  const l1Vth0 = new Float64Array(nL1);
+  const l1Gamma = new Float64Array(nL1);
+  const l1Phi = new Float64Array(nL1);
+  const l1SqrtPhi = new Float64Array(nL1);
+  const l1Lambda = new Float64Array(nL1);
+  const l1Ksub = new Float64Array(nL1);
+  const l1BulkIs = new Float64Array(nL1);
+  const l1SlotDD = new Int32Array(nL1);
+  const l1SlotSS = new Int32Array(nL1);
+  const l1SlotDS = new Int32Array(nL1);
+  const l1SlotSD = new Int32Array(nL1);
+  const l1SlotDG = new Int32Array(nL1);
+  const l1SlotSG = new Int32Array(nL1);
+  const l1SlotBB = new Int32Array(nL1);
+  const l1SlotDB = new Int32Array(nL1);
+  const l1SlotBD = new Int32Array(nL1);
+  const l1SlotSB = new Int32Array(nL1);
+  const l1SlotBS = new Int32Array(nL1);
+
+  for (let i = 0; i < nL1; i++) {
+    const part = l1Parts[i];
+    const P = part.params ?? {};
+    const isP = part.kind === 'pmos';
+    l1Ids[i] = part.id;
+    l1IsPmos[i] = isP ? 1 : 0;
+
+    const netG = findNet(nets, part.id, 'gate');
+    const netD = findNet(nets, part.id, 'drain');
+    const netS = findNet(nets, part.id, 'source');
+    const netB = findNet(nets, part.id, 'bulk');
+    const explicitBulk = netB !== undefined;
+
+    const iG = netG ? (nodeIndex.get(netG) ?? -1) : -1;
+    const iD = netD ? (nodeIndex.get(netD) ?? -1) : -1;
+    const iS = netS ? (nodeIndex.get(netS) ?? -1) : -1;
+    let iB = -1;
+    let bMode = 0;
+    if (!P.bulkUnplaced) {
+      if (explicitBulk) {
+        bMode = 1;
+        iB = netB ? (nodeIndex.get(netB) ?? -1) : -1;
+      } else if (P.bulkOnSource || !P.bulkAtGround) {
+        bMode = 2;
+        iB = iS;
+      } else if (P.bulkAtGround) {
+        bMode = 3;
+        iB = idxGround;
+      }
+    }
+
+    l1BulkMode[i] = bMode;
+    l1BulkOnSource[i] = P.bulkOnSource ? 1 : 0;
+    l1BulkUnplaced[i] = P.bulkUnplaced ? 1 : 0;
+    l1IdxG[i] = iG;
+    l1IdxD[i] = iD;
+    l1IdxS[i] = iS;
+    l1IdxB[i] = iB;
+
+    l1K[i] = /** @type {number} */ (mosK(P));
+    const vth0 = Number(P.vth ?? (isP ? -2.0 : 2.0));
+    l1Vth0[i] = vth0;
+    const gamma = Number(P.gamma ?? 0);
+    const phi = Number(P.phi ?? 0.6);
+    const bodyOn = Number.isFinite(gamma) && gamma !== 0
+      && (Boolean(P.bulkAtGround) || explicitBulk)
+      && Number.isFinite(phi) && phi > 0;
+    l1BodyActive[i] = bodyOn ? 1 : 0;
+    l1Gamma[i] = bodyOn ? gamma : 0;
+    l1Phi[i] = bodyOn ? phi : 0.6;
+    l1SqrtPhi[i] = bodyOn ? Math.sqrt(phi) : 0;
+
+    const rawLam = Number(P.lambda ?? 0);
+    l1Lambda[i] = Number.isFinite(rawLam) && rawLam > 0 ? rawLam : 0;
+    l1Ksub[i] = mosKsubthres(part);
+    l1BulkIs[i] = Number.isFinite(P.bulkIs) && P.bulkIs > 0 ? P.bulkIs : MOS_BULK_IS;
+
+    l1SlotDD[i] = slotOf(iD, iD);
+    l1SlotSS[i] = slotOf(iS, iS);
+    l1SlotDS[i] = slotOf(iD, iS);
+    l1SlotSD[i] = slotOf(iS, iD);
+    l1SlotDG[i] = slotOf(iD, iG);
+    l1SlotSG[i] = slotOf(iS, iG);
+    l1SlotBB[i] = slotOf(iB, iB);
+    l1SlotDB[i] = slotOf(iD, iB);
+    l1SlotBD[i] = slotOf(iB, iD);
+    l1SlotSB[i] = slotOf(iS, iB);
+    l1SlotBS[i] = slotOf(iB, iS);
+  }
+
+  // ── BSIM3v3 SoA arrays ────────────────────────────────────────────────
+  const b3Ids = new Array(nB3);
+  const b3Params = new Array(nB3);
+  const b3IsPmos = new Uint8Array(nB3);
+  const b3BulkMode = new Uint8Array(nB3);
+  const b3BulkOnSource = new Uint8Array(nB3);
+  const b3BulkUnplaced = new Uint8Array(nB3);
+  const b3IdxG = new Int32Array(nB3);
+  const b3IdxD = new Int32Array(nB3);
+  const b3IdxS = new Int32Array(nB3);
+  const b3IdxB = new Int32Array(nB3);
+  const b3BulkIs = new Float64Array(nB3);
+  const b3SlotDD = new Int32Array(nB3);
+  const b3SlotSS = new Int32Array(nB3);
+  const b3SlotDS = new Int32Array(nB3);
+  const b3SlotSD = new Int32Array(nB3);
+  const b3SlotDG = new Int32Array(nB3);
+  const b3SlotSG = new Int32Array(nB3);
+  const b3SlotBB = new Int32Array(nB3);
+  const b3SlotDB = new Int32Array(nB3);
+  const b3SlotBD = new Int32Array(nB3);
+  const b3SlotSB = new Int32Array(nB3);
+  const b3SlotBS = new Int32Array(nB3);
+
+  for (let i = 0; i < nB3; i++) {
+    const part = b3Parts[i];
+    const P = part.params ?? {};
+    b3Ids[i] = part.id;
+    b3Params[i] = part._bsim3Params ?? (part._bsim3Params = bsim3Params(part));
+    b3IsPmos[i] = part.kind === 'pmos' ? 1 : 0;
+
+    const netG = findNet(nets, part.id, 'gate');
+    const netD = findNet(nets, part.id, 'drain');
+    const netS = findNet(nets, part.id, 'source');
+    const netB = findNet(nets, part.id, 'bulk');
+    const explicitBulk = netB !== undefined;
+
+    const iG = netG ? (nodeIndex.get(netG) ?? -1) : -1;
+    const iD = netD ? (nodeIndex.get(netD) ?? -1) : -1;
+    const iS = netS ? (nodeIndex.get(netS) ?? -1) : -1;
+    let iB = -1;
+    let bMode = 0;
+    if (!P.bulkUnplaced) {
+      if (explicitBulk) {
+        bMode = 1;
+        iB = netB ? (nodeIndex.get(netB) ?? -1) : -1;
+      } else if (P.bulkOnSource || !P.bulkAtGround) {
+        bMode = 2;
+        iB = iS;
+      } else if (P.bulkAtGround) {
+        bMode = 3;
+        iB = idxGround;
+      }
+    }
+
+    b3BulkMode[i] = bMode;
+    b3BulkOnSource[i] = P.bulkOnSource ? 1 : 0;
+    b3BulkUnplaced[i] = P.bulkUnplaced ? 1 : 0;
+    b3IdxG[i] = iG;
+    b3IdxD[i] = iD;
+    b3IdxS[i] = iS;
+    b3IdxB[i] = iB;
+    b3BulkIs[i] = Number.isFinite(P.bulkIs) && P.bulkIs > 0 ? P.bulkIs : MOS_BULK_IS;
+
+    b3SlotDD[i] = slotOf(iD, iD);
+    b3SlotSS[i] = slotOf(iS, iS);
+    b3SlotDS[i] = slotOf(iD, iS);
+    b3SlotSD[i] = slotOf(iS, iD);
+    b3SlotDG[i] = slotOf(iD, iG);
+    b3SlotSG[i] = slotOf(iS, iG);
+    b3SlotBB[i] = slotOf(iB, iB);
+    b3SlotDB[i] = slotOf(iD, iB);
+    b3SlotBD[i] = slotOf(iB, iD);
+    b3SlotSB[i] = slotOf(iS, iB);
+    b3SlotBS[i] = slotOf(iB, iS);
+  }
+
+  return {
+    level1: {
+      count: nL1,
+      ids: l1Ids,
+      isPmos: l1IsPmos,
+      bulkMode: l1BulkMode,
+      bulkOnSource: l1BulkOnSource,
+      bulkUnplaced: l1BulkUnplaced,
+      bodyActive: l1BodyActive,
+      idxG: l1IdxG,
+      idxD: l1IdxD,
+      idxS: l1IdxS,
+      idxB: l1IdxB,
+      k: l1K,
+      vth0: l1Vth0,
+      gamma: l1Gamma,
+      phi: l1Phi,
+      sqrtPhi: l1SqrtPhi,
+      lambda: l1Lambda,
+      ksub: l1Ksub,
+      bulkIs: l1BulkIs,
+      slotDD: l1SlotDD,
+      slotSS: l1SlotSS,
+      slotDS: l1SlotDS,
+      slotSD: l1SlotSD,
+      slotDG: l1SlotDG,
+      slotSG: l1SlotSG,
+      slotBB: l1SlotBB,
+      slotDB: l1SlotDB,
+      slotBD: l1SlotBD,
+      slotSB: l1SlotSB,
+      slotBS: l1SlotBS,
+    },
+    bsim3: {
+      count: nB3,
+      ids: b3Ids,
+      params: b3Params,
+      isPmos: b3IsPmos,
+      bulkMode: b3BulkMode,
+      bulkOnSource: b3BulkOnSource,
+      bulkUnplaced: b3BulkUnplaced,
+      idxG: b3IdxG,
+      idxD: b3IdxD,
+      idxS: b3IdxS,
+      idxB: b3IdxB,
+      bulkIs: b3BulkIs,
+      slotDD: b3SlotDD,
+      slotSS: b3SlotSS,
+      slotDS: b3SlotDS,
+      slotSD: b3SlotSD,
+      slotDG: b3SlotDG,
+      slotSG: b3SlotSG,
+      slotBB: b3SlotBB,
+      slotDB: b3SlotDB,
+      slotBD: b3SlotBD,
+      slotSB: b3SlotSB,
+      slotBS: b3SlotBS,
+    },
+  };
+}
+
+/**
+ * Scalar Shockley bulk-diode evaluation without object allocation (writes into
+ * a reusable 2-element scratch `Float64Array`: `[gEq, iEq]`).
+ */
+const _bulkScratch = new Float64Array(2);
+const _bulkNVt = MOS_BULK_N * MOS_BULK_THERMAL_VOLTAGE;
+
+function evalBulkJunctionFast(vAcross, is) {
+  const vClamped = Math.min(vAcross, _bulkNVt * 80);
+  const expV = DMath.exp(vClamped / _bulkNVt);
+  const iVal = is * (expV - 1) + JUNCTION_GMIN * vClamped;
+  const gj = Math.min(is * expV / _bulkNVt + JUNCTION_GMIN, 1e6);
+  _bulkScratch[0] = gj;
+  _bulkScratch[1] = iVal - gj * vAcross;
+}
+
+/**
+ * Evaluate and stamp all batched Level-1 and BSIM3v3 MOSFETs directly into
+ * `A.v` slots and `b` in tight monomorphic loops (zero per-device object
+ * allocation inside the Newton–Raphson inner loop, bit-identical to scalar
+ * `stampNMOS` / `stampPMOS`).
+ *
+ * @param {ReturnType<typeof buildMosBatch>} batch
+ * @param {CooMatrix} A
+ * @param {Float64Array} b
+ * @param {Map<string, number>} diodeVoltages
+ * @param {Map<string, string>} mosRegions
+ * @param {Map<string, number>} mosVds
+ * @param {Map<string, number>} mosVsb
+ * @param {Map<string, number>} mosVdb
+ */
+export function stampMosBatch(batch, A, b, diodeVoltages, mosRegions, mosVds, mosVsb, mosVdb) {
+  if (!batch) return;
+  const Av = A.v;
+
+  // ── 1. Level-1 MOSFET tight monomorphic loop ──────────────────────────
+  const l1 = batch.level1;
+  const nL1 = l1.count;
+  if (nL1 > 0) {
+    const {
+      ids, isPmos, bulkMode, bulkOnSource, bulkUnplaced, bodyActive,
+      idxD, idxS, idxB, k: kArr, vth0: vth0Arr, gamma: gammaArr,
+      phi: phiArr, sqrtPhi: sqrtPhiArr, lambda: lamArr, ksub: ksubArr,
+      bulkIs: bIsArr,
+      slotDD, slotSS, slotDS, slotSD, slotDG, slotSG,
+      slotBB, slotDB, slotBD, slotSB, slotBS,
+    } = l1;
+
+    for (let i = 0; i < nL1; i++) {
+      const id = ids[i];
+      const isP = isPmos[i] === 1;
+      const rawVgs = diodeVoltages.get(id) ?? 0;
+      const rawVds = mosVds ? (mosVds.get(id) ?? 0) : 0;
+      const rawVsb = mosVsb ? (mosVsb.get(id) ?? 0) : 0;
+      const rawVdb = mosVdb ? (mosVdb.get(id) ?? 0) : 0;
+
+      const reverse = bulkUnplaced[i] === 0 && rawVds < 0;
+      const vgs = reverse ? rawVgs - rawVds : rawVgs;
+      const vds = reverse ? -rawVds : rawVds;
+      const vsb = bulkUnplaced[i] === 1
+        ? rawVsb
+        : (bulkOnSource[i] === 1 ? (reverse ? rawVds : 0) : (reverse ? rawVdb : rawVsb));
+
+      let vth = vth0Arr[i];
+      if (bodyActive[i] === 1) {
+        const vPos = vsb > 0 ? vsb : 0;
+        vth = vth + gammaArr[i] * (Math.sqrt(phiArr[i] + vPos) - sqrtPhiArr[i]);
+      }
+
+      const authD = idxD[i];
+      const authS = idxS[i];
+      const iB = idxB[i];
+      const bMode = bulkMode[i];
+
+      // Bulk diodes (exact same slot writes as stampMosBulkDiodes)
+      if (bMode === 1 || bMode === 3) {
+        if (mosVsb && mosVdb) {
+          const nodeIsCathode = isP ? -1 : 1;
+          const bIs = bIsArr[i];
+          if (authS >= 0) {
+            evalBulkJunctionFast(-rawVsb, bIs);
+            const gEq = _bulkScratch[0];
+            const iEq = _bulkScratch[1];
+            Av[slotSS[i]] += gEq;
+            if (iB >= 0) {
+              Av[slotBB[i]] += gEq;
+              Av[slotSB[i]] += -gEq;
+              Av[slotBS[i]] += -gEq;
+              b[iB] -= nodeIsCathode * iEq;
+            }
+            b[authS] += nodeIsCathode * iEq;
+          }
+          if (authD >= 0) {
+            evalBulkJunctionFast(-rawVdb, bIs);
+            const gEq = _bulkScratch[0];
+            const iEq = _bulkScratch[1];
+            Av[slotDD[i]] += gEq;
+            if (iB >= 0) {
+              Av[slotBB[i]] += gEq;
+              Av[slotDB[i]] += -gEq;
+              Av[slotBD[i]] += -gEq;
+              b[iB] -= nodeIsCathode * iEq;
+            }
+            b[authD] += nodeIsCathode * iEq;
+          }
+        }
+      } else if (bMode === 2) {
+        if (authD >= 0 && mosVds) {
+          evalBulkJunctionFast(-rawVds, bIsArr[i]);
+          const gEq = _bulkScratch[0];
+          const iEq = _bulkScratch[1];
+          const nodeIsCathode = isP ? -1 : 1;
+          Av[slotDD[i]] += gEq;
+          b[authD] += nodeIsCathode * iEq;
+          if (authS >= 0) {
+            Av[slotSS[i]] += gEq;
+            Av[slotDS[i]] += -gEq;
+            Av[slotSD[i]] += -gEq;
+            b[authS] -= nodeIsCathode * iEq;
+          }
+        }
+      }
+
+      // Effective drain/source slots (swap D/S when reverse === true)
+      const effD = reverse ? authS : authD;
+      const effS = reverse ? authD : authS;
+      const sDD = reverse ? slotSS[i] : slotDD[i];
+      const sSS = reverse ? slotDD[i] : slotSS[i];
+      const sDS = reverse ? slotSD[i] : slotDS[i];
+      const sSD = reverse ? slotDS[i] : slotSD[i];
+      const sDG = reverse ? slotSG[i] : slotDG[i];
+      const sSG = reverse ? slotDG[i] : slotSG[i];
+
+      const k = kArr[i];
+      const lam = lamArr[i];
+      const ksub = ksubArr[i];
+      const vovRaw = isP ? vgs - Math.abs(vth) : vgs - vth;
+
+      // Inline smoothVov (zero array allocation)
+      let vovS;
+      let dVovS;
+      if (ksub > 0) {
+        const u = vovRaw / ksub;
+        if (u > 30) {
+          vovS = vovRaw;
+          dVovS = 1;
+        } else if (u < -30) {
+          vovS = 0;
+          dVovS = 0;
+        } else {
+          const ex = Math.exp(u);
+          vovS = ksub * Math.log1p(ex);
+          dVovS = ex / (1 + ex);
+        }
+      } else if (vovRaw <= 0) {
+        vovS = 0;
+        dVovS = 0;
+      } else if (vovRaw >= MOS_SMOOTH_DELTA) {
+        vovS = vovRaw;
+        dVovS = 1;
+      } else {
+        const u = vovRaw / MOS_SMOOTH_DELTA;
+        vovS = MOS_SMOOTH_DELTA * u * u * (2 - u);
+        dVovS = u * (4 - 3 * u);
+      }
+
+      const inTriode = mosRegions.get(id) === 'triode';
+      if (inTriode) {
+        const vdsPos = vds > 0 ? vds : 0;
+        const vovPos = vovS > 0 ? vovS : 0;
+        const vdsEff = vdsPos < vovPos ? vdsPos : vovPos;
+        const mod = 1 + lam * vdsEff;
+        const base = 2 * vovS * vdsEff - vdsEff * vdsEff;
+        const idTri = k * base * mod;
+        const gds = k * (2 * (vovS - vdsEff) * mod + base * lam) + MOS_GDS_FLOOR;
+        const gm = 2 * k * vdsEff * dVovS * mod;
+        const iEq = idTri - gm * vgs - gds * vdsEff;
+
+        if (sDD >= 0) Av[sDD] += gds;
+        if (sSS >= 0) Av[sSS] += gds;
+        if (sDS >= 0) {
+          Av[sDS] += -gds;
+          Av[sSD] += -gds;
+        }
+        if (!isP) {
+          if (sDG >= 0) Av[sDG] += gm;
+          if (sDS >= 0) Av[sDS] += -gm;
+          if (sSG >= 0) Av[sSG] += -gm;
+          if (sSS >= 0) Av[sSS] += gm;
+          if (effD >= 0) b[effD] -= iEq;
+          if (effS >= 0) b[effS] += iEq;
+        } else {
+          if (sSS >= 0) Av[sSS] += gm;
+          if (sSG >= 0) Av[sSG] += -gm;
+          if (sDS >= 0) Av[sDS] += -gm;
+          if (sDG >= 0) Av[sDG] += gm;
+          if (effS >= 0) b[effS] -= iEq;
+          if (effD >= 0) b[effD] += iEq;
+        }
+      } else {
+        const gm = 2 * k * vovS * dVovS;
+        const id0 = k * vovS * vovS;
+        const iEq = id0 - gm * vgs;
+
+        if (!isP) {
+          if (sDG >= 0) Av[sDG] += gm;
+          if (sDS >= 0) Av[sDS] += -gm;
+          if (sSG >= 0) Av[sSG] += -gm;
+          if (sSS >= 0) Av[sSS] += gm;
+          if (effD >= 0) b[effD] -= iEq;
+          if (effS >= 0) b[effS] += iEq;
+        } else {
+          if (sSS >= 0) Av[sSS] += gm;
+          if (sSG >= 0) Av[sSG] += -gm;
+          if (sDS >= 0) Av[sDS] += -gm;
+          if (sDG >= 0) Av[sDG] += gm;
+          if (effS >= 0) b[effS] -= iEq;
+          if (effD >= 0) b[effD] += iEq;
+        }
+
+        const modelGds = lam > 0 ? lam * Math.abs(id0) : 0;
+        const gds = (modelGds + MOS_GDS_FLOOR) * dVovS * dVovS;
+        if (sDD >= 0) Av[sDD] += gds;
+        if (sSS >= 0) Av[sSS] += gds;
+        if (sDS >= 0) {
+          Av[sDS] += -gds;
+          Av[sSD] += -gds;
+        }
+      }
+    }
+  }
+
+  // ── 2. BSIM3v3 (`LEVEL=49`) tight monomorphic loop ────────────────────
+  const b3 = batch.bsim3;
+  const nB3 = b3.count;
+  if (nB3 > 0) {
+    const {
+      ids, params, isPmos, bulkMode, bulkOnSource, bulkUnplaced,
+      idxD, idxS, idxB, bulkIs: bIsArr,
+      slotDD, slotSS, slotDS, slotSD, slotDG, slotSG,
+      slotBB, slotDB, slotBD, slotSB, slotBS,
+    } = b3;
+
+    for (let i = 0; i < nB3; i++) {
+      const id = ids[i];
+      const isP = isPmos[i] === 1;
+      const rawVgs = diodeVoltages.get(id) ?? 0;
+      const rawVds = mosVds ? (mosVds.get(id) ?? 0) : 0;
+      const rawVsb = mosVsb ? (mosVsb.get(id) ?? 0) : 0;
+      const rawVdb = mosVdb ? (mosVdb.get(id) ?? 0) : 0;
+
+      const reverse = bulkUnplaced[i] === 0 && rawVds < 0;
+      const vgs = reverse ? rawVgs - rawVds : rawVgs;
+      const vds = reverse ? -rawVds : rawVds;
+      const vsb = bulkUnplaced[i] === 1
+        ? rawVsb
+        : (bulkOnSource[i] === 1 ? (reverse ? rawVds : 0) : (reverse ? rawVdb : rawVsb));
+
+      const authD = idxD[i];
+      const authS = idxS[i];
+      const iB = idxB[i];
+      const bMode = bulkMode[i];
+
+      if (bMode === 1 || bMode === 3) {
+        if (mosVsb && mosVdb) {
+          const nodeIsCathode = isP ? -1 : 1;
+          const bIs = bIsArr[i];
+          if (authS >= 0) {
+            evalBulkJunctionFast(-rawVsb, bIs);
+            const gEq = _bulkScratch[0];
+            const iEq = _bulkScratch[1];
+            Av[slotSS[i]] += gEq;
+            if (iB >= 0) {
+              Av[slotBB[i]] += gEq;
+              Av[slotSB[i]] += -gEq;
+              Av[slotBS[i]] += -gEq;
+              b[iB] -= nodeIsCathode * iEq;
+            }
+            b[authS] += nodeIsCathode * iEq;
+          }
+          if (authD >= 0) {
+            evalBulkJunctionFast(-rawVdb, bIs);
+            const gEq = _bulkScratch[0];
+            const iEq = _bulkScratch[1];
+            Av[slotDD[i]] += gEq;
+            if (iB >= 0) {
+              Av[slotBB[i]] += gEq;
+              Av[slotDB[i]] += -gEq;
+              Av[slotBD[i]] += -gEq;
+              b[iB] -= nodeIsCathode * iEq;
+            }
+            b[authD] += nodeIsCathode * iEq;
+          }
+        }
+      } else if (bMode === 2) {
+        if (authD >= 0 && mosVds) {
+          evalBulkJunctionFast(-rawVds, bIsArr[i]);
+          const gEq = _bulkScratch[0];
+          const iEq = _bulkScratch[1];
+          const nodeIsCathode = isP ? -1 : 1;
+          Av[slotDD[i]] += gEq;
+          b[authD] += nodeIsCathode * iEq;
+          if (authS >= 0) {
+            Av[slotSS[i]] += gEq;
+            Av[slotDS[i]] += -gEq;
+            Av[slotSD[i]] += -gEq;
+            b[authS] -= nodeIsCathode * iEq;
+          }
+        }
+      }
+
+      const effD = reverse ? authS : authD;
+      const effS = reverse ? authD : authS;
+      const sDD = reverse ? slotSS[i] : slotDD[i];
+      const sSS = reverse ? slotDD[i] : slotSS[i];
+      const sDS = reverse ? slotSD[i] : slotDS[i];
+      const sSD = reverse ? slotDS[i] : slotSD[i];
+      const sDG = reverse ? slotSG[i] : slotDG[i];
+      const sSG = reverse ? slotDG[i] : slotSG[i];
+      const sDB = reverse ? slotSB[i] : slotDB[i];
+      const sSB = reverse ? slotDB[i] : slotSB[i];
+
+      const ev = bsim3Eval(vgs, vds, -vsb, params[i], { normalized: true });
+      const gm = ev.gm;
+      const gds = ev.gds;
+      const gmb = ev.gmb;
+      const iEq = ev.ids - gm * vgs - gds * vds + gmb * vsb;
+
+      if (sDD >= 0) Av[sDD] += gds;
+      if (sSS >= 0) Av[sSS] += gds;
+      if (sDS >= 0) {
+        Av[sDS] += -gds;
+        Av[sSD] += -gds;
+      }
+      if (sDG >= 0) Av[sDG] += gm;
+      if (sDS >= 0) Av[sDS] += -gm;
+      if (sSG >= 0) Av[sSG] += -gm;
+      if (sSS >= 0) Av[sSS] += gm;
+
+      if (gmb !== 0) {
+        if (sDB >= 0) Av[sDB] += gmb;
+        if (sDS >= 0) Av[sDS] += -gmb;
+        if (sSB >= 0) Av[sSB] += -gmb;
+        if (sSS >= 0) Av[sSS] += gmb;
+      }
+
+      if (!isP) {
+        if (effD >= 0) b[effD] -= iEq;
+        if (effS >= 0) b[effS] += iEq;
+      } else {
+        if (effS >= 0) b[effS] -= iEq;
+        if (effD >= 0) b[effD] += iEq;
+      }
+    }
+  }
+}
+
+// ─── VDMOS power MOSFET model (ngspice-compatible nchan/pchan) ─────────────
+
+/**
+ * Parse and normalize ngspice-compatible VDMOS power MOSFET parameters.
+ * Supports `nchan` (default) and `pchan`, series `rd`/`rs`/`rg`, intrinsic
+ * anti-parallel body diode (`is`, `n`, `rb`), and `cgs`/`cgd`/`cds` (`cjo`).
+ *
+ * @param {import('./types.js').Part} part
+ */
+export function vdmosParams(part) {
+  const P = part.params ?? {};
+  const chRaw = String(P.channel ?? P.polarity ?? (P.pchan ? 'pchan' : 'nchan')).toLowerCase();
+  const isPchan = chRaw === 'pchan' || chRaw === 'p' || chRaw === 'pmos';
+  const sign = isPchan ? -1 : 1;
+  const vtoRaw = Number.isFinite(Number(P.vto)) ? Number(P.vto)
+    : Number.isFinite(Number(P.vth)) ? Number(P.vth)
+      : (isPchan ? -2.0 : 2.0);
+  const vthMag = isPchan ? Math.abs(vtoRaw) : vtoRaw;
+  const m = Number(P.m) > 0 ? Number(P.m) : 1;
+  const hasKp = P.kp !== undefined && Number.isFinite(Number(P.kp)) && Number(P.kp) > 0;
+  const kp = hasKp ? Number(P.kp) : 1.0;
+  const k = (!hasKp && P.k !== undefined && Number.isFinite(Number(P.k)) && Number(P.k) > 0)
+    ? Number(P.k) * m
+    : 0.5 * kp * m;
+  const lambda = Number(P.lambda) >= 0 ? Number(P.lambda) : 0;
+  const rd = Number(P.rd) > 0 ? Number(P.rd) / m : 0;
+  const rs = Number(P.rs) > 0 ? Number(P.rs) / m : 0;
+  const rg = Number(P.rg) > 0 ? Number(P.rg) / m : 0;
+  const is = Number(P.is) > 0 ? Number(P.is) * m : 1e-14 * m;
+  const n = Number(P.n) > 0 ? Number(P.n) : 1.0;
+  const rb = Number(P.rb) > 0 ? Number(P.rb) / m : 0;
+  const cgs = Number(P.cgs) > 0 ? Number(P.cgs) * m : 0;
+  const cgd = Number(P.cgd) > 0 ? Number(P.cgd) * m : 0;
+  const cgdmin = Number(P.cgdmin) > 0 ? Number(P.cgdmin) * m : 0;
+  const cgdmax = Number(P.cgdmax) > 0 ? Number(P.cgdmax) * m : 0;
+  const a = Number(P.a) > 0 ? Number(P.a) : 1.0;
+  const cds = Number(P.cds) > 0 ? Number(P.cds) * m
+    : (Number(P.cjo) > 0 ? Number(P.cjo) * m : 0);
+  return {
+    isPchan, sign, vto: vtoRaw, vthMag, kp, k, lambda, rd, rs, rg,
+    is, n, rb, cgs, cgd, cgdmin, cgdmax, a, cds, m,
+  };
+}
+
+/**
+ * Voltage-dependent gate-drain capacitance Cgd(Vgd) for VDMOS.
+ * Returns fixed `cgd` if provided, else smooth transition between `cgdmin` and `cgdmax`.
+ */
+export function vdmosCgd(vgd, p) {
+  if (p.cgd > 0) return p.cgd;
+  if (p.cgdmax > 0) {
+    const vgdEff = p.sign * vgd;
+    const cMin = Math.min(p.cgdmin, p.cgdmax);
+    const s = 0.5 + Math.atan(p.a * vgdEff) / Math.PI;
+    return cMin + (p.cgdmax - cMin) * s;
+  }
+  return 0;
+}
+
+/**
+ * Smooth Level-1 VDMOS channel evaluation (triode + saturation + third-quadrant).
+ * `vgs = V(G') - V(S')`, `vds = V(D') - V(S')`.
+ * Returns `{ id, gm, gds }` where `id` flows D' -> S'.
+ */
+export function vdmosChannelEval(vgs, vds, p) {
+  const vgsEff = p.sign * vgs;
+  const vdsEff = p.sign * vds;
+  if (vdsEff >= 0) {
+    const [vov, dVov] = smoothVov(vgsEff - p.vthMag, 0.01);
+    let id0, gm0, gds0;
+    if (vdsEff < vov) {
+      id0 = p.k * (2 * vov * vdsEff - vdsEff * vdsEff);
+      gm0 = 2 * p.k * vdsEff * dVov;
+      gds0 = 2 * p.k * (vov - vdsEff);
+    } else {
+      id0 = p.k * vov * vov;
+      gm0 = 2 * p.k * vov * dVov;
+      gds0 = 0;
+    }
+    const mod = 1 + p.lambda * vdsEff;
+    const idChan = id0 * mod;
+    const gm = gm0 * mod;
+    const gds = gds0 * mod + id0 * p.lambda + 1e-12;
+    return { id: p.sign * idChan, gm, gds };
+  }
+  // Third-quadrant conduction (reverse drain-source polarity with gate enhanced)
+  const vgsRev = vgsEff - vdsEff;
+  const vdsRev = -vdsEff;
+  const [vov, dVov] = smoothVov(vgsRev - p.vthMag, 0.01);
+  let id0, gm0, gds0;
+  if (vdsRev < vov) {
+    id0 = p.k * (2 * vov * vdsRev - vdsRev * vdsRev);
+    gm0 = 2 * p.k * vdsRev * dVov;
+    gds0 = 2 * p.k * (vov - vdsRev);
+  } else {
+    id0 = p.k * vov * vov;
+    gm0 = 2 * p.k * vov * dVov;
+    gds0 = 0;
+  }
+  const mod = 1 + p.lambda * vdsRev;
+  const idRev = id0 * mod;
+  const gmRev = gm0 * mod;
+  const gdsRev = gds0 * mod + id0 * p.lambda + 1e-12;
+  return { id: -p.sign * idRev, gm: -gmRev, gds: gmRev + gdsRev };
+}
+
+/**
+ * Intrinsic anti-parallel body diode of a VDMOS power MOSFET.
+ * `vBody = V(S') - V(D')` for nchan, `V(D') - V(S')` for pchan.
+ */
+export function vdmosBodyDiodeEval(vBody, p) {
+  const sp = shockleyParams({ is: p.is, n: p.n, rs: p.rb }, 0.7);
+  const vJ = sp.rs > 0
+    ? shockleyJunctionFromTotal(vBody, Math.min(vBody, 0.7), sp)
+    : vBody;
+  const { i, gj } = shockleyEval(vJ, sp);
+  const gBody = sp.rs > 0 ? gj / (1 + gj * sp.rs) : gj;
+  return { iBody: i, gBody: Math.max(gBody, 1e-12) };
+}
+
+/**
+ * Stamp a VDMOS power MOSFET (series rd/rs/rg, intrinsic channel, anti-parallel
+ * body diode, and optional transient cgs/cgd/cds capacitances).
+ */
+function stampVDMOS(A, b, part, nets, nodeIndex, diodeVoltages, mosVds,
+  vdmosDrainIndex, vdmosSourceIndex, vdmosGateIndex, transient) {
+  const vp = vdmosParams(part);
+  const netG = findNet(nets, part.id, 'gate');
+  const netD = findNet(nets, part.id, 'drain');
+  const netS = findNet(nets, part.id, 'source');
+
+  const extG = netG ? nodeIndex.get(netG) : undefined;
+  const extD = netD ? nodeIndex.get(netD) : undefined;
+  const extS = netS ? nodeIndex.get(netS) : undefined;
+
+  const idxG = vdmosGateIndex.get(part.id) ?? extG;
+  const idxD = vdmosDrainIndex.get(part.id) ?? extD;
+  const idxS = vdmosSourceIndex.get(part.id) ?? extS;
+
+  const stampIdxRes = (ia, ib, r) => {
+    if (!(r > 0)) return;
+    const g = 1 / r;
+    if (ia !== undefined) A.add(ia, ia, g);
+    if (ib !== undefined) A.add(ib, ib, g);
+    if (ia !== undefined && ib !== undefined) {
+      A.add(ia, ib, -g);
+      A.add(ib, ia, -g);
+    }
+  };
+  if (vp.rd > 0) stampIdxRes(extD, idxD, vp.rd);
+  if (vp.rs > 0) stampIdxRes(extS, idxS, vp.rs);
+  if (vp.rg > 0) stampIdxRes(extG, idxG, vp.rg);
+
+  const vgsEff = diodeVoltages.get(part.id) ?? 0;
+  const vdsEff = mosVds.get(part.id) ?? 0;
+  const vgs = vp.sign * vgsEff;
+  const vds = vp.sign * vdsEff;
+
+  const ch = vdmosChannelEval(vgs, vds, vp);
+  const vBody = -vdsEff; // V(S')-V(D') for nchan, V(D')-V(S') for pchan
+  const bd = vdmosBodyDiodeEval(vBody, vp);
+
+  // Total intrinsic D' -> S' current and Jacobian:
+  //   iTot = ch.id - sign * bd.iBody
+  //   d(iTot)/d(vgs) = ch.gm
+  //   d(iTot)/d(vds) = ch.gds + bd.gBody
+  const iTot = ch.id - vp.sign * bd.iBody;
+  const gm = ch.gm;
+  const gdsTot = ch.gds + bd.gBody;
+  const iEq = iTot - gm * vgs - gdsTot * vds;
+
+  if (idxD !== undefined) A.add(idxD, idxD, gdsTot);
+  if (idxS !== undefined) A.add(idxS, idxS, gdsTot);
+  if (idxD !== undefined && idxS !== undefined) {
+    A.add(idxD, idxS, -gdsTot);
+    A.add(idxS, idxD, -gdsTot);
+  }
+  if (idxD !== undefined && idxG !== undefined) A.add(idxD, idxG, gm);
+  if (idxD !== undefined && idxS !== undefined) A.add(idxD, idxS, -gm);
+  if (idxS !== undefined && idxG !== undefined) A.add(idxS, idxG, -gm);
+  if (idxS !== undefined) A.add(idxS, idxS, gm);
+  if (idxD !== undefined) b[idxD] -= iEq;
+  if (idxS !== undefined) b[idxS] += iEq;
+
+  // Transient terminal capacitances (cgs, cgd, cds)
+  if (transient) {
+    const h = Math.max(transient.dtSec, 1e-15);
+    const trap = transient.method === 'trap';
+    const stampCapIdx = (ia, ib, key, C) => {
+      if (!(C > 0)) return;
+      let g, iHist;
+      if (transient.method === 'gear2' && gear2HasHistory(transient, key)) {
+        const { a0, a1, a2 } = bdf2Coefficients(h, transient.dtPrevSec);
+        const vPrev = transient.capVoltages?.get(key) ?? 0;
+        const vPrev2 = transient.capVoltagesPrev.get(key);
+        g = C * a0;
+        iHist = -C * (a1 * vPrev + a2 * vPrev2);
+      } else {
+        g = (trap ? 2 : 1) * C / h;
+        const vPrev = transient.capVoltages?.get(key) ?? 0;
+        const iPrev = trap ? (transient.capCurrents?.get(key) ?? 0) : 0;
+        iHist = g * vPrev + iPrev;
+      }
+      if (ia !== undefined) { A.add(ia, ia, g); b[ia] += iHist; }
+      if (ib !== undefined) { A.add(ib, ib, g); b[ib] -= iHist; }
+      if (ia !== undefined && ib !== undefined) {
+        A.add(ia, ib, -g);
+        A.add(ib, ia, -g);
+      }
+    };
+    stampCapIdx(idxG, idxS, `${part.id}:cgs`, vp.cgs);
+    stampCapIdx(idxG, idxD, `${part.id}:cgd`, vdmosCgd(vgs - vds, vp));
+    stampCapIdx(idxD, idxS, `${part.id}:cds`, vp.cds);
   }
 }
 
@@ -6675,6 +8254,70 @@ function stampVCCS(A, b, part, nets, nodeIndex, vccsClamps) {
   if (iOp !== undefined && iIn !== undefined) A.add(iOp, iIn, gm);
   if (iOn !== undefined && iIp !== undefined) A.add(iOn, iIp, gm);
   if (iOn !== undefined && iIn !== undefined) A.add(iOn, iIn, -gm);
+}
+
+/**
+ * Current-controlled voltage source (H):
+ * 0 V sensing branch: V(inp) − V(inn) = 0, branch current I_sense (inp → inn).
+ * Controlled output:  V(outp) − V(outn) − rm · I_sense = 0.
+ */
+function stampCCVS(A, b, part, nets, nodeIndex, vsIndex, senseIndex) {
+  const idx = (t) => {
+    const n = findNet(nets, part.id, t);
+    return n ? nodeIndex.get(n) : undefined;
+  };
+  const senseIdx = senseIndex.get(part.id);
+  let senseRow = -1;
+  if (senseIdx !== undefined) {
+    senseRow = nodeIndex.size + senseIdx;
+    const iIp = idx('inp');
+    const iIn = idx('inn');
+    if (iIp !== undefined) { A.add(iIp, senseRow, 1); A.add(senseRow, iIp, 1); }
+    if (iIn !== undefined) { A.add(iIn, senseRow, -1); A.add(senseRow, iIn, -1); }
+    b[senseRow] = 0;
+  }
+  const vsIdx = vsIndex.get(part.id);
+  if (vsIdx === undefined) return;
+  const outRow = nodeIndex.size + vsIdx;
+  const iOp = idx('outp');
+  const iOn = idx('outn');
+  if (iOp !== undefined) { A.add(iOp, outRow, 1); A.add(outRow, iOp, 1); }
+  if (iOn !== undefined) { A.add(iOn, outRow, -1); A.add(outRow, iOn, -1); }
+  const rout = /** @type {number} */ (part.params.rout ?? 0);
+  if (rout !== 0) A.add(outRow, outRow, -rout);
+  if (senseRow >= 0) {
+    const rm = /** @type {number} */ (part.params.rm ?? part.params.gain ?? 1);
+    if (rm !== 0) A.add(outRow, senseRow, -rm);
+  }
+  b[outRow] = 0;
+}
+
+/**
+ * Current-controlled current source (F):
+ * 0 V sensing branch: V(inp) − V(inn) = 0, branch current I_sense (inp → inn).
+ * Controlled output:  beta · I_sense injected INTO outp, extracted from outn.
+ */
+function stampCCCS(A, b, part, nets, nodeIndex, senseIndex) {
+  const senseIdx = senseIndex.get(part.id);
+  if (senseIdx === undefined) return;
+  const senseRow = nodeIndex.size + senseIdx;
+  const idx = (t) => {
+    const n = findNet(nets, part.id, t);
+    return n ? nodeIndex.get(n) : undefined;
+  };
+  const iIp = idx('inp');
+  const iIn = idx('inn');
+  if (iIp !== undefined) { A.add(iIp, senseRow, 1); A.add(senseRow, iIp, 1); }
+  if (iIn !== undefined) { A.add(iIn, senseRow, -1); A.add(senseRow, iIn, -1); }
+  b[senseRow] = 0;
+  const beta = /** @type {number} */ (part.params.beta ?? part.params.gain ?? 1);
+  if (beta !== 0) {
+    const iOp = idx('outp');
+    const iOn = idx('outn');
+    // Injection into outp = +beta·I_sense → LHS: A[outp][senseRow] −= beta
+    if (iOp !== undefined) A.add(iOp, senseRow, -beta);
+    if (iOn !== undefined) A.add(iOn, senseRow, beta);
+  }
 }
 
 /**
@@ -6922,7 +8565,7 @@ function stampIndependentVSource(A, b, part, nets, nodeIndex, groundNetId, vsInd
   // eight benches and the four German source-resistance lessons
   // (pc77–pc80) solved with ideal sources under documents teaching
   // exactly the loaded-terminal-voltage effect. Found by the
-  // EXPECTED-quantities gate; the bw-board `battery` DEVICE always
+  // EXPECTED-quantities gate; the cw-board `battery` DEVICE always
   // honored it (referenced-drives oracle), so the gap was this stamp.
   const rInt = Number(part.params?.rInternal) || 0;
   // A finite resistive self-short has no node incidence: +I and -I cancel.

@@ -1,7 +1,7 @@
 # Newton-failure memory and the predicted Newton start: held (2026-11-27)
 
 Candidate: `origin/r4/eng-solver-speed-20261126` (1a630a92), cherry-picked
-onto bw-board master `b47e7e09` as this branch (`5496654e`). It is a general
+onto cw-board master `b47e7e09` as this branch (`5496654e`). It is a general
 transient speed-up: failed step sizes are remembered, and trials start Newton
 from a linear prediction. It reports 5–14 % less work.
 

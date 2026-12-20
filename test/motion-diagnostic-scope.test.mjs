@@ -10,8 +10,8 @@ const root=fileURLToPath(new URL('../',import.meta.url));
 const head=execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim();
 const files=()=>Object.entries(PATHS).map(([filename,status])=>({filename,status}));
 const packet=()=>{
-    const pull={number:731,state:'open',head:{sha:head,repo:{full_name:'CrispStrobe/bw-board'}},
-        base:{sha:'e'.repeat(40),ref:'master',repo:{full_name:'CrispStrobe/bw-board'}},changed_files:Object.keys(PATHS).length};
+    const pull={number:731,state:'open',head:{sha:head,repo:{full_name:'CrispStrobe/cw-board'}},
+        base:{sha:'e'.repeat(40),ref:'master',repo:{full_name:'CrispStrobe/cw-board'}},changed_files:Object.keys(PATHS).length};
     return {before:structuredClone(pull),after:structuredClone(pull),files:files(),expectedHead:head,expectedPR:731};
 };
 test('exact first-introduction scope requires real focused controls and preserves all other checks',()=>{
@@ -57,7 +57,7 @@ function runGate({rows=files(),hasFull='false',hasLocal='false',prBody='',apiErr
     try {
         const r=spawnSync('/bin/bash' ,['-c',shell],{cwd:root,encoding:'utf8',timeout:15000,maxBuffer:512*1024,
             env:{PATH:join(temp,'bin')+':'+process.env.PATH,RUNNER_TEMP:temp,GH_TOKEN:'fixture-no-network',
-                REPO:'CrispStrobe/bw-board',PR:'731',HAS_FULL:hasFull,HAS_LOCAL:hasLocal,EXPECTED_HEAD:head,
+                REPO:'CrispStrobe/cw-board',PR:'731',HAS_FULL:hasFull,HAS_LOCAL:hasLocal,EXPECTED_HEAD:head,
                 FAKE_FILES:join(temp,'files.json'),FAKE_PULL:join(temp,'pull.json'),API_ERROR:apiError?'1':'0'}});
         assert.ifError(r.error);
         return r;

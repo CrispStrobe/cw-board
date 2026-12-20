@@ -131,6 +131,23 @@ describe('MATRIX8X8 brightness levels', () => {
     assert.equal(st.levels[0], 2, '50% duty → level 2 (mid)');
   });
 
+  it('~1/8 scan duty → level 1 (dim), visible rather than off', () => {
+    const { board, tick } = matrixRig();
+    const windowNs = 20_000_000n;
+    const onNs = windowNs / 8n;
+    for (let pass = 0; pass < 2; pass++) {
+      board.setPin('col0', 'pushpull', true);
+      board.setPin('row0', 'pushpull', true);
+      tick(onNs);
+      board.setPin('col0', 'pushpull', false);
+      board.setPin('row0', 'pushpull', false);
+      tick(windowNs - onNs);
+    }
+    const st = board.getDeviceState('M1');
+    assert.ok(Math.abs(st.brightness[0] - 0.125) < 0.02, `brightness ~0.125: ${st.brightness[0]}`);
+    assert.equal(st.levels[0], 1, 'an eighth-duty pixel stays visible as dim');
+  });
+
   it('~25% duty → level 1 (dim)', () => {
     const { board, tick } = matrixRig();
     const windowNs = 20_000_000n;

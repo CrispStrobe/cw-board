@@ -44,14 +44,14 @@ this summary does not replace old failures or reinterpret them as successes.
   complete-board or WASM measurement. The earlier rates above remain historical.
   [Exact qualification and next rectangular driver/panel lane](https://github.com/CrispStrobe/labwired-core/blob/main/docs/engineering/st7735-color-foundation.md).
   Production module binding, IRQ/DMA and app adoption remain open; no pin moved.
-- Lite [target run37463042960](https://github.com/CrispStrobe/brickwright/actions/runs/37463042960)
+- Lite [target run37463042960](https://github.com/CrispStrobe/crispwright/actions/runs/37463042960)
   on `23bc15cf4e9f5910f1f7455425b238cccd4c4834` measured Arduboy **5.561x**,
   ATtiny88 **10.227x**, Uno **5.178x**, micro:bit-class WASM **26.818x** and
   PyBadge-class WASM **33.417x**. The two WASM rows are terminal post-boot
   smoke, not active motion or native games. The shipped engine artifact uses
   **`31b6f8aade1af3329cf686438acb31bee204e23d`**, before the SPI merge; it must
   not be attributed the newer native regression or newer capabilities.
-- Source-bound WASM publication [run37438840274](https://github.com/CrispStrobe/bw-board/actions/runs/37438840274)
+- Source-bound WASM publication [run37438840274](https://github.com/CrispStrobe/cw-board/actions/runs/37438840274)
   passed independent builds/determinism and **108 tests, zero failures/skips**.
   Its **motion job was skipped**. Publication success therefore does not close
   the active WASM floor; obtain ordinary motion/RAM/GPIO receipts in W1.
@@ -78,7 +78,7 @@ this summary does not replace old failures or reinterpret them as successes.
   Hardware re-capture remains owed. CP13/CP14 and all-target WASM >=1x stay open.
 
 User-facing priorities and all target boundaries:
-[Brickwright handoff](https://github.com/CrispStrobe/brickwright/blob/main/docs/TARGET-NEXT-LANES.md).
+[CrispWright handoff](https://github.com/CrispStrobe/crispwright/blob/main/docs/TARGET-NEXT-LANES.md).
 Engine-native board contracts:
 [LabWired handoff](https://github.com/CrispStrobe/labwired-core/blob/main/docs/engineering/target-next-lanes.md).
 SPIKE firmware's newer canonical tasks:

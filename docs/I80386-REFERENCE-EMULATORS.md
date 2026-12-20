@@ -2,7 +2,7 @@
 
 External licensed-guest notes and historical context are retained in the [private documentation archive](https://github.com/CrispStrobe/brickwright-firmware-private/tree/master/public-documentation-archive/2026-10-04). Public examples and instructions use freely licensed or freeware software.
 
-The experimental Brickwright 386 is a JavaScript instruction interpreter behind
+The experimental CrispWright 386 is a JavaScript instruction interpreter behind
 an AT device adapter. Its optional WebAssembly blocks cover a subset of
 instructions, and the interpreter still handles exits and board events. On the
 fixed xv6 `forktest` run, 24,338,279 guest steps took a median 25.16 user-CPU
@@ -74,7 +74,7 @@ stops at the complete seven-byte event.
 
 ## Reuse boundaries
 
-Brickwright is MIT licensed. [MAME's i386 source](https://github.com/mamedev/mame/blob/master/src/devices/cpu/i386/i386.cpp)
+CrispWright is MIT licensed. [MAME's i386 source](https://github.com/mamedev/mame/blob/master/src/devices/cpu/i386/i386.cpp)
 is marked BSD-3-Clause, although MAME as a whole is GPL-2.0-or-later; audit
 each file and dependency before copying code and keep attribution. [Bochs](https://github.com/bochs-emu/Bochs)
 is LGPL-2.1; [PCem](https://github.com/sarah-walker-pcem/pcem) is GPL-2.0 and

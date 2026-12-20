@@ -74,7 +74,7 @@ also retain a separate JIT-request probe (0.126523× median / 0.125133× minimum
 These sequential diagnostics are not a controlled alternating A/B experiment;
 compiled-block/fallback counters were not captured. JIT remains unpromoted.
 
-The corrected [hosted run 36817423180](https://github.com/CrispStrobe/bw-board/actions/runs/36817423180)
+The corrected [hosted run 36817423180](https://github.com/CrispStrobe/cw-board/actions/runs/36817423180)
 used source `4d944d2d` and boundary `1cec7b39` on EPYC 7763 / Node 22.
 Both fresh builds, determinism and existing integration passed. Motion executed
 two tests with zero skips: functional passed, but **all five** performance
@@ -135,7 +135,7 @@ observed +5.23% on one Xeon Platinum 8573C. All ten candidate windows exceeded
 passed all 40 spin targets and reported no regressions, without waivers.
 These native results do not qualify WASM or realistic workloads on all boards.
 
-[Hosted WASM A/B/B/A](https://github.com/CrispStrobe/bw-board/actions/runs/36830478908)
+[Hosted WASM A/B/B/A](https://github.com/CrispStrobe/cw-board/actions/runs/36830478908)
 used the exact base `4d944d2d9ec320f7acd25b54cc41a50b850d6788` and candidate
 on one EPYC 7763 / Node 22 runner, explicitly selecting each original build's
 paired glue. The completed diagnostic is green, **not** its performance gate:
@@ -143,7 +143,7 @@ baseline pooled median 0.680217×, candidate 0.683885× (+0.54%), all twenty
 windows below 1×. All four functional invocations passed with zero skips.
 There is no demonstrated meaningful WASM speedup.
 
-[Fresh candidate qualification](https://github.com/CrispStrobe/bw-board/actions/runs/36828563070)
+[Fresh candidate qualification](https://github.com/CrispStrobe/cw-board/actions/runs/36828563070)
 separately passed both builds, determinism, existing integration and functional
 motion assertions, but all five RTx windows failed (median 0.824684×, minimum
 0.818189× on EPYC 9V74). Publication was skipped. Do not compare that CPU's

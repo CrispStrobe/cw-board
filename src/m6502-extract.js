@@ -86,7 +86,16 @@ export function extract6502Machine(circuit) {
         const ra = find(a); const rb = find(b);
         if (ra !== rb) parent.set(ra, rb);
     };
-    for (const w of wires) union(key(w.from, w.fromTerminal), key(w.to, w.toTerminal));
+    // Only part-to-part logical wires belong in the net union. A seated
+    // circuit's generated rail connections can carry a board-hole object as
+    // `to`; treating every such object as one net shorted VCC and GND in the
+    // evaluator and killed cs1-tied-high selects. Board holes are connectivity
+    // handled by the circuit model, not part terminals for the extractor.
+    for (const w of wires) {
+        if (typeof w.from !== 'string' || typeof w.fromTerminal !== 'string') continue;
+        if (typeof w.to !== 'string' || typeof w.toTerminal !== 'string') continue;
+        union(key(w.from, w.fromTerminal), key(w.to, w.toTerminal));
+    }
 
     const cpu = parts.find((p) => p.kind === 'w65c02');
     if (!cpu) return { ok: false, notes, reasons: ['no W65C02 on the board'] };

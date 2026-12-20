@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""MIT. Independent original-byte reader; no producer imports or execution."""
+"""MPL-2.0. Independent original-byte reader; no producer imports or execution."""
 import argparse
 import hashlib
 import io
@@ -31,9 +31,10 @@ BOOT_CODE = bytes.fromhex(
     '472d52454144590d0a0042572d504b472d4b45593d003b584f5235413d000d0a4257'
     '2d504b472d444f4e450d0a0042572d504b472d4641494c0d0a0000')
 BOOT = BOOT_CODE + bytes(510 - len(BOOT_CODE)) + b'\x55\xaa'
-LICENSE_SHA = 'e53c4e17a0971ca6cac5010a19876b77a896e3ce172b1f61d934dfd14c595d6d'
-INPUT_GOLDENS = {'authored': (2014, 'a3511f8daae0e5803ae050974e4a62ff75bf852ccff2681855f5bf1bfd7bdcc4'),
-                 'malformed': (2020, 'e783114b8d4874041e28db5603d309b53c2066a6961a1c0b1af86aa5869d7182')}
+LICENSE_SHA = '3f3d9e0024b1921b067d6f7f88deb4a60cbe7a78e76c64e3f1d7fc3b779b9d04'
+LICENSE_BYTES = 16726
+INPUT_GOLDENS = {'authored': (17672, 'db4c63499bf58e2133b18ab0236d0564265332b4232f354ee52e4552f33dbf74'),
+                 'malformed': (17678, '58606a8146e185926935a751c455d6a6d2f23c45c3c2c165ab28ddb6e438debf')}
 START = b'\x1b[?1049h\x1b[?25l\x1b[?1004h'
 END = b'\x1b[?1004l\x1b[?25h\x1b[?1049l'
 FOOTER = b'Ctrl-] quits; text VGA only.'
@@ -171,7 +172,7 @@ def stored_input(data, malformed=False):
         elif len(result) == 2:
             need(payload == BOOT, 'independent full authored boot instructions/data')
         else:
-            need(size == 1068 and sha(payload) == LICENSE_SHA, 'authored MIT notice')
+            need(size == LICENSE_BYTES and sha(payload) == LICENSE_SHA, 'authored MPL-2.0 notice')
         position += 46 + nl
         local_position = offset + 30 + nl + size
     need(position == len(data) - 22 and local_position == central, 'input exact original coverage')
@@ -191,7 +192,7 @@ def role_limit(name):
     if name.endswith('/report.json'):
         return CAPS['reportBytes']
     if name.startswith('inputs/'):
-        return 16384
+        return 65536
     return 2097152
 
 
@@ -242,8 +243,8 @@ def source(value, expected):
     for firmware in (BIOS, VGA):
         row = value['files'][firmware['path']]
         need(row['bytes'] == firmware['bytes'] and row['sha256'] == firmware['sha256'], 'immutable firmware Git row')
-    need(value['files']['LICENSE']['bytes'] == 1068 and value['files']['LICENSE']['sha256'] == LICENSE_SHA,
-         'immutable MIT source notice')
+    need(value['files']['LICENSE']['bytes'] == LICENSE_BYTES and value['files']['LICENSE']['sha256'] == LICENSE_SHA,
+         'immutable MPL-2.0 source notice')
 
 
 def runtime(value, expected):
@@ -663,10 +664,10 @@ def run_controls(license_bytes=None):
     r = SimpleNamespace(**globals())
     if license_bytes is None:
         notice = Path(__file__).resolve().parents[2] / 'LICENSE'
-        need(not notice.is_symlink() and notice.is_file() and notice.stat().st_size == 1068,
-             'control MIT source notice')
+        need(not notice.is_symlink() and notice.is_file() and notice.stat().st_size == LICENSE_BYTES,
+             'control MPL-2.0 source notice')
         license_bytes = notice.read_bytes()
-    need(len(license_bytes) == 1068 and sha(license_bytes) == LICENSE_SHA, 'control MIT bytes')
+    need(len(license_bytes) == LICENSE_BYTES and sha(license_bytes) == LICENSE_SHA, 'control MPL-2.0 bytes')
 
     def authored_zip(bad=False):
         # Separate original-record serializer, not the production ZIP adapter.
@@ -691,7 +692,7 @@ def run_controls(license_bytes=None):
     def fixture():
      files={p:{'bytes':123,'sha256':'1'*64,'mode':'100644','blob':'2'*40} for p in r.REQUIRED_SOURCE}
      for fw in (r.BIOS,r.VGA):files[fw['path']].update(bytes=fw['bytes'],sha256=fw['sha256'])
-     files['LICENSE'].update(bytes=1068,sha256=r.LICENSE_SHA)
+     files['LICENSE'].update(bytes=r.LICENSE_BYTES,sha256=r.LICENSE_SHA)
      source={'schema':'bw.dos-package-pty.source.v1','head':'a'*40,'tree':'b'*40,'files':files}
      runtime={'schema':'bw.dos-package-pty.runtime.v1','platform':{'sysname':'Linux','release':'manufactured-not-runtime','machine':'x86_64'},'executables':{'node':{'path':'/fixture/node','bytes':123,'sha256':'3'*64},'python':{'path':'/fixture/python','bytes':123,'sha256':'4'*64}},'versions':{'node':'v22.23.3','python':'Python 3.12.3'}}
      inputbytes={k:authored_zip(k == 'malformed') for k in ('authored','malformed')}

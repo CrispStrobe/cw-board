@@ -30,7 +30,7 @@ GNU/Linux x86-64 dynamic loader. Both Windows files are x86-64 PE32+
 console executables. The on-demand Windows workflow builds both probes
 with Deno 2.7.7 and compares their output to the reference hashes after
 relocation. The first run is pending. Installation remains a separate check.
-[Windows probe run](https://github.com/CrispStrobe/bw-board/actions/runs/49640643845)
+[Windows probe run](https://github.com/CrispStrobe/cw-board/actions/runs/49640643845)
 
 | Target | 6502 bytes | Z80 bytes |
 | --- | ---: | ---: |

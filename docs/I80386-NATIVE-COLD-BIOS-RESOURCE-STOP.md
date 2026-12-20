@@ -1,6 +1,6 @@
 # Cold BIOS diagnostic resource stop
 
-[Run 37114378874](https://github.com/CrispStrobe/bw-board/actions/runs/37114378874) restored the unchanged compiled 7632 artifact and admitted the reviewed OF-policy driver. Its native+JavaScript correctness child ended with SIGKILL, no wall timeout, after 59.601945 seconds. Only admission/startup evidence survived; no matched Q extent, completed OF lifetime, E16 or final RAM/PIO equality is established. All three source/immutable-input/artifact before-and-after maps matched. The host was Xeon Platinum 8573C, four logical CPUs, Ubuntu 24.04.5/glibc2.39.
+[Run 37114378874](https://github.com/CrispStrobe/cw-board/actions/runs/37114378874) restored the unchanged compiled 7632 artifact and admitted the reviewed OF-policy driver. Its native+JavaScript correctness child ended with SIGKILL, no wall timeout, after 59.601945 seconds. Only admission/startup evidence survived; no matched Q extent, completed OF lifetime, E16 or final RAM/PIO equality is established. All three source/immutable-input/artifact before-and-after maps matched. The host was Xeon Platinum 8573C, four logical CPUs, Ubuntu 24.04.5/glibc2.39.
 
 The CPU 60 hard limit is consistent with this outcome; absent wait4 accounting or memory-event evidence, the exact signal source is not proved. The [raw result/audits](receipts/native-cold-bios-resource-stop-20261003/index.json) and official ZIP digest are retained. No semantic divergence was retained; this run provides no timing qualification, and no automatic retry occurred.
 

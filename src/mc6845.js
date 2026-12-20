@@ -220,6 +220,45 @@ export class MC6845 {
     /** Cursor enabled (R10 bits 6:5 !== 01 = cursor off). */
     get cursorEnabled() { return ((this.regs[10] >> 5) & 0x03) !== 1; }
 
+    /**
+     * VRAM address the CRTC reads for visible cell (col, row) — the
+     * observable MA pin value after applying R12:R13 start address and the
+     * shared-RAM wrap. Out-of-range cells return null.
+     * @param {number} col
+     * @param {number} row
+     */
+    displayAddress(col, row) {
+        if (!Number.isInteger(col) || !Number.isInteger(row)
+            || col < 0 || col >= this.cols || row < 0 || row >= this.rows) return null;
+        const mask = this.vram.length - 1;
+        return (this.startAddr + row * this.cols + col) & mask;
+    }
+
+    /**
+     * Observable scan of one character cell: the VRAM address (MA), character
+     * code, raster row (RA), glyph byte, cursor inversion and resulting pixel
+     * bits for one scan line (MSB-left). Returns null outside the visible frame.
+     * @param {number} col
+     * @param {number} row
+     * @param {number} [scanLine]
+     */
+    scanCell(col, row, scanLine = 0) {
+        const addr = this.displayAddress(col, row);
+        const charH = this.charH;
+        if (addr === null || !Number.isInteger(scanLine)
+            || scanLine < 0 || scanLine >= charH) return null;
+        const char = this.vram[addr];
+        const glyphByte = this.charset[char * charH + scanLine] ?? 0;
+        const cursorLine = this.cursorEnabled && addr === this.cursorAddr
+            && scanLine >= this.cursorStart && scanLine <= this.cursorEnd;
+        const bits = [];
+        for (let px = 0; px < this.charW; px++) {
+            const bit = (glyphByte >> (this.charW - 1 - px)) & 1;
+            bits.push(cursorLine ? !bit : !!bit); // cursor inverts
+        }
+        return { addr, char, scanLine, glyphByte, cursor: cursorLine, bits };
+    }
+
     // ── Rendering ─────────────────────────────────────────────────
 
     /**
@@ -234,7 +273,6 @@ export class MC6845 {
         const w = cols * charW;
         const h = rows * charH;
         const out = new Uint8ClampedArray(w * h * 4);
-        const start = this.startAddr;
         const curPos = this.cursorAddr;
         const curOn = this.cursorEnabled;
         const curS = this.cursorStart;
@@ -242,7 +280,7 @@ export class MC6845 {
 
         for (let row = 0; row < rows; row++) {
             for (let col = 0; col < cols; col++) {
-                const addr = (start + row * cols + col) & (this.vram.length - 1);
+                const addr = this.displayAddress(col, row);
                 const ch = this.vram[addr];
                 const isCursor = curOn && addr === curPos;
 

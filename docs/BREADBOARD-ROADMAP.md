@@ -1,10 +1,10 @@
-# Breadboard machines and experiments in bw-board
+# Breadboard machines and experiments in cw-board
 
 Planned on 17 December 2026. All items are open. This page scopes engine work for the
-[Brickwright breadboard roadmap](https://github.com/CrispStrobe/brickwright/blob/main/docs/BREADBOARD-ROADMAP.md).
-The [circuit editor](https://github.com/CrispStrobe/bw-circuit-ui/blob/master/docs/BREADBOARD-ROADMAP.md)
+[CrispWright breadboard roadmap](https://github.com/CrispStrobe/crispwright/blob/main/docs/BREADBOARD-ROADMAP.md).
+The [circuit editor](https://github.com/CrispStrobe/cw-circuit-ui/blob/master/docs/BREADBOARD-ROADMAP.md)
 owns placement and wiring interactions.
-[bw-parts](https://github.com/CrispStrobe/bw-parts/blob/main/docs/BREADBOARD-ROADMAP.md)
+[bw-parts](https://github.com/CrispStrobe/cw-parts/blob/main/docs/BREADBOARD-ROADMAP.md)
 owns pin geometry. Here the deliverable is an executable model, an observable result and a
 test that can distinguish wrong wiring from correct wiring.
 
@@ -41,25 +41,37 @@ complete.
   prevents receipt and reset removes pending traffic. Refuse snapshots unless both peers
   and queues are covered.
 
-- [ ] **ENG-04 · P1 · Signal capture.** Reuse the audio mixer and video surfaces.
+- [x] **ENG-04 · P1 · Signal capture.** Reuse the audio mixer and video surfaces.
   Distinguish chip-rendered frames and samples from decoded sync, pixel and analogue
   output signals. Report source, simulation timestamps, sample rate and gaps.
   **Done when** a known tone and raster reproduce expected period, active pixels and frame
   bounds across slice sizes, loss of sync invalidates the frame and a disconnected channel
-  cannot replay stale output.
+  cannot replay stale output. Implemented in `src/signal-capture.js`: `SignalCapture` and
+  `captureAudioBus` record timestamped audio chunks and frame metadata with source,
+  rendering class, gaps and active bounds; `test/signal-capture.test.mjs` proves a 440 Hz
+  tone and MC6845 raster across 5/10/20 ms slices, sync-loss invalidation, disconnect
+  silence/no-frame, and refusal of register-rendered captures for wire-level measurement.
 
-- [ ] **ENG-05 · P1 pilot, P4 expansion · Faster digital execution.** Reuse the [execution policy](EXECUTION-POLICY-AND-OPTIMIZATION.md), event-driven updates and staged memory
+- [x] **ENG-05 · P1 pilot ✅ · P4 expansion open · Faster digital execution.** Reuse the [execution policy](EXECUTION-POLICY-AND-OPTIMIZATION.md), event-driven updates and staged memory
   writes. Keep electrical solving, logical netlist simulation and accelerated logical
   execution separately selectable.
   **Done when** a declared supported subset matches the reference digital run at every
   observed edge, write, wait, fault and halt for stack and video fixtures. Compare
   electrical thresholds only on valid settled samples. Reject unsupported timing, floating
   inputs and conflicting drives explicitly. Report throughput, memory and Stop latency
-  against the same workload.
+  against the same workload. P1 pilot implemented: `scripts/lib/breadboard-execution-parity.mjs`
+  and `test/execution-parity.test.mjs` compare W65C02 VIA-stack WAI fast-forward,
+  W65C02+TMS9918 raster VBLANK fast-forward and the Harris 80C286 interrupt workload
+  (compiled/scheduled/packed/drive-layout/staged-write-journal backend) against explicit
+  reference stepping with exact ordered events/writes/waits, final state/frame digest and
+  fault parity (missing READY `FLOATING`, conflicting-drive `CONTENTION`); `nextWake`
+  veto and compiled-backend opt-in refuse unverified acceleration; the measured receipt is
+  [BREADBOARD-EXECUTION-PARITY.md](BREADBOARD-EXECUTION-PARITY.md). P4 expansion remains
+  open.
 
 ## BB-TTL · Continue the wired computer ladder
 
-- [ ] **ENG-06 · P0 · pc115 stack.** Use the [c14 and c15 fixtures](https://github.com/CrispStrobe/bw-circuit-ui/blob/master/docs/LADDERS.md) and
+- [x] **ENG-06 · P0 · pc115 stack.** Use the [c14 and c15 fixtures](https://github.com/CrispStrobe/cw-circuit-ui/blob/master/docs/LADDERS.md) and
   existing [SAP-1 parts](../src/devices/sap1-chips.js). Preserve 74LS193 pin names for
   PART-02 and UI-01. Idle both clocks high. Invert 74LS189 outputs and decrement before
   the POP read.
@@ -67,25 +79,47 @@ complete.
   pointer and memory change on the specified edges, reset and four-bit wrap match c14, and
   disabling one count or write strobe fails the trace.
 
-- [ ] **ENG-07 · P0 · pc116 CALL and RET.** After ENG-06, replay c15 control words and
+- [x] **ENG-07 · P0 · pc116 CALL and RET.** After ENG-06, replay c15 control words and
   extend the fixture to nested calls. Place the return PC on the wired stack and load the
   target.
   **Done when** two nested calls return to the exact following instructions with the
   original stack depth, stepping and continuous execution agree, and a damaged microcode
   bit breaks the return. Preserve pc117 and pc118 observations.
+  Implemented in `test/eng-07-call-ret.test.mjs`: a wired 4-bit microcoded
+  machine with two read-only 28C256 control ROMs replays the C15 fetch/CALL/RET
+  control words (with the spare `la` bit driving the stack RAM write strobe),
+  74LS161 PC, 74LS173 MAR/IR, 74LS189 stack RAM and 74LS193 stack pointer.
+  Nested CALL 5 / CALL 9 / RET / RET returns to PC 1 after visiting 5, 9 and 6
+  with stack depth 0 -> 15 -> 14 -> 15 -> 0; manual stepping and a 1 kHz
+  function-generator clock agree at every instruction boundary; clearing RET
+  T4's `spu` microcode bit returns to the wrong address and leaves stack depth
+  unrestored. Existing pc117/pc118 circuit fixtures were left unchanged.
 
-- [ ] **ENG-08 · P1 · Flags and memory.** Extend the existing flag and conditional jump
+- [x] **ENG-08 · P1 · Flags and memory.** Extend the existing flag and conditional jump
   examples through carry, zero, sign and overflow. Grow the address path to 256 bytes,
   then to 16 bits with external SRAM banks.
   **Done when** arithmetic boundary vectors drive both branch outcomes, writes across page
   and bank boundaries read back independently, and an open high address line exposes
   aliasing or a named fault.
+  Implemented in `test/eng-08-flags-memory.test.mjs`: two 74HC283 adders with 74HC86
+  B-inversion build the 8-bit ALU, 74HC688 detects zero, gate logic derives sign and
+  overflow, and a 74LS157 flag mux drives a 74LS161 branch/fall-through PC. Boundary
+  vectors cover carry, zero, sign, overflow and subtraction; every condition takes and
+  falls through. A 62256 SRAM fixture verifies a 256-byte address path, then a second
+  62256 bank selected by A15 via 74HC138 verifies independent writes across page and
+  bank boundaries; an open A15 is witnessed as a named bank-1-to-bank-0 alias.
 
 - [ ] **ENG-09 · P2 · Interrupts and peripherals.** After ENG-07 and ENG-08, expose
   decoded I/O, interrupt entry, masking, acknowledge and return.
   **Done when** a timer service writes a visible pixel and a sound register, resumes the
   interrupted instruction stream with saved state restored, and a cut interrupt line
   prevents service.
+  Implemented in `test/eng-09-interrupt-io.test.mjs`: a wired 4-bit microcoded machine
+  has a one-shot 74LS161 timer, 74HC74 pending/software-mask latches, 74HC138-decoded
+  I/O to a pixel LED and sound register, interrupt entry saving PC/ACC and vectoring to
+  PC 12, acknowledge clearing pending, and RETI restoring PC/ACC. Masking is observed
+  while the timer is pending; an open IRQ line prevents service while the controller
+  output remains high.
 
 - [ ] **ENG-10 · P2 · Toolchain and debugger interface.** Supply the instruction encoding,
   microstep boundaries and memory and port trace for the host assembler, debugger and
@@ -94,6 +128,12 @@ complete.
   breakpoint stops before a store, inspection leaves state unchanged and a hand-coded
   subroutine respects the calling convention. Reuse that trace for TTL-07 when the
   compiler is ready.
+  Implemented in `src/ttl-toolchain.js` and `test/eng-10-toolchain-debug.test.mjs`:
+  high-nibble opcode/low-nibble operand encoding, label-aware assembler, explicit
+  T1–T6 microsteps, JSON-compatible microstep/memory/stack/port/branch traces,
+  breakpoint-before-store debugging, copy-only inspection, and a CALL/RET calling
+  convention (SP restored, ACC carries the return value) with an exported
+  `ttl.micro-trace.v1` schema for TTL-07.
 
 ## BB-MUSIC · W65C02 tracker
 
@@ -121,6 +161,12 @@ complete.
   **Done when** serial echo and switch-to-LED transfer work in two card orders,
   overlapping output enables are refused and removing the input card changes the guest
   read.
+  Implemented in `src/rc2014-cards.js` and `test/eng-13-rc2014-cards.test.mjs`:
+  card-order-independent composition of clock, Z80, ROM, RAM, MC6850 and the
+  shared $00-$7F direction-aware 74HC244 input / 74HC374 output pair; serial
+  echo and switch-to-LED transfer pass in both orders; duplicate output latches
+  are refused as port-space contention; omitting the input card changes the
+  guest read from the DIP byte to the floated $FF bus.
 
 - [x] **ENG-14 · P1 · Video port decode.** Extend extraction to the TMS9918 already
   supported by [Z80Machine](../src/z80-machine.js). After ENG-01, carry the complete
@@ -139,26 +185,53 @@ complete.
   16-bit I/O work with
   [SHEN-0/1](../ROADMAP.md#bill-shen-standalone-machines--independent-compatibility--2026-11-29).
   Keep Z80ALL boot qualification separate.
+  Implemented in `src/z80-machine.js` / `test/eng-15-timer-sound-storage.test.mjs`:
+  the existing Z8430 CTC interrupt vector is exposed on the port bus, standalone
+  AY-3-8912 select/data `psg8912` and 8-bit CompactFlash `cf8` port cards are
+  supported, timer-driven ISR writes change the AY tone sequence, a CF sector
+  read restores saved AY state in a fresh machine, and omitting each card breaks
+  its own observation. Shared banked and 16-bit I/O work stays with SHEN-0/1 and
+  Z80ALL boot qualification remains separate.
 
 ## BB-VIDEO · Build video from signals
 
-- [ ] **ENG-16 · P1 · Scanned displays.** With ENG-04, progress from an 8 × 8 matrix
+- [x] **ENG-16 · P1 · Scanned displays.** With ENG-04, progress from an 8 × 8 matrix
   through glyph ROM, MC6845 scan addressing and tile lookup.
   **Done when** each matrix column is active for one eighth of a full scan, one changed
   glyph row alters the expected pixels in every referencing cell, a tile change affects
   one cell and a reversed row select produces a distinguishable frame.
 
-- [ ] **ENG-17 · P2 · Discrete VGA.** Use counters, decode gates, blanking and an
+- [x] **ENG-17 · P2 · Discrete VGA.** Use counters, decode gates, blanking and an
   observable pixel stream.
   **Done when** a documented timing profile matches its line, porch, pulse and frame
   counts over two frames, an invalid divider loses lock and the monitor changes when a
-  colour bit is removed.
+  colour bit is removed. Implemented in `src/discrete-vga.js`: `VGA_PROFILE` documents
+  640×480@60 with 25.175 MHz pixel clock (800×525 pixels, negative sync, 0.7 V 3-3-2
+  resistor DAC), `DiscreteVGA` counts pixels and reads a 28C256 picture EEPROM in 8×8
+  blocks, and `VgaMonitor` observes only RGB/sync wires. `test/vid04-discrete-vga.test.mjs`
+  checks line/porch/pulse/frame counts over two frames, locks after two clean frames with
+  exact colour bars and measured 31.78 µs / 16.683 ms periods, loses lock on missing or
+  wrong sync and relocks after two clean frames, refuses an invalid 816-pixel divider,
+  sees the picture change when a DAC colour bit is removed, and keeps `SimpleVGA`
+  independent.
 
-- [ ] **ENG-18 · P4 · Shared framebuffer, sprites and blitter.** After ENG-05 and ENG-17,
+- [x] **ENG-18 · P4 · Shared framebuffer, sprites and blitter.** After ENG-05 and ENG-17,
   arbitrate scanout, CPU and 2D copy accesses.
   **Done when** simultaneous requests yield a deterministic grant and wait trace, sprite
   priority and collision pass overlapping fixtures, and clipped and overlapping rectangle
-  copies match an independent pixel reference.
+  copies match an independent pixel reference. Complete: `src/sram-vga.js` provides the
+  512Kx8 writable pixel SRAM and `VgaBusArbiter` (scanout owns visible cycles, CPU wins the
+  first blanking cycle, 2D engine follows, ownership transitions and waits are traced,
+  conflicting scanout/CPU enables are refused by `VgaPictureSram`); `test/vid05-sram-vga.test.mjs`
+  proves the overlap grant/wait trace, one changed scanned pixel, guard-address CPU access
+  and conflict detection. `src/sprite-vga.js` adds coordinate comparators for 32 clipped
+  sprites, priority-wire selection, transparency, composed RGB output and per-frame
+  collision state; `test/vid06-sprite-vga.test.mjs` checks moving/overlapping/clipped
+  sprites against independent frames and priority-wire changes. `src/vga-2d.js` adds
+  `Vga2DEngine` with busy/done completion signals, snapshot-semantics overlap blits,
+  clipped fills, eight-octant Bresenham lines and bus-arbitrated requests;
+  `test/vid07-vga-2d.test.mjs` checks all operations against independent pixel arrays,
+  scanout/CPU/2D ownership/wait trace, and unchanged SRAM guard bytes.
 
 ## BB-PC · Wired x86
 
@@ -182,7 +255,7 @@ complete.
   Run entirely offline.
 
 - [ ] **ENG-22 · Parallel · 386DX.** Continue
-  [W386-08–12](https://github.com/CrispStrobe/brickwright/blob/main/docs/TARGET-EMULATOR-PERFORMANCE.md#wired-386dx-breadboard).
+  [W386-08–12](https://github.com/CrispStrobe/crispwright/blob/main/docs/TARGET-EMULATOR-PERFORMANCE.md#wired-386dx-breadboard).
   Preserve SRAM, POST and COM1 controls.
   **Done when** separate milestone tests cover PIC/PIT access, interrupt acknowledge, ISA,
   DMA grants, locked and pipelined transfers, then DOS and protected mode on the edited
@@ -192,7 +265,7 @@ complete.
 ## BB-CPU · Additional processor families
 
 - [ ] **ENG-23 · P2 · MC68000.** Extend the [serial bench](../src/m68k-machine.js) under
-  the [existing SBC plan](https://github.com/CrispStrobe/brickwright/blob/main/notes/product-milestones.md).
+  the [existing SBC plan](https://github.com/CrispStrobe/crispwright/blob/main/notes/product-milestones.md).
   **Done when** a 24-bit map boots from reset vectors, paired byte banks respect UDS/LDS,
   MC6850 echo and debug stepping work, and a wrong lane or odd word access yields the
   expected fault or missing byte.
@@ -234,6 +307,62 @@ complete.
 
 ## BB-LAB · Reusable experiment models
 
+### Real BoardImpl circuit labs vs behavioral-only JavaScript oracles
+
+A LAB-* task counts as a circuit lab only when its evidence runs a loadable
+circuit on `BoardImpl` (real parts, netlist, pin/solver/engine state) and the
+factory is exported from `src/index.js` and the package export map
+(`cw-board/lab-benches`). A standalone JavaScript model is useful as an
+independent reference/oracle, but it is **not** a breadboard or circuit-lab
+completion and must not be cited as one.
+
+**Real BoardImpl circuit labs** (in `src/lab-benches.js`, exported from
+`src/index.js` and package subpath `./lab-benches`):
+
+- **LAB-16** — `createLab16PacketRadioBench`: three nRF24L01+ parts on MCU SPI
+  pins over `src/air.js`; verified by `test/lab16-real-nrf24.test.mjs`.
+- **LAB-25** — `createLab25FirstOrderBench`: op-amp + R + C MNA leaky
+  integrator with seeded feedback capacitor; verified by
+  `test/lab25-real-opamp-integrator.test.mjs`.
+- **LAB-26** — `createLab26HarmonicOscillatorBench`: three op-amps (two MNA
+  integrators plus inverter) with R + C feedback; verified by
+  `test/lab26-real-opamp-oscillator.test.mjs`.
+- **LAB-28** — `createLab28MotorSpeedBench`: `dc_motor_encoder` driven by an
+  `h_bridge` from MCU PWM/direction pins, with physical feedback switches and
+  quadrature decoding; verified by `test/lab28-real-motor-speed.test.mjs`.
+- **LAB-29** — `createLab29PidThermalBench`: `PidController` + `ThermalPlant`
+  closed through a BoardImpl TMP36 sensor and controlled heater resistor;
+  verified by `test/lab29-real-pid-thermal.test.mjs`.
+- **LAB-30** — `createLab30PlcBench`: two physical input switches, two relays
+  and three LEDs with scan phases (sample/execute/update) and coil drives;
+  verified by `test/lab30-real-plc-relay.test.mjs`.
+- **LAB-31** — `createLab31CncStepperBench`: two bipolar `stepper` motors
+  driven by `h_bridge` channels on MCU pins with four physical limit switches;
+  verified by `test/lab31-real-stepper-cnc.test.mjs`.
+- **LAB-32** — `createLab32LineFollowerBench`: `lm393` comparators + `74hc32`
+  OR gates + `h_bridge` + two `dc_motor` parts with no MCU; verified by
+  `test/lab32-real-line-follower.test.mjs`.
+
+`test/lab-real-board-gate.test.mjs` locks these factories to exported
+`BoardImpl` benches with loadable circuit JSON and named hardware kinds.
+
+**Behavioral-only JavaScript oracles** (not circuit labs; keep as references
+while circuit integration remains open):
+
+- LAB-16 `src/packet-radio.js` (`test/lab16-packet-radio.test.mjs`) — CRC and
+  endpoint oracle, not the nRF24/air bench.
+- LAB-19 `src/compactflash.js` (`test/lab19-compactflash.test.mjs`) — port
+  protocol/removable-media oracle; no BoardImpl CF bench yet.
+- LAB-22 `src/rpn-calculator.js`, LAB-23 `src/floating-calculator.js`,
+  LAB-24 `src/mechanical-calculator.js` — calculator oracles only.
+- LAB-25 `src/differential-solver.js`, LAB-26 `src/harmonic-oscillator.js`,
+  LAB-27 `src/ballistic-trajectory.js` — ODE/trajectory oracles; LAB-27 has no
+  BoardImpl bench yet.
+- LAB-28 `src/motor-speed-regulator.js`, LAB-29 `src/pid-controller.js`,
+  LAB-30 `src/plc-controller.js`, LAB-31 `src/cnc-motion-controller.js`,
+  LAB-32 `src/line-follower.js` — control/mechanics oracles and independent
+  references for the real benches listed above.
+
 - [ ] **ENG-31 · P1 · EEPROM programmer.** Reuse [28C256 edge commits](../src/devices/bus-memory.js) and expose a verified image for another socket.
   **Done when** a wired writer programs and reads back a pattern, the exported bytes boot
   a second fixture and write protection, stuck WE and an address swap between programming
@@ -242,12 +371,59 @@ complete.
 - [ ] **ENG-32 · P2 · Links.** After ENG-03, connect serial, optical, FSK, parallel
   handshake and packet bridges.
   **Done when** each transports a known payload with bounded timing, loss or corruption is
-  visible and a disconnected receiver cannot obtain bytes by a host shortcut.
+  visible and a disconnected receiver cannot obtain bytes by a host shortcut. Parallel
+  request/acknowledge and bit-timed serial terminal stages implemented:
+  `test/lab15-parallel-handshake.test.mjs` wires a 74HC374 output latch with a gated
+  request/non-acknowledge capture clock (74HC04 + 74HC08), transfers all 256 byte values
+  exactly once, and verifies holding ACK pending stalls capture without duplication until
+  release. `src/serial-terminal.js` adds bit-timed 8N1 `SerialTerminal` endpoints (using
+  the shared edge decoder with framing-error reporting) and `ByteLevelSerialBridge` with
+  explicit timing/framing limits; `test/lab12-two-serial-terminals.test.mjs` exchanges bytes
+  including zero both ways, proves baud mismatches report framing failures, and checks the
+  byte-bridge limit labels. Optical modem stage implemented for LAB-13:
+  `test/lab13-optical-modem.test.mjs` drives an active-low LED over the light path into a
+  phototransistor receiver, decodes UART frames through collector threshold sampling, and
+  proves blocking the beam stops reception while restoring it lets the next frame decode.
+  FSK modem stage implemented for LAB-14: `src/fsk-modem.js` adds continuous-phase
+  `modulateFsk`, zero-crossing `measureToneFrequency` and bandwidth-limited
+  `FskReceiver`/`demodulateFsk`; `test/lab14-fsk-modem.test.mjs` traces alternating
+  1200/2200 Hz symbol tones, recovers the pattern with zero errors, confirms an in-band
+  150 Hz receiver offset still decodes, and shows a 400 Hz out-of-band offset reports
+  measurable symbol errors rather than aliasing. LAB-16 has both a behavioral-only
+  JavaScript oracle (`src/packet-radio.js` with `PacketRadioChannel`/
+  `PacketRadioEndpoint`, CRC-16/CCITT, retries and duplicate suppression, tested by
+  `test/lab16-packet-radio.test.mjs`) **and** a real BoardImpl circuit bench:
+  `createLab16PacketRadioBench` wires three nRF24L01+ radios on MCU SPI pins over
+  `src/air.js`; `test/lab16-real-nrf24.test.mjs` proves addressed delivery with
+  TX_DS/RX_DR/IRQ, a non-destination address ignoring the frame, bounded
+  SETUP_RETR/MAX_RT retries and recovery, and RF channel isolation. All five named link
+  primitives have executable engine stages; cross-machine/UI integration remains open.
 
 - [ ] **ENG-33 · P2–P4 · Storage.** Qualify cassette pulse encoding, SPI SD, 8-bit CF and
   floppy adapters independently.
   **Done when** each saves and reopens a known payload through its exposed interface,
   reports missing or malformed media and preserves the original image on a refused write.
+  SPI SD first stage implemented for LAB-18: `src/sdcard-spi.js` adds removable-card
+  `eject()`/`insert()` aborting in-flight traffic without committing partial writes, and
+  `test/lab18-sdcard-spi.test.mjs` reads/modifies/reopens one block through the VIA
+  bit-banged SPI master, verifies neighbouring blocks and out-of-range refusal, and checks
+  visible removal errors during read and write while the saved image remains intact.
+  Cassette program recorder/loader stage implemented for LAB-17:
+  `src/cassette-program.js` frames program bytes with magic/length/load-address/CRC-16
+  and FSK audio (`encodeCassetteBytes`/`decodeCassetteBytes`, 16-bit PCM WAV
+  `encodeCassetteWav`/`decodeCassetteWav`); `test/lab17-cassette-loader.test.mjs` saves
+  and replays a small Z80 program, executes the recovered bytes to two memory stores,
+  and rejects truncated well-formed and damaged WAV recordings with `CassetteLoadError`.
+  LAB-19 is currently **behavioral-only**: `src/compactflash.js` provides the 8-bit
+  task-file port oracle (`CompactFlash8`) with data/status ports, LBA registers,
+  READ/WRITE SECTORS staging, bounds errors and removable-card handling, covered by
+  `test/lab19-compactflash.test.mjs`. It is not a BoardImpl circuit lab; a real CF
+  controller/bus bench remains open. Floppy adapter stage implemented for LAB-20:
+  `test/lab20-floppy-controller.test.mjs` drives the uPD765 register window to seek/read a
+  known sector, write a scratch copy and verify it after remount, and checks write
+  protection, missing/ejected media and invalid-track seek/read errors with recovery.
+  All four named storage adapters now have executable engine stages; cross-repo UI/link
+  integration remains open.
 
 - [ ] **ENG-34 · P2–P4 · Audio and DSP.** After ENG-04, test wavetable synthesis, drum
   timing, sampling and vocoding, then FIR, echo and pitch effects.
@@ -259,19 +435,82 @@ complete.
   differential equations, oscillators and trajectories.
   **Done when** each fixture matches an independent reference at two step sizes within
   published tolerances and invalid acquisition, saturation or solver failure is reported.
+  LAB-25 has a behavioral-only explicit-Euler oracle (`src/differential-solver.js`,
+  `Integrator`/`FirstOrderSolver`, tested by `test/lab25-differential-solver.test.mjs`)
+  **and** a real BoardImpl MNA bench: `createLab25FirstOrderBench` wires an inverting
+  op-amp with RIN, RF and feedback CF; `test/lab25-real-opamp-integrator.test.mjs` compares
+  the capacitor-seeded decay at one and two time constants against `exp(-t/tau)` at two
+  configured step profiles, checks the input-step response and sums the virtual-ground
+  node. LAB-26 has a behavioral-only symplectic-Euler oracle
+  (`src/harmonic-oscillator.js`, tested by `test/lab26-harmonic-oscillator.test.mjs`)
+  **and** a real BoardImpl MNA bench: `createLab26HarmonicOscillatorBench` wires three
+  op-amps (two inverting integrators plus unity inverter) with R + C feedback;
+  `test/lab26-real-opamp-oscillator.test.mjs` checks four cycles of position/velocity
+  against the analytic oscillator, initial-velocity phase and damping changed by editing
+  the real RD feedback resistor. LAB-27 remains a behavioral-only JavaScript trajectory
+  oracle (`src/ballistic-trajectory.js`, tested by
+  `test/lab27-ballistic-trajectory.test.mjs`); it has no BoardImpl bench yet. Instrument
+  acquisition remains open.
 
 - [ ] **ENG-36 · P2–P4 · Control systems.** Reuse shaft, motor, encoder and sensor models
   for PID, PLC scans, CNC stepping and discrete line-following and obstacle-avoidance
   circuits with LEGO mechanisms.
   **Done when** fixed inputs reproduce position, limit and stop traces, and reversing
   encoder polarity or losing a sensor is observable.
+  LAB-28 has a behavioral-only JavaScript speed-regulator oracle
+  (`src/motor-speed-regulator.js`, tested by
+  `test/lab28-motor-speed-regulator.test.mjs`) **and** a real BoardImpl bench:
+  `createLab28MotorSpeedBench` drives a `dc_motor_encoder` through an `h_bridge`
+  from MCU PWM/direction pins, routes quadrature A/B through physical feedback
+  switches to MCU input pins, decodes pin edges and runs the PI loop; its test
+  verifies open-loop load sag, reverse encoder counting, closed-loop load
+  rejection, feedback disconnection causing 100% duty overspeed, and
+  reconnection recovery. LAB-29 has a behavioral-only PID oracle
+  (`src/pid-controller.js`, tested by `test/lab29-pid-controller.test.mjs`) **and** a
+  real BoardImpl bench: `createLab29PidThermalBench` combines `PidController` with
+  `ThermalPlant`, reads a real TMP36 sensor on the board, drives a controlled heater
+  resistor and feeds the measured board heater power back into the plant;
+  `test/lab29-real-pid-thermal.test.mjs` records overshoot, settling, steady-state error,
+  actuator saturation and recovery for two gain sets and checks the board sensor/power
+  traces. LAB-30 has a behavioral-only JavaScript PLC scan oracle
+  (`src/plc-controller.js`, tested by `test/lab30-plc.test.mjs`) **and** a real
+  BoardImpl bench: `createLab30PlcBench` wires two physical input switches,
+  two relays and three LEDs to coil drives, samples the board input nets,
+  executes the latch/conflict rungs and updates the physical outputs;
+  `test/lab30-real-plc-relay.test.mjs` proves latched START, STOP priority on
+  a simultaneous conflict with ALARM, frozen input-image sampling and
+  out-of-order phase refusals. LAB-31 has a behavioral-only Bresenham/limit oracle
+  (`src/cnc-motion-controller.js`, tested by `test/lab31-cnc-motion-controller.test.mjs`)
+  **and** a real BoardImpl bench: `createLab31CncStepperBench` drives two bipolar
+  `stepper` parts through `h_bridge` channels on MCU pins and reads four physical
+  `switch` + pull-up limit sensors; `test/lab31-real-stepper-cnc.test.mjs` verifies a
+  7×3 line and reverse/negative moves from the stepper hardware step counts, and proves
+  active limits block motion toward them while allowing retreat and clearing. LAB-32 has
+  a behavioral-only combinational oracle (`src/line-follower.js`, tested by
+  `test/lab32-line-follower.test.mjs`) **and** a real BoardImpl circuit bench:
+  `createLab32LineFollowerBench` wires three sensor voltage sources into LM393
+  open-collector comparators with pull-ups, a 74HC32 OR gate per bridge input, one
+  h_bridge and two dc_motor parts (no MCU); `test/lab32-real-line-follower.test.mjs`
+  covers all eight comparator states and OR-gate bridge truth table, centre/left/right
+  differential wheel motion, lost-line braking to rest and recovery. Obstacle avoidance
+  and LEGO-controller tasks remain open.
 
 - [ ] **ENG-37 · P3–P4 · Arithmetic and unconventional CPUs.** Test BCD, RPN,
   floating-point and mechanical calculators, then relay, transistor, one-bit, bit-serial
   and stack computers.
   **Done when** each has a carry, rounding or stack reference appropriate to its
   architecture, a trace of its physical state changes and a broken contact, clock or carry
-  control.
+  control. BCD calculator first stage implemented for LAB-21:
+  `test/lab21-bcd-calculator.test.mjs` wires four 74HC283 adders with 74HC32/74HC08
+  correction and invalid-input logic, proving 09+01→10, 99+01→100 with hundreds carry,
+  decimal correction flags, independent arithmetic vectors and invalid BCD detection.
+  LAB-22, LAB-23 and LAB-24 remain behavioral-only JavaScript calculator oracles:
+  `src/rpn-calculator.js` (stack trace/refusals, `test/lab22-rpn-calculator.test.mjs`),
+  `src/floating-calculator.js` (binary16 rounding/overflow,
+  `test/lab23-floating-calculator.test.mjs`) and `src/mechanical-calculator.js`
+  (digit wheel/carry linkage model, `test/lab24-mechanical-calculator.test.mjs`). None
+  is a BoardImpl circuit lab yet; physical circuit benches remain open. Unconventional
+  computer tasks remain open.
 
 ## BB-FPGA · Compare original datapaths
 
@@ -291,9 +530,9 @@ complete.
 
 Planned on 17 December 2026. All RB-ENG tasks are open. This branch of the
 roadmap continues the shared ENG contracts above and uses the phase order in
-[Brickwright's retrocomputer and console breadboards](https://github.com/CrispStrobe/brickwright/blob/main/docs/BREADBOARD-ROADMAP.md#retrocomputer-and-console-breadboards).
-See the [circuit editor](https://github.com/CrispStrobe/bw-circuit-ui/blob/master/docs/BREADBOARD-ROADMAP.md)
-and [parts catalogue](https://github.com/CrispStrobe/bw-parts/blob/main/docs/BREADBOARD-ROADMAP.md)
+[CrispWright's retrocomputer and console breadboards](https://github.com/CrispStrobe/crispwright/blob/main/docs/BREADBOARD-ROADMAP.md#retrocomputer-and-console-breadboards).
+See the [circuit editor](https://github.com/CrispStrobe/cw-circuit-ui/blob/master/docs/BREADBOARD-ROADMAP.md)
+and [parts catalogue](https://github.com/CrispStrobe/cw-parts/blob/main/docs/BREADBOARD-ROADMAP.md)
 for companion work. These are digital simulation targets. A physical component,
 an original HDL/FPGA breakout and a functional simulation have separate
 qualification requirements.
@@ -301,7 +540,7 @@ qualification requirements.
 ### Shared engine and licensing gates
 
 - [ ] **RB-ENG-01 · P0 · Permissive engine closure.** Inventory the dependency
-  graph for a strict retro target under Brickwright's RB-LIC-01 gate, including imported pin models, C/Wasm
+  graph for a strict retro target under CrispWright's RB-LIC-01 gate, including imported pin models, C/Wasm
   compilation, generated tables, linked runtimes, tools, fixtures and assets.
   Pin revisions and record per-file/per-artifact SPDX grants and hashes. Use
   MIT, BSD-2/3, Apache-2.0, zlib or equivalent explicitly verified permissive
@@ -324,7 +563,7 @@ qualification requirements.
   and notices identify the chosen permitted inputs and origins of generated
   artifacts. Publish the exact closure and list unqualified legacy paths
   separately. Engine-only original fixtures may proceed after this gate even
-  when app integration remains blocked. Brickwright RB-LIC-02 requires
+  when app integration remains blocked. CrispWright RB-LIC-02 requires
   authorised permissive grants or independent replacements for inherited MPL
   `bw-parts`/`bw-circuit-ui` code used in the strict app profile before
   downstream release. Do not copy vendor ROMs, cartridge logos, graphics, fonts,
@@ -334,7 +573,7 @@ qualification requirements.
 - [ ] **RB-ENG-02 · P0 · Tick-driven chip adapters.** After the first
   RB-ENG-01 audit and using ENG-01/02/03/04/05, evaluate the zlib
   [chips pin-mask models](https://github.com/CrispStrobe/chips) pinned by
-  [Brickwright's current module](https://github.com/CrispStrobe/brickwright/blob/main/overlay/scratch-gui/static/chips/manifest.json).
+  [CrispWright's current module](https://github.com/CrispStrobe/crispwright/blob/main/overlay/scratch-gui/static/chips/manifest.json).
   The existing C64/CPC wrapper executes fixed whole-machine wiring. Expose
   independently instantiated CPU, peripheral, decode, RAM and ROM device
   adapters to the actual compiled nets with one documented clock/phase model.
@@ -413,7 +652,7 @@ qualification requirements.
   uPD765 plus a virtual disk through ENG-33 as separate extensions;
   distinguish any host file service from real modeled disk commands.
   Use original diagnostic ROMs and the independently audited
-  [open firmware/CrispBASIC ROM inputs](https://github.com/CrispStrobe/brickwright/blob/main/overlay/scratch-gui/static/cpc-open/manifest.json)
+  [open firmware/CrispBASIC ROM inputs](https://github.com/CrispStrobe/crispwright/blob/main/overlay/scratch-gui/static/cpc-open/manifest.json)
   rebuilt with qualified tools before claiming permissive closure.
   **Done when** each phase boots from its exposed ROM nets, emits a
   known CRTC character or raster pattern, reads two different key rows,
@@ -429,12 +668,12 @@ qualification requirements.
   CPU/VIC memory map and video fetch phases, BA/AEC and IRQ/NMI; keep
   simplified raster/sound and precise timing qualification explicit.
   Initial original monitor uses independently authored glyphs and colours.
-  Review [chips NOTICE](https://github.com/CrispStrobe/brickwright/blob/main/overlay/scratch-gui/static/chips/NOTICE)
+  Review [chips NOTICE](https://github.com/CrispStrobe/crispwright/blob/main/overlay/scratch-gui/static/chips/NOTICE)
   for Pepto colour measurements without an explicit licence, SID
   filter/mixer public-domain origins and credited imported algorithms;
   replace unresolved inputs with independent implementations/data.
   After RB-ENG-01, qualify the
-  [MIT BASIC/KERNAL and replacement character ROMs](https://github.com/CrispStrobe/brickwright/blob/main/overlay/scratch-gui/static/c64-open/manifest.json).
+  [MIT BASIC/KERNAL and replacement character ROMs](https://github.com/CrispStrobe/crispwright/blob/main/overlay/scratch-gui/static/c64-open/manifest.json).
   **Done when** a diagnostic boots, draws a character, scrolls a sprite,
   reads a CIA keyboard row and plays a stable original tone through SID.
   Open SID chip select and hear silence while display updates, alter the
@@ -456,7 +695,7 @@ qualification requirements.
 ### P3 · NES, Atari 2600 and Master System
 
 - [ ] **RB-ENG-10 · P3 · NES / Famicom NROM.** Relate to the
-  [existing NES machine adapter plan](https://github.com/CrispStrobe/brickwright/blob/main/docs/NES-AMIGA-ROADMAP.md).
+  [existing NES machine adapter plan](https://github.com/CrispStrobe/crispwright/blob/main/docs/NES-AMIGA-ROADMAP.md).
   After RB-ENG-02, reuse the licensed NMOS 6502 tick substrate with
   decimal arithmetic disabled and add the 2A03/APU, DMA and arbitration,
   a 2C02 PPU, CPU RAM, separate PPU memory/CHR, CIRAM and controller
@@ -573,7 +812,7 @@ qualification requirements.
 
 - [ ] **RB-ENG-18 · P5 · Amiga 500 OCS feasibility and slices.**
   Build on ENG-18/23 and
-  [the Amiga lane](https://github.com/CrispStrobe/brickwright/blob/main/docs/NES-AMIGA-ROADMAP.md)
+  [the Amiga lane](https://github.com/CrispStrobe/crispwright/blob/main/docs/NES-AMIGA-ROADMAP.md)
   with an audited 68000, Agnus (memory arbitration, Copper, blitter),
   Denise (display), Paula (audio/IO), CIAs, ROM/RAM decode and
   an independent boot monitor. Evaluate Moira's MIT core and
@@ -608,7 +847,7 @@ a simulated board physically buildable solely because it runs in the engine.
 
 For multi-stage tasks, publish the result for each stage independently. A later
 card, guest program or compiler cannot block adoption of an already verified
-subset. Use the [lab fixtures](https://github.com/CrispStrobe/brickwright/blob/main/docs/BREADBOARD-LABS.md)
+subset. Use the [lab fixtures](https://github.com/CrispStrobe/crispwright/blob/main/docs/BREADBOARD-LABS.md)
 for the observable input, output and fault cases in ENG-31 through ENG-37.
 
 Follow [the contributor guide](CONTRIBUTING.md) and check [active work](../LANES.md)

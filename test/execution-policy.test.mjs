@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createExecutionPolicy, MACHINE_SEMANTICS} from 'bw-board/execution-policy';
+import {createExecutionPolicy, MACHINE_SEMANTICS} from 'cw-board/execution-policy';
 
 // Synthetic providers, not declarations about existing CPU backends.
 const entry = (id, overrides = {}) => ({id, family: 'test-cpu',

@@ -7,7 +7,7 @@ pins and captures remain unchanged.
 
 ## Reached hosted checkpoint — 2026-10-14
 
-[Run 38524496473](https://github.com/CrispStrobe/bw-board/actions/runs/38524496473)
+[Run 38524496473](https://github.com/CrispStrobe/cw-board/actions/runs/38524496473)
 passed 288 historical tests and 1,556 current tests, with zero failures and 11
 reported skips. The six nested PF build controls passed. Their current static
 inventory is exactly the original 243 paths plus the admitted bridge; the sealed
@@ -24,20 +24,20 @@ and 14 MiB profiles with the unchanged redistributable Bochs BIOS/VGA pins.
 Actual reports contain the filesystem marker, 14 MiB boot marker and `fork test OK`,
 with protected paging, ring3, exec, syscall and IDE14 observations. These are finite
 guest scenarios, not physical CPU timing or complete software compatibility.
-The [official receipt artifact](https://api.github.com/repos/CrispStrobe/bw-board/actions/artifacts/11875079753)
+The [official receipt artifact](https://api.github.com/repos/CrispStrobe/cw-board/actions/artifacts/11875079753)
 is 21,032 bytes, SHA256
 `764b4fda9231cae055e97f6f7058c8a0d96dff236ccff8bf05bb5dd118dde467`.
 Original job logs remain available through the run; no local origins are evidence links.
 
-The first [xv6 diagnostic](https://github.com/CrispStrobe/bw-board/actions/runs/38517413953)
-and [generic CI diagnostic](https://github.com/CrispStrobe/bw-board/actions/runs/38517414012)
+The first [xv6 diagnostic](https://github.com/CrispStrobe/cw-board/actions/runs/38517413953)
+and [generic CI diagnostic](https://github.com/CrispStrobe/cw-board/actions/runs/38517414012)
 failed the obsolete 243-versus-244 inventory assertion at event head `79ebb0d7`.
 Historical tests passed there; the current gate failed before guest execution.
 Those failures are preserved and do not establish an ISA or guest defect.
 
 ## Next bounded work
 
-Keep the [decodeEA16 allocation candidate](https://github.com/CrispStrobe/bw-board/pull/557)
+Keep the [decodeEA16 allocation candidate](https://github.com/CrispStrobe/cw-board/pull/557)
 performance-unqualified until its frozen paired benchmark passes. Prepare authentic
 43-row source projections for the fixed baseline and candidate, a separately
 accounted genuine Git object view, admitted runtime/timer dependencies and original

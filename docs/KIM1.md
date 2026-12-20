@@ -2,7 +2,7 @@
 
 The `kim-1` device executes documented NMOS 6502 machine code and connects the
 user I/O ports to the circuit solver. It starts in the independent teaching
-monitor. Hardware mode boots the separately authored Brickwright ROM or two
+monitor. Hardware mode boots the separately authored CrispWright ROM or two
 user-supplied 6530 ROMs and drives the panel and TTY through their port registers. All new implementation files
 are MIT. Historical firmware stays in the active simulation session.
 
@@ -105,7 +105,7 @@ byte for open-bus reads and ignores writes to ROM and unpopulated addresses.
 
 ## Hardware mode
 
-In Circuits, open **Firmware and TTY** and select **Use Brickwright ROM**. The
+In Circuits, open **Firmware and TTY** and select **Use CrispWright ROM**. The
 same menu can mount two 1,024-byte images named for 6530-003 and 6530-002, or a
 combined 2,048-byte image with 003 first. The Board
 executes each memory access on the shared 1 MHz clock, including dummy reads
@@ -190,7 +190,7 @@ and timing, indirect-JMP page wrap, fixed seven-cycle indexed shifts, NMOS RMW
 old-value/new-value writes, JSR operand/stack ordering, and interrupt/reset
 decimal behavior. Undocumented NMOS and CMOS-only opcodes produce errors.
 
-Run the focused tests in a full bw-board checkout:
+Run the focused tests in a full cw-board checkout:
 
 ```sh
 node --test test/kim1-*.test.mjs
@@ -291,4 +291,4 @@ paper-tape exercises, reproducible ACE firmware and verified CP/M-65
 downloads. CP/M-65 reached its prompt through SPI, Corsham DSK and K-1013 IMD.
 A five-line historical KIM-5 assembler session selected from the KIM-4 slot
 produced `A9 5A 8D 08 02 00` with zero reported errors on both the original
-MOS 6530 ROMs and the Brickwright ROM.
+MOS 6530 ROMs and the CrispWright ROM.

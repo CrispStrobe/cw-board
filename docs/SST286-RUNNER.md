@@ -8,14 +8,14 @@ interchangeable:
 | Route | Execution model | Accepted evidence |
 | --- | --- | --- |
 | Reference wired Harris | Harris instruction generator drives the populated latched circuit and peripheral adapters through the reference net resolver | Hosted MS-DOS 2.00 prompt receipt below; functional wired boot, without timing or physical-board grading |
-| Compiled scheduled wired Harris | The same wired machine, with indexed net resolution and opt-in scheduling; CPU instructions are not replaced | Historical [compiled DOS report](HARRIS-COMPILED-DOS-BOOT-REPORT.json), preserved by [`90754a4`](https://github.com/CrispStrobe/bw-board/commit/90754a4e07dea8ea9b5937ddad44232c9f91db46): DOS prompt at 5,930,000 clocks |
+| Compiled scheduled wired Harris | The same wired machine, with indexed net resolution and opt-in scheduling; CPU instructions are not replaced | Historical [compiled DOS report](HARRIS-COMPILED-DOS-BOOT-REPORT.json), preserved by [`90754a4`](https://github.com/CrispStrobe/cw-board/commit/90754a4e07dea8ea9b5937ddad44232c9f91db46): DOS prompt at 5,930,000 clocks |
 | Harris semantic adapter | `HarrisBootCPU` executes directly against test-only sparse semantic memory, without the latched board or peripherals | Full pinned SST286 real-mode inventory; instruction-state compatibility only |
 | Memory-only Harris hybrid | JS Harris instruction semantics cross the actual-net/native memory transaction path | Owned ROM, memory, READY, completion and browser comparisons; no DOS or peripheral boot acceptance |
 | Independent fast286 | `I8086`'s independent `variant:'80286'` functional core | Full pinned SST286 real-mode inventory; no Harris circuit, device, timing or application claim |
 
-[Hosted qualification run 35438804417](https://github.com/CrispStrobe/bw-board/actions/runs/35438804417)
+[Hosted qualification run 35438804417](https://github.com/CrispStrobe/cw-board/actions/runs/35438804417)
 is green at merged revision
-[`84842a8678ef08766a6447618e0662c0f7cd40f2`](https://github.com/CrispStrobe/bw-board/commit/84842a8678ef08766a6447618e0662c0f7cd40f2):
+[`84842a8678ef08766a6447618e0662c0f7cd40f2`](https://github.com/CrispStrobe/cw-board/commit/84842a8678ef08766a6447618e0662c0f7cd40f2):
 its independent `fast-full` and Harris `full-semantic` jobs each accepted the
 complete pinned real-mode corpus, and its bounded `wired-bios` job passed. The
 manual long `wired-dos` job was intentionally not selected in that run; its
@@ -23,10 +23,10 @@ separate accepted hosted receipt remains the one cited below.
 
 ## Fresh exact-source receipts, 2026-09-19
 
-Candidate [`431acef1d5d1ff459414d6c4f8a67edd892e4f9a`](https://github.com/CrispStrobe/bw-board/commit/431acef1d5d1ff459414d6c4f8a67edd892e4f9a)
+Candidate [`431acef1d5d1ff459414d6c4f8a67edd892e4f9a`](https://github.com/CrispStrobe/cw-board/commit/431acef1d5d1ff459414d6c4f8a67edd892e4f9a)
 has two fresh Harris receipts. The [full semantic receipt](receipts/2026-09-19-harris-real-mode.json)
 preserves its workflow context and complete per-file report. The independent
-Harris semantic job in [run 35438063007](https://github.com/CrispStrobe/bw-board/actions/runs/35438063007/job/105884021693)
+Harris semantic job in [run 35438063007](https://github.com/CrispStrobe/cw-board/actions/runs/35438063007/job/105884021693)
 passed all 1,477,997 executed vectors from all 326 files, with three upstream
 revocations and zero failures, unsupported cases or budget exits. The overall
 workflow was red because its separate fast-core and wired-BIOS jobs failed; it
@@ -34,7 +34,7 @@ must not be described as a green whole-80286 qualification or a passing fast
 full-corpus run.
 
 The [wired DOS receipt](receipts/2026-09-19-harris-wired-dos.json) preserves
-the context and complete result from [run 35438078252](https://github.com/CrispStrobe/bw-board/actions/runs/35438078252/job/105884101095).
+the context and complete result from [run 35438078252](https://github.com/CrispStrobe/cw-board/actions/runs/35438078252/job/105884101095).
 The reference net backend, with every optional performance switch disabled,
 reached the MS-DOS 2.00 `A>` prompt after 5,930,000 clocks and 355,799 ms on
 that hosted runner. It entered the boot sector, matched COMMAND.COM, traversed

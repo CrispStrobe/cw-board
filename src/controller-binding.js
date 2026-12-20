@@ -191,7 +191,7 @@ const DECORATIONS = new Set(['text', 'image']);
 // Display widget types: read-only, driven by variable binding (program→face).
 const DISPLAYS = new Set([
   'gauge', 'matrix', 'lcd', 'oled', 'terminal', 'sevenseg',
-  'bargraph', 'simplevga', 'mono_lcd', 'rgb_light',
+  'bargraph', 'simplevga', 'mono_lcd', 'rgb_light', 'audio', 'status',
 ]);
 
 // Numeric indicators that can mirror a single pin's digital level (1/0). A pin
@@ -343,6 +343,8 @@ function mapWidgetToControl(w, param) {
     case 'simplevga':
     case 'mono_lcd':
     case 'rgb_light':
+    case 'audio':
+    case 'status':
     case 'sevenseg':
     case 'matrix':
       // Display widgets are read-only — mapping returns null (no output)

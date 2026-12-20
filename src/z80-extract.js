@@ -33,7 +33,16 @@ export function extractZ80Machine(circuit) {
     const key = (id, t) => `${id}.${String(t).toLowerCase()}`;
     const find = (k) => { let r = k; while (parent.has(r) && parent.get(r) !== r) r = parent.get(r); parent.set(k, r); return r; };
     const union = (a, b) => { const ra = find(a), rb = find(b); if (ra !== rb) parent.set(ra, rb); };
-    for (const w of wires) union(key(w.from, w.fromTerminal), key(w.to, w.toTerminal));
+    // Only part-to-part logical wires belong in the net union. A seated
+    // circuit's generated rail connections can carry a board-hole object as
+    // `to`; treating every such object as one net shorted VCC and GND in the
+    // evaluator and killed cs1-tied-high selects. Board holes are connectivity
+    // handled by the circuit model, not part terminals for the extractor.
+    for (const w of wires) {
+        if (typeof w.from !== 'string' || typeof w.fromTerminal !== 'string') continue;
+        if (typeof w.to !== 'string' || typeof w.toTerminal !== 'string') continue;
+        union(key(w.from, w.fromTerminal), key(w.to, w.toTerminal));
+    }
 
     const cpu = parts.find((p) => p.kind === 'z80');
     if (!cpu) return { ok: false, notes, reasons: ['no Z80 on the board'] };

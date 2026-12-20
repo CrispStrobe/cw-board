@@ -1,8 +1,8 @@
 # Owned DOS/32A LE client: first actual application result
 
-The [hosted FreeDOS and QEMU gate](https://github.com/CrispStrobe/bw-board/actions/runs/37648932918)
+The [hosted FreeDOS and QEMU gate](https://github.com/CrispStrobe/cw-board/actions/runs/37648932918)
 passed at tested source `f8748bcf8dc5c20b37fe62340b7ea42a048cb144`.
-The [original artifact](https://api.github.com/repos/CrispStrobe/bw-board/actions/artifacts/11495396917)
+The [original artifact](https://api.github.com/repos/CrispStrobe/cw-board/actions/artifacts/11495396917)
 is 68,182 bytes as a ZIP, SHA-256
 `c04b99d1faaf4cb2f710fb86e5297b0a71927bebef1768009bf0ea685d5b06b8`.
 Two independent standard-library audits of that unchanged ZIP agree: all 60

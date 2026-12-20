@@ -1,5 +1,5 @@
 {
-  "name": "bw-board",
+  "name": "cw-board",
   "version": "0.1.0",
   "type": "module",
   "description": "Board layer between an emulated MCU and a circuit designer",
@@ -14,7 +14,19 @@
     "./emu8051-debug": "./src/emu8051-debug.js",
     "./debug-session": "./src/debug-session.js",
     "./validate": "./src/validate.js",
+    "./preflight": "./src/preflight.js",
+    "./eda-importers": "./src/eda-importers.js",
+    "./ttl-toolchain": "./src/ttl-toolchain.js",
+    "./rc2014-cards": "./src/rc2014-cards.js",
+    "./spice-parser": "./src/spice-parser.js",
+    "./spice-sim": "./src/spice-sim.js",
+    "./stability": "./src/stability.js",
+    "./spice-mc-fmea": "./src/spice-mc-fmea.js",
+    "./spice-physics-ext": "./src/spice-physics-ext.js",
+    "./mos-bsim3": "./src/mos-bsim3.js",
+    "./rcontrol": "./src/rcontrol.js",
     "./builder": "./src/builder.js",
+    "./lab-benches": "./src/lab-benches.js",
     "./serial-debug": "./src/serial-debug.js",
     "./debug-target-factory": "./src/debug-target-factory.js",
     "./devices": "./src/devices.js",
@@ -47,10 +59,11 @@
     "pack:cpu-cores": "node scripts/pack-cpu-cores.mjs",
     "test": "node --test test/*.test.js test/*.test.mjs test/74ls193.test.mjs test/74hc75.test.mjs test/pcf8574-address.test.mjs test/bmp280-address.test.mjs test/stepper-bipolar.test.mjs test/gas-sensor-module.test.mjs test/lcapy-oracle.test.mjs test/rail-duplicate-symbols.test.mjs test/dangling-terminal.test.mjs",
     "cov:i8086": "node scripts/cov-i8086-opcodes.mjs",
-    "census:json": "node -e \"const s=require('fs').readFileSync('scripts/oracle-census.mjs','utf8');if(!s.includes('--snapshot')){console.error('census:json REFUSED: oracle-census.mjs in this tree has no --snapshot flag. It was added in a9fea52; a checkout pinned before that cannot produce a snapshot. Pin bw-board >= a9fea52.');process.exit(2)}\" && node scripts/oracle-census.mjs --snapshot docs/generated/oracle-census.json",
+    "bench:spice-parity": "node benchmarks/spice-parity.mjs",
+    "census:json": "node -e \"const s=require('fs').readFileSync('scripts/oracle-census.mjs','utf8');if(!s.includes('--snapshot')){console.error('census:json REFUSED: oracle-census.mjs in this tree has no --snapshot flag. It was added in a9fea52; a checkout pinned before that cannot produce a snapshot. Pin cw-board >= a9fea52.');process.exit(2)}\" && node scripts/oracle-census.mjs --snapshot docs/generated/oracle-census.json",
     "fetch:free-dos": "node scripts/fetch-free-dos.mjs"
   },
-  "license": "MIT",
+  "license": "MPL-2.0",
   "author": "CrispStrobe <cze+github@mailbox.org>",
   "dependencies": {
     "avr8js": "github:CrispStrobe/avr8js#feea84c43e36e578841b5fce640202823b69b7f7",
@@ -62,6 +75,6 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/CrispStrobe/bw-board.git"
+    "url": "git+https://github.com/CrispStrobe/cw-board.git"
   }
 }

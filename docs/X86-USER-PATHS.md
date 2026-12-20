@@ -1,6 +1,6 @@
 # x86 user paths: programs, disks and debugging
 
-Source checkpoint: [bw-board 2fad5879](https://github.com/CrispStrobe/bw-board/tree/2fad58795c3f7b1e574fc684e2c6bcad344f86c9), updated 2026-10-16. This guide describes implemented routes and existing finite evidence. It introduces no new execution, timing or installed-app qualification. Start with the [loading guide](X86-LOADING-GUIDE.md) for media geometry and options.
+Source checkpoint: [cw-board 2fad5879](https://github.com/CrispStrobe/cw-board/tree/2fad58795c3f7b1e574fc684e2c6bcad344f86c9), updated 2026-10-16. This guide describes implemented routes and existing finite evidence. It introduces no new execution, timing or installed-app qualification. Start with the [loading guide](X86-LOADING-GUIDE.md) for media geometry and options.
 
 ## Choose the execution path
 
@@ -36,13 +36,13 @@ HDD writes remain in emulated memory unless the console receives explicit `--hdd
 | `.COM` / MZ `.EXE` | Direct DOS-service loading; not arbitrary protected-mode executable compatibility. |
 | Raw floppy / HDD | Supported board slot and geometry; HDD byte size must match CHS. |
 | DOSBox `.conf` | Partial declarative translation. Direct DOS selects the first program and records mounts; the 386 console accepts one supported HDD `imgmount` and boot declaration. No host shell is executed. |
-| ZIP / JS-DOS package | The merged loaders do not unpack these. [Draft PR644](https://github.com/CrispStrobe/bw-board/pull/644) is the current bounded STORED-ZIP/raw-HDD CLI candidate. PR641's workflow completed all four cases, but its frozen reader refused the manifest ordering; that result is not accepted. The canonical producer fix needs fresh qualification. No arbitrary autoexec execution or broad DOSBox compatibility follows. |
+| ZIP / JS-DOS package | The merged loaders do not unpack these. [Draft PR644](https://github.com/CrispStrobe/cw-board/pull/644) is the current bounded STORED-ZIP/raw-HDD CLI candidate. PR641's workflow completed all four cases, but its frozen reader refused the manifest ordering; that result is not accepted. The canonical producer fix needs fresh qualification. No arbitrary autoexec execution or broad DOSBox compatibility follows. |
 | `.vhd` filename | The HDD slot expects raw bytes; the extension does not implement a VHD container decoder. |
 | ISO / CD-ROM | The reviewed loaders expose no CD/ATAPI, ISO-filesystem or El Torito boot route. Renaming an ISO cannot add that hardware or loader. |
 
 ## App and debugger
 
-Use [Brickwright user paths](https://github.com/CrispStrobe/brickwright/blob/main/docs/X86-USER-PATHS.md) for the actual Machine Manager forms, Controller screen and debugger controls. The board's [target factory](../src/debug-target-factory.js) composes the 386 adapter with the shared [debug target](../src/i8086-debug.js).
+Use [CrispWright user paths](https://github.com/CrispStrobe/crispwright/blob/main/docs/X86-USER-PATHS.md) for the actual Machine Manager forms, Controller screen and debugger controls. The board's [target factory](../src/debug-target-factory.js) composes the 386 adapter with the shared [debug target](../src/i8086-debug.js).
 
 The dedicated [386 target](../src/i80386-debug.js) now supplies full-width
 register capture and unsigned addresses while reusing the shared forward-debug
@@ -62,13 +62,13 @@ installed Lite debugger.
 | Checkpoint/replay | Architectural 386 checkpoint, restore and replay remain refused. |
 
 Lite still needs coordinated supplier adoption and affected installed acceptance.
-The proposed [adoption handoff PR1006](https://github.com/CrispStrobe/brickwright/pull/1006)
+The proposed [adoption handoff PR1006](https://github.com/CrispStrobe/crispwright/pull/1006)
 transfers no pin ownership. A visible debugger pane or a successful Board test
 cannot establish which API an installed app contains.
 
 ## What has actually been demonstrated
 
-The current ordinary CPU has bounded MIT xv6 boot/filesystem/process acceptance. Existing [owned DOS32A client](I80386-DOS32A-OWNED-LE-RESULTS.md) and [DPMI high-memory AT results](I80386-DPMI-HIGHMEM-AT-RESULTS.md) record specific protected-client completion and return-to-shell boundaries. The existing [high-memory timer run37776895780](https://github.com/CrispStrobe/bw-board/actions/runs/37776895780) also observed the owned DPMI timer transition and return/verification; it is not a missing basic extender scenario. The later [keyboard challenge/response](I80386-DOS32A-KEYBOARD-RESULTS.md) and [protected file readback/seek/EOF](I80386-DOS32A-FILE-READBACK-RESULTS.md) results add finite owned-client slices. Their original sources, failures and restrictions remain authoritative. They are not a promise that every extender, application, peripheral or guest works.
+The current ordinary CPU has bounded MIT xv6 boot/filesystem/process acceptance. Existing [owned DOS32A client](I80386-DOS32A-OWNED-LE-RESULTS.md) and [DPMI high-memory AT results](I80386-DPMI-HIGHMEM-AT-RESULTS.md) record specific protected-client completion and return-to-shell boundaries. The existing [high-memory timer run37776895780](https://github.com/CrispStrobe/cw-board/actions/runs/37776895780) also observed the owned DPMI timer transition and return/verification; it is not a missing basic extender scenario. The later [keyboard challenge/response](I80386-DOS32A-KEYBOARD-RESULTS.md) and [protected file readback/seek/EOF](I80386-DOS32A-FILE-READBACK-RESULTS.md) results add finite owned-client slices. Their original sources, failures and restrictions remain authoritative. They are not a promise that every extender, application, peripheral or guest works.
 
 [Media Lab](https://github.com/CrispStrobe/brickwright-media-lab) supplies separately licensed manifests, fetch scripts and assets; board loaders supply execution. Its Minix 2 project README records a protected-mode login/shell scenario, not a new independent proof from this guide. Freedoom/FastDoom is packaged but explicitly was not executed in that packaging environment; OpenGEM's full-run proof remains pending. Project availability alone is not installed-GUI qualification.
 

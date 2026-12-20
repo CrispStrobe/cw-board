@@ -9,7 +9,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   paired:
-    if: github.repository == 'CrispStrobe/bw-board' && github.ref == 'refs/heads/lane/386-fetchn-public-paired-20261014' && github.run_attempt == 1
+    if: github.repository == 'CrispStrobe/cw-board' && github.ref == 'refs/heads/lane/386-fetchn-public-paired-20261014' && github.run_attempt == 1
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -171,7 +171,7 @@ jobs:
             --property RuntimeMaxSec=23min --property KillMode=control-group \
             --property TimeoutStopSec=5s --property TasksMax=64 \
             --setenv "PATH=$PATH" --setenv LANG=C --setenv LC_ALL=C \
-            --setenv GITHUB_ACTIONS=true --setenv GITHUB_REPOSITORY=CrispStrobe/bw-board \
+            --setenv GITHUB_ACTIONS=true --setenv GITHUB_REPOSITORY=CrispStrobe/cw-board \
             --setenv "GITHUB_RUN_ID=$GITHUB_RUN_ID" --setenv GITHUB_RUN_ATTEMPT=1 \
             --setenv "RUNNER_TEMP=$RUNNER_TEMP" --setenv "BW_EXPECTED_HEAD=$BW_EXPECTED_HEAD" \
             --setenv "BW_CODE16_UNIT=$unit" \

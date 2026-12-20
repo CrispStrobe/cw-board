@@ -53,6 +53,7 @@ import { registerMsgeq7 } from './devices/msgeq7.js';
 import { registerUartPeer } from './devices/uart-peer.js';
 import { registerRf433 } from './devices/rf433.js';
 import { registerNrf24 } from './devices/nrf24.js';
+import { registerMFRC522 } from './devices/mfrc522.js';
 import { registerAudioParts } from './devices/audio-parts.js';
 import { registerRadioParts } from './devices/radio-parts.js';
 import { registerFieldParts } from './devices/field-parts.js';
@@ -64,6 +65,7 @@ import { registerFmIfParts } from './devices/fm-if-parts.js';
 import { registerOpticalParts } from './devices/optical-parts.js';
 import { registerDualGateParts } from './devices/dual-gate-parts.js';
 import { registerMPU6050 } from './devices/mpu6050.js';
+import { registerQMI8658C } from './devices/qmi8658c.js';
 import { registerSSD1306, registerSH1106 } from './devices/ssd1306.js';
 import { registerUartFrame } from './devices/uart-frame.js';
 import { registerSAP1Chips } from './devices/sap1-chips.js';
@@ -78,6 +80,13 @@ import { registerCp1Device } from './devices/cp1.js';
 import { registerMicrotronicDevice } from './devices/microtronic.js';
 import { registerCardiacDevice } from './devices/cardiac.js';
 import { registerKim1Device } from './devices/kim1.js';
+import { registerMcp23017 } from './devices/mcp23017.js';
+import { registerSht3x } from './devices/sht3x.js';
+import { registerMcp23s17 } from './devices/mcp23s17.js';
+import { registerPcd8544 } from './devices/pcd8544.js';
+import { registerAdxl345 } from './devices/adxl345.js';
+import { registerDs1621 } from './devices/ds1621.js';
+import { registerW5500 } from './devices/w5500.js';
 
 export function registerAllDevices() {
   registerCp1Device();
@@ -127,6 +136,7 @@ export function registerAllDevices() {
   registerUartPeer();
   registerRf433();
   registerNrf24();
+  registerMFRC522();
   registerAudioParts();
   registerRadioParts();
   registerFieldParts();
@@ -138,6 +148,7 @@ export function registerAllDevices() {
   registerOpticalParts();
   registerDualGateParts();
   registerMPU6050();
+  registerQMI8658C();
   registerSSD1306();
   registerSH1106();
   registerUartFrame();
@@ -150,5 +161,12 @@ export function registerAllDevices() {
   registerSevenseg8();
   registerLedbank8();
   registerI2CSensors();
+  registerMcp23017();
+  registerSht3x();
+  registerMcp23s17();
+  registerPcd8544();
+  registerAdxl345();
+  registerDs1621();
+  registerW5500();
 }
 

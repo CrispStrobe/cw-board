@@ -41,7 +41,7 @@ BOCHS_386_ROOT=/path/to/pinned/bochs node scripts/prepare-bochs-cpu3-native-ram-
 cd /new/build/bochs
 ./configure --enable-cpu-level=3 --with-nogui --disable-plugins --disable-debugger --disable-repeat-speedups --disable-handlers-chaining --enable-instrumentation=instrument/stubs
 make -j1
-cd /path/to/bw-board
+cd /path/to/cw-board
 node scripts/run-bochs-cpu3-native-ram-coherence-compare.mjs --build /new/build --manifest /new/manifest.json --out /new/capture
 node --test --test-concurrency=1 test/i80386-native-ram-coherence-host.test.mjs test/i80386-native-ram-coherence-report.test.mjs test/oracle-census.test.mjs
 ```

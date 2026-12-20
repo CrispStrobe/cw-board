@@ -4,7 +4,7 @@ This monitor is an original 2 KiB Intel 8049 program for the base CP1 and CP3. I
 
 ## Build and use
 
-From the bw-board checkout:
+From the cw-board checkout:
 
 ```sh
 python3 firmware/cp1/build.py --output build/cp2
@@ -32,7 +32,7 @@ node scripts/check-cp1-firmware-compat.mjs \
   --report /path/to/comparison.json
 ```
 
-The four existing Brickwright examples, keypad and monitor probes, and CP5 circuit have executable acceptance checks. The optional external listing corpus uses ordinary keypad RUN with a fixed set of input changes, then a separate run of eight physical STEP presses. The fixed-time comparison records display, terminal and RAM differences. Historic analog fixtures, external wiring, full operator interactions and all possible program paths require separate exercises. Manual-listing differences remain in the report. The two ROMs execute on the same simulator, so the comparison measures functional behavior and simulated timing.
+The four existing CrispWright examples, keypad and monitor probes, and CP5 circuit have executable acceptance checks. The optional external listing corpus uses ordinary keypad RUN with a fixed set of input changes, then a separate run of eight physical STEP presses. The fixed-time comparison records display, terminal and RAM differences. Historic analog fixtures, external wiring, full operator interactions and all possible program paths require separate exercises. Manual-listing differences remain in the report. The two ROMs execute on the same simulator, so the comparison measures functional behavior and simulated timing.
 
 Both independent images passed all four gallery examples, 14 monitor scenarios, 13 CP5 electrical patterns and 11 semantic debugger scenarios against the 2716 baseline. On the initial independent image, the first five blink edges yielded half-periods of 224.713–225.532 ms, versus 225.590–225.995 ms on the 2716. Its CP5 startup output-clear interval was 225.528 ms, versus 226.057 ms on the 2716. Display refresh was 148.86 and 65.08 frames/s respectively, with all six rows active in both.
 

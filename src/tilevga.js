@@ -35,14 +35,19 @@ export const TILE_H = 240;
 export const TILE_COLS = 40;
 export const TILE_ROWS = 30;
 
-const OFF_CMD = 0x0200;
+export const TILEVGA_CMD_OFFSET = 0x0200;
+export const TILEVGA_TILEMAP_OFFSET = 0x0210;
+export const TILEVGA_PALETTES_OFFSET = 0x0b70;
+export const TILEVGA_FRAME_OFFSET = 0x0c70;
+export const TILEVGA_CHARSET_OFFSET = 0x0c80;
+const OFF_CMD = TILEVGA_CMD_OFFSET;
 const OFF_CONTROL = 0x0200;   // control section, 16 bytes
 const SIZE_CONTROL = 0x10;
-const OFF_TILEMAP = 0x0210;   // tilemap + palettes copy as one block
+const OFF_TILEMAP = TILEVGA_TILEMAP_OFFSET;   // tilemap + palettes copy as one block
 const SIZE_TILES = 0x0a60;    // 2400 tilemap + 256 palettes
-const OFF_PALETTES = 0x0b70;
-const OFF_FRAME = 0x0c70;
-const OFF_CHARSET = 0x0c80;
+const OFF_PALETTES = TILEVGA_PALETTES_OFFSET;
+const OFF_FRAME = TILEVGA_FRAME_OFFSET;
+const OFF_CHARSET = TILEVGA_CHARSET_OFFSET;
 const SIZE_CHARSET = 0x2000;
 
 /** %RRGGBB00 → [r,g,b], 2 bits per channel. */
@@ -65,6 +70,71 @@ export class TileVGA {
     /** CPU side of the dual-port VRAM. */
     read(off) { return this.vram[off & 0x3fff]; }
     write(off, val) { this.vram[off & 0x3fff] = val & 0xff; }
+
+    // ── Tile table / palette / charset accessors ─────────────────
+    // Structured access to the card's live VRAM for the tile editor and
+    // tile table. A cell's attribute carries palette (low nibble) and the
+    // user-charset select (bit 4); visible pixels still come from the
+    // display copies after the next vblank copy (§double buffer).
+
+    /** Tilemap entry at (col,row) or null outside the 40x30 grid. */
+    tilemapEntry(col, row) {
+        if (!Number.isInteger(col) || !Number.isInteger(row)
+            || col < 0 || col >= TILE_COLS || row < 0 || row >= TILE_ROWS) return null;
+        const addr = OFF_TILEMAP + (row * TILE_COLS + col) * 2;
+        const attr = this.vram[addr + 1];
+        return { char: this.vram[addr], palette: attr & 0x0f, user: (attr & 0x10) !== 0 };
+    }
+
+    /** Write a tilemap entry; omitted fields keep their current values. */
+    writeTilemapEntry(col, row, entry = {}) {
+        const current = this.tilemapEntry(col, row);
+        if (!current) return false;
+        const addr = OFF_TILEMAP + (row * TILE_COLS + col) * 2;
+        const char = entry.char == null ? current.char : entry.char & 0xff;
+        const palette = entry.palette == null ? current.palette : entry.palette & 0x0f;
+        const user = entry.user == null ? current.user : !!entry.user;
+        this.vram[addr] = char;
+        this.vram[addr + 1] = palette | (user ? 0x10 : 0);
+        return true;
+    }
+
+    /** Palette entry RGB as [r,g,b,a]; %RRGGBB00 decoded to 2-bit levels. */
+    paletteColor(paletteIndex, colorIndex) {
+        const pal = paletteIndex & 0x0f;
+        const idx = colorIndex & 0x0f;
+        const c = this.vram[OFF_PALETTES + pal * 16 + idx];
+        return [level((c >> 6) & 3), level((c >> 4) & 3), level((c >> 2) & 3), 255];
+    }
+
+    /** Write a palette entry from RGB (quantized to 2 bits per channel). */
+    setPaletteColor(paletteIndex, colorIndex, color) {
+        const clamp = (v) => Math.max(0, Math.min(255, Number(v) || 0));
+        const q = (v) => Math.round(clamp(v) / 255 * 3);
+        const [r, g, b] = color;
+        this.vram[OFF_PALETTES + (paletteIndex & 0x0f) * 16 + (colorIndex & 0x0f)] =
+            (q(r) << 6) | (q(g) << 4) | (q(b) << 2);
+    }
+
+    /** User-charset 4bpp pixel (0..15); low nibble is the left pixel. */
+    charsetPixel(charIndex, x, y) {
+        if (!Number.isInteger(charIndex) || !Number.isInteger(x) || !Number.isInteger(y)
+            || charIndex < 0 || charIndex > 255 || x < 0 || x > 7 || y < 0 || y > 7) return null;
+        const g = OFF_CHARSET + charIndex * 32 + y * 4 + (x >> 1);
+        const b = this.vram[g];
+        return x & 1 ? b >> 4 : b & 0x0f;
+    }
+
+    /** Write a user-charset 4bpp pixel. */
+    setCharsetPixel(charIndex, x, y, colorIndex) {
+        if (!Number.isInteger(charIndex) || !Number.isInteger(x) || !Number.isInteger(y)
+            || charIndex < 0 || charIndex > 255 || x < 0 || x > 7 || y < 0 || y > 7) return false;
+        const g = OFF_CHARSET + charIndex * 32 + y * 4 + (x >> 1);
+        const value = colorIndex & 0x0f;
+        const b = this.vram[g];
+        this.vram[g] = x & 1 ? ((b & 0x0f) | (value << 4)) : ((b & 0xf0) | value);
+        return true;
+    }
 
     /** @param {number} cycles CPU cycles elapsed */
     /** Never asserts an interrupt: a halted CPU cannot be woken here,

@@ -162,12 +162,12 @@ Independent golden identities:
 | Input | Bytes | SHA-256 |
 | --- | ---: | --- |
 | Boot image | 512 | `03564a6088a3ecc64833713ca1d406da354a3f6a16d60fdffa59ffbf5cfc5e50` |
-| Supported package | 2014 | `a3511f8daae0e5803ae050974e4a62ff75bf852ccff2681855f5bf1bfd7bdcc4` |
-| Traversal package | 2020 | `e783114b8d4874041e28db5603d309b53c2066a6961a1c0b1af86aa5869d7182` |
+| Supported package | 17672 | `db4c63499bf58e2133b18ab0236d0564265332b4232f354ee52e4552f33dbf74` |
+| Traversal package | 17678 | `58606a8146e185926935a751c455d6a6d2f23c45c3c2c165ab28ddb6e438debf` |
 
 The STORED archive has exactly `pkg/dosbox.conf`, `pkg/disks/boot.img` and
 `pkg/LICENSE.txt`, without directory records. The last member retains the
-repository MIT text. The malformed variant has valid CRCs/extents and changes
+repository MPL-2.0 text. The malformed variant has valid CRCs/extents and changes
 the original config name to `pkg/../dosbox.conf`; it must fail original-name
 admission rather than a stale digest. External BIOS and VGA are the unchanged
 free bundled firmware with their exact source/notice/hash bindings, never a

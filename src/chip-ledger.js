@@ -36,7 +36,7 @@
  * THE ROW CONTRACT, in the one place every reader can reach.
  *
  * It lives HERE rather than only in CHIP-REFUSALS.md because that document is
- * bw-board's and a downstream vendor does not take it. brickwright-lite
+ * cw-board's and a downstream vendor does not take it. brickwright-lite
  * merged this ledger and then had to RESTATE the row shape in its own gate --
  * a second list that must agree with a first one, which is the shape this
  * whole file exists to stop. A doc is the right place to explain the contract

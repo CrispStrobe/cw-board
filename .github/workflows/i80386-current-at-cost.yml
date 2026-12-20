@@ -17,7 +17,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   source-controls:
-    if: "${{ (github.event_name == 'pull_request' && github.repository == 'CrispStrobe/bw-board' && github.event.pull_request.head.repo.full_name == github.repository) && github.event.pull_request.draft != true }}"
+    if: "${{ (github.event_name == 'pull_request' && github.repository == 'CrispStrobe/cw-board' && github.event.pull_request.head.repo.full_name == github.repository) && github.event.pull_request.draft != true }}"
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -43,7 +43,7 @@ jobs:
           /usr/bin/timeout 30s /usr/bin/python3 -I -B scripts/i80386-current-at-cost/run.py --controls
           /usr/bin/timeout 30s /usr/bin/python3 -I -B scripts/i80386-current-at-cost/reader.py --controls
   profiles:
-    if: "${{ (true && github.event.action == 'labeled' && github.event.label.name == 'x86-current-at-cost-profile-v1' && github.actor == 'CrispStrobe' && github.repository == 'CrispStrobe/bw-board' && github.run_attempt == '1' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false) && github.event.pull_request.draft != true }}"
+    if: "${{ (true && github.event.action == 'labeled' && github.event.label.name == 'x86-current-at-cost-profile-v1' && github.actor == 'CrispStrobe' && github.repository == 'CrispStrobe/cw-board' && github.run_attempt == '1' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false) && github.event.pull_request.draft != true }}"
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -118,7 +118,7 @@ jobs:
             --property RuntimeMaxSec=8min --property KillMode=control-group \
             --property TimeoutStopSec=5s --property TasksMax=64 \
             --setenv "PATH=$PATH" --setenv LANG=C --setenv LC_ALL=C \
-            --setenv GITHUB_ACTIONS=true --setenv GITHUB_REPOSITORY=CrispStrobe/bw-board \
+            --setenv GITHUB_ACTIONS=true --setenv GITHUB_REPOSITORY=CrispStrobe/cw-board \
             --setenv "GITHUB_RUN_ID=$GITHUB_RUN_ID" --setenv GITHUB_RUN_ATTEMPT=1 \
             --setenv "RUNNER_TEMP=$RUNNER_TEMP" --setenv "BW_EXPECTED_HEAD=$BW_EXPECTED_HEAD" \
             --setenv "BW_PROFILE_UNIT=$unit" \

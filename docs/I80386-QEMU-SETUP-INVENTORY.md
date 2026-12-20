@@ -43,7 +43,7 @@ The disabled observer source landed in PR669 at
 `b73667d4c247863f8e0e69b0f6713f65ed1ffa83` after all 13 enabled checks passed,
 with 12 declared skips. It enables only the collector and metadata job.
 
-The separately admitted [metadata run 40041174534](https://github.com/CrispStrobe/bw-board/actions/runs/40041174534)
+The separately admitted [metadata run 40041174534](https://github.com/CrispStrobe/cw-board/actions/runs/40041174534)
 passed on the frozen reviewed source `87d7ff39e07f48fd4aac8f0a5b2cbaea97324f31`.
 Two independent audits checked the retained original against its request,
 source files, official producing job, artifact digest and job-setup log.

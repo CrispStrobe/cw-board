@@ -1,10 +1,10 @@
 # Bochs CPU3 Ring 3 reference status
 
-Status: inactive attribution source [PR694](https://github.com/CrispStrobe/bw-board/pull/694)
-is merged. Its separately armed continuation [PR699](https://github.com/CrispStrobe/bw-board/pull/699)
+Status: inactive attribution source [PR694](https://github.com/CrispStrobe/cw-board/pull/694)
+is merged. Its separately armed continuation [PR699](https://github.com/CrispStrobe/cw-board/pull/699)
 requires fresh exact-head source qualification of this retirement revision
 before merge. Earlier qualified source `347d4fae` consumed one
-[ELF diagnostic run](https://github.com/CrispStrobe/bw-board/actions/runs/40200959026),
+[ELF diagnostic run](https://github.com/CrispStrobe/cw-board/actions/runs/40200959026),
 which failed at the work step. The official reader refused its packet because
 the retained root/controller `cgroup.stat` has 22 rows while the historical
 reader admits at most 16. Structural-only decoding observed `/usr/bin/expr`
@@ -28,7 +28,7 @@ Preserve the separately owned same-job V3 cleanup lane and every consumed event.
 
 The existing authored fixture expects descriptor accessed bits to be written
 when its kernel/user code selectors load. The selected
-[V2 run](https://github.com/CrispStrobe/bw-board/actions/runs/40130461323)
+[V2 run](https://github.com/CrispStrobe/cw-board/actions/runs/40130461323)
 retained JavaScript agreement but QEMU differences at physical address 0x100d and 0x101d,
 as well as an independent outside cleanup failure. Existing strict readers
 continue to refuse; this proposal grants no architectural pass.

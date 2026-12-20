@@ -1,9 +1,9 @@
 # Finite paged IRQ0 and IRET result
 
-Updated 2026-10-07. [Actual run 37622795990](https://github.com/CrispStrobe/bw-board/actions/runs/37622795990)
+Updated 2026-10-07. [Actual run 37622795990](https://github.com/CrispStrobe/cw-board/actions/runs/37622795990)
 passes the fixed same-CPL0, code16, strict-386 paging fixture at source
 `8f1be780b191176ff1d3789b38e2c73e48041198` in
-[PR424](https://github.com/CrispStrobe/bw-board/pull/424).
+[PR424](https://github.com/CrispStrobe/cw-board/pull/424).
 Root and a separate reviewer independently audited the original packet using
 standard-library readers without importing producer helpers or replaying the guest.
 
@@ -32,7 +32,7 @@ hash agreement. Native, provider and JS sessions all close.
 
 ## Evidence and earlier failures
 
-[Artifact 11483164789](https://api.github.com/repos/CrispStrobe/bw-board/actions/artifacts/11483164789)
+[Artifact 11483164789](https://api.github.com/repos/CrispStrobe/cw-board/actions/artifacts/11483164789)
 has 75 members, ZIP 2,010,826 bytes, SHA256
 `45bf6df2c62e283d3f1eb283088f40812bd2fc459fe3fa8c81cc60372ab57736`.
 The decoded capture is 25,093,058 bytes, SHA256
@@ -44,10 +44,10 @@ those omitted bytes. See the [summary receipt](receipts/2026-10-07-paged-irq.jso
 
 Keep these original failures unchanged:
 
-- [37618660994](https://github.com/CrispStrobe/bw-board/actions/runs/37618660994): inherited cold-profile ACK veto aborted the native guest.
-- [37619512616](https://github.com/CrispStrobe/bw-board/actions/runs/37619512616): actual delivery reached, but the driver expected nonexistent top-level IRQ fields.
-- [37620774682](https://github.com/CrispStrobe/bw-board/actions/runs/37620774682): decoder expected Boolean IF instead of the exact ABI mask `0x200`; this run stopped before delivery.
-- [37622053238](https://github.com/CrispStrobe/bw-board/actions/runs/37622053238): delivery and terminal cuts passed, but final replay classified four ROM reads as RAM.
+- [37618660994](https://github.com/CrispStrobe/cw-board/actions/runs/37618660994): inherited cold-profile ACK veto aborted the native guest.
+- [37619512616](https://github.com/CrispStrobe/cw-board/actions/runs/37619512616): actual delivery reached, but the driver expected nonexistent top-level IRQ fields.
+- [37620774682](https://github.com/CrispStrobe/cw-board/actions/runs/37620774682): decoder expected Boolean IF instead of the exact ABI mask `0x200`; this run stopped before delivery.
+- [37622053238](https://github.com/CrispStrobe/cw-board/actions/runs/37622053238): delivery and terminal cuts passed, but final replay classified four ROM reads as RAM.
 
 The corrections retain exact ABI-byte, malformed-mask, finite ROM-read and
 pre-effect callback controls. This result qualifies no privilege change,

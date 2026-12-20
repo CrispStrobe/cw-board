@@ -115,10 +115,10 @@ comparative host timing follows from that recovery.
    [branch-to-I/O fixture](I80386-WIN16-IO-BOUNDARY-ORACLE.md), the merged
    [`8E` ES load fixture](I80386-8E-SEGMENT-LOAD-CONTRACT.md), and the
    [ordered CALL/RET and `FF /2` fixture](I80386-CALL-RETURN-ORDERED-CONTRACT.md). The [combined ES, CALL/RET, and I/O contract](I80386-COMBINED-ORDERED-STATE-CONTRACT.md)
-   from [PR #151](https://github.com/CrispStrobe/bw-board/pull/151) also
+   from [PR #151](https://github.com/CrispStrobe/cw-board/pull/151) also
    pins owned commit, fault, and chip/IRQ ordering. The
    [selected register-stack contract](I80386-REGISTER-STACK-ORDERED-CONTRACT.md)
-   from [PR #153](https://github.com/CrispStrobe/bw-board/pull/153) pins
+   from [PR #153](https://github.com/CrispStrobe/cw-board/pull/153) pins
    additional `50–5F` stack effects across modes. Broader branch, device,
    fault, and mapping combinations remain unproved. Preserve code/page-table
    writes and chip/IRQ cuts in any revised grammar.

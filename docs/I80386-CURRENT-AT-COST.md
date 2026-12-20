@@ -1,11 +1,11 @@
 # Current ordinary JS 386 cost capture
 
-The [selected hosted capture](https://github.com/CrispStrobe/bw-board/actions/runs/40057621920)
+The [selected hosted capture](https://github.com/CrispStrobe/cw-board/actions/runs/40057621920)
 completed successfully at source
 `0d7f046479176fcb3528731fec3fa0f99e4cbb06`. Its four original children,
 source/import bytes, resources and raw V8 profiles passed the standalone
 reader and separate official run/job/artifact audit. Source landed through
-[PR675](https://github.com/CrispStrobe/bw-board/pull/675).
+[PR675](https://github.com/CrispStrobe/cw-board/pull/675).
 The existing authored five-operation loop is run for one million retired
 instructions after a separate fixed warmup. The independent golden is
 AX=65534, BX=65535, IP=0 and memory word 65535. The core's one million and
@@ -55,15 +55,15 @@ helpers before attempting a broad device-scheduler rewrite.
 
 The first proposed follow-up specializes the contiguous-page two-byte read
 arm while preserving ordered callbacks and faults. Its
-[claim](https://github.com/CrispStrobe/bw-board/pull/677) and
-[task contract](https://github.com/CrispStrobe/bw-board/blob/05f080fd765991a9232b8686439184362d8043e4/docs/X86-NEXT-LANES.md#ordered-16-bit-scalar-read-candidate)
+[claim](https://github.com/CrispStrobe/cw-board/pull/677) and
+[task contract](https://github.com/CrispStrobe/cw-board/blob/05f080fd765991a9232b8686439184362d8043e4/docs/X86-NEXT-LANES.md#ordered-16-bit-scalar-read-candidate)
 require semantic controls, an unchanged strict paired CPU/wall gate and
 affected clean protected guest qualification before adoption. The capture
 provides a baseline and attribution evidence; it proves no optimization gain.
 
 ## Ordered word-read candidate: unadopted
 
-The one selected [paired run](https://github.com/CrispStrobe/bw-board/actions/runs/40067572890)
+The one selected [paired run](https://github.com/CrispStrobe/cw-board/actions/runs/40067572890)
 tested source `55917c48dffe0c7c743388024481ef0a47a7c76c` with pinned
 Node 22.23.3, one effective CPU and all eighteen children. The job failed.
 The unchanged independent reader refused the final inactive-unit readback:

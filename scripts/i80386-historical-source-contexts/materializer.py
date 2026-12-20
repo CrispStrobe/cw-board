@@ -110,7 +110,7 @@ class Materializer(_held.Context):
         self._provider = Path(__file__).absolute().parents[2]
         self._started = self._clock()
         need(self._git(self._provider, ('rev-parse', '--show-toplevel')).strip() == str(self._provider).encode(), 'provider-root')
-        need(self._git(self._provider, ('remote', 'get-url', 'origin')).strip() in (b'https://github.com/CrispStrobe/bw-board.git', b'https://github.com/CrispStrobe/bw-board'), 'provider-origin')
+        need(self._git(self._provider, ('remote', 'get-url', 'origin')).strip() in (b'https://github.com/CrispStrobe/bw-board.git', b'https://github.com/CrispStrobe/bw-board', b'https://github.com/CrispStrobe/cw-board.git', b'https://github.com/CrispStrobe/cw-board'), 'provider-origin')
         self._conversion_guard(self._provider)
         return True
 

@@ -37,30 +37,38 @@ test('OP/live conversion covers every supported kind, not a four-kind reverse li
     lambda: 0.01, bulkAtGround: true }, ['drain', 'gate', 'source']);
   add('P', 'pmos', { model: 'level1', vth: -1, kp: 25e-6, w: 100e-6, l: 1e-6,
     lambda: 0.01 }, ['drain', 'gate', 'source', 'bulk']);
+  add('VD', 'vdmos', { channel: 'nchan', vto: 1, kp: 50e-6, lambda: 0.01, rd: 0, rs: 0 },
+    ['drain', 'gate', 'source']);
   add('L', 'inductor', { henrys: 1e-3 }, ['a', 'b']);
   add('C', 'capacitor', { farads: 1e-6 }, ['a', 'b']);
   add('I', 'isource', { amps: 1e-3 }, ['pos', 'neg']);
   add('E', 'vcvs', { gain: 2 }, ['outp', 'outn', 'inp', 'inn']);
   add('G', 'vccs', { gm: 1e-3 }, ['outp', 'outn', 'inp', 'inn']);
-  for (const id of ['RD', 'RLED', 'RZ', 'RBQ', 'RCQ', 'RM', 'RMP', 'RL', 'RC', 'RI', 'RE', 'RG', 'RV']) {
+  add('H', 'ccvs', { rm: 1000 }, ['outp', 'outn', 'inp', 'inn']);
+  add('F', 'cccs', { beta: 2 }, ['outp', 'outn', 'inp', 'inn']);
+  for (const id of ['RD', 'RLED', 'RZ', 'RBQ', 'RCQ', 'RM', 'RMP', 'RVD', 'RL', 'RC', 'RI', 'RE', 'RG', 'RH_IN', 'RH', 'RF_IN', 'RF', 'RV']) {
     add(id, 'resistor', { ohms: 1000 }, ['a', 'b']);
   }
   const net = (id, refs) => ({ id, terminals: refs.map(ref => {
     const [part, terminal] = ref.split('.'); return { part, terminal };
   }) });
   const nets = [
-    net('in', ['V.pos', 'RD.a', 'RLED.a', 'RZ.a', 'RBQ.a', 'RCQ.a', 'RM.a', 'M.gate', 'RL.a', 'RC.a', 'E.inp', 'G.inp']),
+    net('in', ['V.pos', 'RD.a', 'RLED.a', 'RZ.a', 'RBQ.a', 'RCQ.a', 'RM.a', 'RVD.a', 'M.gate', 'VD.gate', 'RL.a', 'RC.a', 'E.inp', 'G.inp', 'RH_IN.a', 'RF_IN.a']),
     net('diode', ['RD.b', 'D.anode']), net('led', ['RLED.b', 'LED.anode']),
     net('zener', ['RZ.b', 'Z.anode']),
     net('qbase', ['RBQ.b', 'Q.base']), net('qcollector', ['RCQ.b', 'Q.collector']),
     net('mosdrain', ['RM.b', 'M.drain']),
     net('pmosdrain', ['P.drain', 'RMP.a']),
+    net('vdmosdrain', ['VD.drain', 'RVD.b']),
     net('coil', ['RL.b', 'L.a']),
     net('cap', ['RC.b', 'C.a']), net('isource', ['I.pos', 'RI.a']),
     net('vcvs', ['E.outp', 'RE.a']), net('vccs', ['G.outp', 'RG.a']),
+    net('ccvs_in', ['RH_IN.b', 'H.inp']), net('ccvs', ['H.outp', 'RH.a']),
+    net('cccs_in', ['RF_IN.b', 'F.inp']), net('cccs', ['F.outp', 'RF.a']),
     net('rail', ['RAIL.vcc', 'RV.a', 'P.source', 'P.bulk']),
-    net('ground', ['GND.gnd', 'V.neg', 'D.cathode', 'LED.cathode', 'Z.cathode', 'Q.emitter', 'M.source', 'L.b', 'C.b', 'I.neg',
-      'P.gate', 'RMP.b', 'RI.b', 'RE.b', 'RG.b', 'RV.b', 'E.outn', 'E.inn', 'G.outn', 'G.inn']),
+    net('ground', ['GND.gnd', 'V.neg', 'D.cathode', 'LED.cathode', 'Z.cathode', 'Q.emitter', 'M.source', 'VD.source', 'L.b', 'C.b', 'I.neg',
+      'P.gate', 'RMP.b', 'RI.b', 'RE.b', 'RG.b', 'RH.b', 'RF.b', 'RV.b', 'E.outn', 'E.inn', 'G.outn', 'G.inn',
+      'H.outn', 'H.inn', 'F.outn', 'F.inn']),
   ];
   const board = new BoardImpl(5);
   board.setNetlist(parts, nets);

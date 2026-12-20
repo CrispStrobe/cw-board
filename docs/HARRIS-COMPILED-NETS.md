@@ -51,7 +51,7 @@ scheduling, and whole-kernel execution under the [performance plan](WIRED-X86-PE
 
 ## Later compiled wired DOS acceptance
 
-Commit [`90754a4e07dea8ea9b5937ddad44232c9f91db46`](https://github.com/CrispStrobe/bw-board/commit/90754a4e07dea8ea9b5937ddad44232c9f91db46)
+Commit [`90754a4e07dea8ea9b5937ddad44232c9f91db46`](https://github.com/CrispStrobe/cw-board/commit/90754a4e07dea8ea9b5937ddad44232c9f91db46)
 preserves the accepted report produced from execution revision
 `03946c7fa6574848e35659941b3f6f19fd2adaa5`. With compiled connectivity,
 memory scheduling on and bus tracing off, the wired Harris board reached the

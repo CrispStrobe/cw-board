@@ -1,10 +1,10 @@
 # Owned DOS/32A LE client: keyboard challenge and checked file response
 
-The [hosted four-case gate](https://github.com/CrispStrobe/bw-board/actions/runs/38849884458)
+The [hosted four-case gate](https://github.com/CrispStrobe/cw-board/actions/runs/38849884458)
 passed at source `c65edcb2cbbd45f19d1150e2461877f130ff1847`, tree
 `2403aaf43218e7843995fd1184529cfc8c02d5c3`, in
-[job 116808531533](https://github.com/CrispStrobe/bw-board/actions/runs/38849884458/job/116808531533).
-The [original artifact](https://api.github.com/repos/CrispStrobe/bw-board/actions/artifacts/12025225433)
+[job 116808531533](https://github.com/CrispStrobe/cw-board/actions/runs/38849884458/job/116808531533).
+The [original artifact](https://api.github.com/repos/CrispStrobe/cw-board/actions/artifacts/12025225433)
 is a 91,159-byte ZIP, SHA-256
 `dc790a2146928046616530203ebf7b3a5674bed9e541dcf1fc7974bef353408e`.
 Original-only review and the standalone reader accept all 43 original roles,

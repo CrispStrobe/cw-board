@@ -15,9 +15,9 @@ test('independently reviewed authored bootstrap and ZIP goldens, no guest execut
   assert.deepEqual([...image.subarray(0x5a, 0x5e)], [0xfa, 0xeb, 0xfe, 0x90]);
   assert.deepEqual([...image.subarray(510)], [0x55, 0xaa]);
   assert.ok(image.subarray(197, 510).every(byte => byte === 0));
-  assert.equal(fixture.good.length, 2014); assert.equal(fixture.bad.length, 2020);
-  assert.equal(sha256(fixture.good), 'a3511f8daae0e5803ae050974e4a62ff75bf852ccff2681855f5bf1bfd7bdcc4');
-  assert.equal(sha256(fixture.bad), 'e783114b8d4874041e28db5603d309b53c2066a6961a1c0b1af86aa5869d7182');
+  assert.equal(fixture.good.length, 17672); assert.equal(fixture.bad.length, 17678);
+  assert.equal(sha256(fixture.good), 'db4c63499bf58e2133b18ab0236d0564265332b4232f354ee52e4552f33dbf74');
+  assert.equal(sha256(fixture.bad), '58606a8146e185926935a751c455d6a6d2f23c45c3c2c165ab28ddb6e438debf');
   assert.equal(CONFIG.length, 88); assert.equal(crc32(Buffer.from(CONFIG)), 0xa102216f);
   assert.equal(BIOS.bytes, 65536); assert.equal(VGA.bytes, 38400);
   assert.equal('a'.charCodeAt(0) ^ 0x5a, 0x3b); assert.equal('b'.charCodeAt(0) ^ 0x5a, 0x38);

@@ -19,7 +19,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/CrispStrobe/bw-board.git",
+    "url": "git+https://github.com/CrispStrobe/cw-board.git",
     "directory": "packages/pc-emulator"
   }
 }

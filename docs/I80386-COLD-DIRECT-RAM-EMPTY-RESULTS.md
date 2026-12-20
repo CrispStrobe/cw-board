@@ -1,9 +1,9 @@
 # Cold direct-RAM empty-journal correctness result
 
-Updated 2026-10-07. [Actual run 37623392361](https://github.com/CrispStrobe/bw-board/actions/runs/37623392361)
+Updated 2026-10-07. [Actual run 37623392361](https://github.com/CrispStrobe/cw-board/actions/runs/37623392361)
 passes the changed-provider cold workload at harness source
 `74ed000b13800725c9f33baa1213ebaf84d3ded6` in
-[PR427](https://github.com/CrispStrobe/bw-board/pull/427).
+[PR427](https://github.com/CrispStrobe/cw-board/pull/427).
 The unchanged qualified addon source is
 `acdb5dcef438c0ac7bc3c7794d43af4371d6e0d1`.
 **Correctness passed.** The separate [paired timing result](I80386-COLD-DIRECT-RAM-EMPTY-PAIRED-RESULTS.md) passes semantics but fails native adoption. Ordinary JS remains default.
@@ -29,7 +29,7 @@ CPU, owner, provider and board close with no pending effect.
 
 ## Evidence and boundary
 
-[Artifact 11483318041](https://api.github.com/repos/CrispStrobe/bw-board/actions/artifacts/11483318041)
+[Artifact 11483318041](https://api.github.com/repos/CrispStrobe/cw-board/actions/artifacts/11483318041)
 has 44 members, ZIP 4,314,643 bytes, SHA256
 `260ed36433b3c5e02461cae3b1d6fcd05fd49e9b191bdf8093014a3a9b304b0f`.
 The source manifest binds ten harness and 77 qualified runtime/media roles;

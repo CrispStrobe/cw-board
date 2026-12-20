@@ -403,6 +403,41 @@ const ESP32_S040_TERMINALS = [
   'gnd', 'gnd2', 'gpio40', 'gpio44', 'gpio2', 'gpio43', 'gpio1', '5v',
 ];
 
+// STM32F103C8T6 Blue Pill development board: the complete 2x20 header pinout
+// (all PA/PB GPIOs and the bonded PC13-PC15), plus the USB 5 V pad, the 3V3
+// regulator output, grounds, battery backup, reset, and BOOT0/BOOT1 straps.
+// GPIO spellings are lower-case like the STM32F030 bare-chip model; the
+// LabWired bridge matches header names case-insensitively.
+const STM32F103_TERMINALS = [
+  'pa0', 'pa1', 'pa2', 'pa3', 'pa4', 'pa5', 'pa6', 'pa7',
+  'pa8', 'pa9', 'pa10', 'pa11', 'pa12', 'pa13', 'pa14', 'pa15',
+  'pb0', 'pb1', 'pb2', 'pb3', 'pb4', 'pb5', 'pb6', 'pb7',
+  'pb8', 'pb9', 'pb10', 'pb11', 'pb12', 'pb13', 'pb14', 'pb15',
+  'pc13', 'pc14', 'pc15',
+  '5v', '3v3', 'gnd', 'gnd2', 'vbat', 'nrst', 'boot0', 'boot1',
+];
+const STM32F103_ROLES = { vbat: 'ref', nrst: 'ref', boot0: 'ref', boot1: 'ref' };
+
+// ESP32-DevKitC (ESP32-WROOM-32) and ESP32-C3-DevKitC-02 header GPIOs,
+// matching ESP32_DEVKIT_LABWIRED_PINS / the ESP32-C3 runtime's pad names.
+const ESP32_DEVKIT_TERMINALS = [
+  'gpio0', 'gpio1', 'gpio2', 'gpio3', 'gpio4', 'gpio5',
+  'gpio12', 'gpio13', 'gpio14', 'gpio15', 'gpio16', 'gpio17',
+  'gpio18', 'gpio19', 'gpio21', 'gpio22', 'gpio23',
+  'gpio25', 'gpio26', 'gpio27',
+  'gpio32', 'gpio33', 'gpio34', 'gpio35', 'gpio36', 'gpio39',
+  '3v3', '5v', 'gnd', 'gnd2', 'en', 'vin',
+];
+const ESP32_DEVKIT_ROLES = { en: 'ref' };
+
+const ESP32C3_DEVKIT_TERMINALS = [
+  'gpio0', 'gpio1', 'gpio2', 'gpio3', 'gpio4', 'gpio5',
+  'gpio6', 'gpio7', 'gpio8', 'gpio9', 'gpio10',
+  'gpio18', 'gpio19', 'gpio20', 'gpio21',
+  '3v3', '5v', 'gnd', 'gnd2', 'en', 'vin',
+];
+const ESP32C3_DEVKIT_ROLES = { en: 'ref' };
+
 /**
  * Register board-kind device models.
  */
@@ -425,4 +460,13 @@ export function registerBoardKinds() {
   registerDevice('attiny85', bareChipModel(ATTINY85_TERMINALS, 5.0));
   registerDevice('stc15_mcu', bareChipModel(STC15_TERMINALS, 5.0));
   registerDevice('stm32f030', bareChipModel(STM32F030_TERMINALS, 3.3));
+  registerDevice('stm32f103', boardModel(STM32F103_TERMINALS, 3.3, STM32F103_ROLES));
+  registerDevice('blue_pill', boardModel(STM32F103_TERMINALS, 3.3, STM32F103_ROLES));
+  registerDevice('bluepill', boardModel(STM32F103_TERMINALS, 3.3, STM32F103_ROLES));
+  registerDevice('esp32_devkit', boardModel(ESP32_DEVKIT_TERMINALS, 3.3, ESP32_DEVKIT_ROLES));
+  registerDevice('esp32_devkitc', boardModel(ESP32_DEVKIT_TERMINALS, 3.3, ESP32_DEVKIT_ROLES));
+  registerDevice('esp32', boardModel(ESP32_DEVKIT_TERMINALS, 3.3, ESP32_DEVKIT_ROLES));
+  registerDevice('esp32c3_devkit', boardModel(ESP32C3_DEVKIT_TERMINALS, 3.3, ESP32C3_DEVKIT_ROLES));
+  registerDevice('esp32c3_devkitc', boardModel(ESP32C3_DEVKIT_TERMINALS, 3.3, ESP32C3_DEVKIT_ROLES));
+  registerDevice('esp32c3', boardModel(ESP32C3_DEVKIT_TERMINALS, 3.3, ESP32C3_DEVKIT_ROLES));
 }

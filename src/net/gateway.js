@@ -8,7 +8,7 @@
  * opens the real connection through a TRANSPORT and carries bytes between
  * the two. To the guest, this end answers as the far address.
  *
- * WHAT IT IS NOT. It opens nothing by itself. bw-board contains no socket
+ * WHAT IT IS NOT. It opens nothing by itself. cw-board contains no socket
  * code: the embedding application hands in the transport, and with none, or
  * with the setting off, every attempt is refused. Connections go outwards
  * only; nothing outside can open one into the LAN.

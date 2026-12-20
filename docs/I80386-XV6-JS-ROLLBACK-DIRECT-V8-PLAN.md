@@ -1,9 +1,9 @@
 # Direct V8 rollback-allocation diagnostic: next source contract
 
 This is an implementation plan, not a qualified profiler result. The first
-[hosted support attempt](https://github.com/CrispStrobe/bw-board/actions/runs/37888206087)
+[hosted support attempt](https://github.com/CrispStrobe/cw-board/actions/runs/37888206087)
 stopped before xv6 execution after recording 3,328 dead targets out of 4,096
-and both minor and major collections. The [follow-up attempt](https://github.com/CrispStrobe/bw-board/actions/runs/37893388067)
+and both minor and major collections. The [follow-up attempt](https://github.com/CrispStrobe/cw-board/actions/runs/37893388067)
 also stopped before xv6: none of its 64 targets became unreachable after six
 recorded minor collections. Preserve both original failures and their exact
 source heads. Do not turn either into evidence about xv6 allocation cost.
@@ -62,7 +62,7 @@ the first hosted run. Persist bounded raw pre/post profiles and primitive GC
 facts on refusal as well as success, preserving the first failure.
 
 Keep the qualified workload gate from
-[`scripts/xv6-js-rollback-profile/`](https://github.com/CrispStrobe/bw-board/tree/f2971d8ae7bd67a30f13baa45b63956790d9b975/scripts/xv6-js-rollback-profile):
+[`scripts/xv6-js-rollback-profile/`](https://github.com/CrispStrobe/cw-board/tree/f2971d8ae7bd67a30f13baa45b63956790d9b975/scripts/xv6-js-rollback-profile):
 one fresh unprofiled reference plus two fresh sampled children using the same
 pinned free MIT xv6 image, ordinary JavaScript CPU and exact reversible probe
 loop. Require the same complete reported CPU, RAM/disk hashes, serial/input,
@@ -89,7 +89,7 @@ change the support rule after seeing the result.
 
 ## First source checkpoint published; hosted authority still pending
 
-[Draft PR471](https://github.com/CrispStrobe/bw-board/pull/471) at
+[Draft PR471](https://github.com/CrispStrobe/cw-board/pull/471) at
 `ff2b916e1899d6042f9b1a3e2701ea1ec4f708d7` publishes eight files under
 `scripts/xv6-js-rollback-direct-v8/`, stacked on the frozen support source.
 The addon, four-case fixture, bounded build recipe and pure admission controls
@@ -114,7 +114,7 @@ actuals; do not relabel them as the direct sampler.
 
 ## Report-only preflight source checkpoint
 
-[Draft PR473](https://github.com/CrispStrobe/bw-board/pull/473) at
+[Draft PR473](https://github.com/CrispStrobe/cw-board/pull/473) at
 `869c3c72cb40b66c135621f297eb66638166b69d`, stacked on PR471, publishes
 the six-path hosted authority-preflight slice. Root and a separate Sol reviewer
 checked exact source, syntax and synthetic controls. The [first original hosted preflight](receipts/2026-10-09-direct-v8-preflight/README.md)
@@ -145,14 +145,14 @@ from this partial receipt.
 
 ## Data-only header census source checkpoint
 
-[Draft PR475](https://github.com/CrispStrobe/bw-board/pull/475), exact
+[Draft PR475](https://github.com/CrispStrobe/cw-board/pull/475), exact
 `90c4de590325f59c8d164cefc37fa036740f189a`, publishes six added census paths
 stacked on PR473. All 14 inherited roles remain unchanged; source admission
 binds 20 Git roles. Root and a separate Sol reader checked source, syntax and
 pure controls, including a reproduced escaped-name report-limit failure and
 its retained-partial-record fix. All ten enabled exact-head checks passed,
 with only the two declared `vectors-full` skips. The label was applied once;
-[original census run37911209291](https://github.com/CrispStrobe/bw-board/actions/runs/37911209291)
+[original census run37911209291](https://github.com/CrispStrobe/cw-board/actions/runs/37911209291)
 completed successfully. The [original data-only result](receipts/2026-10-09-direct-v8-header-census/README.md)
 identifies the aggregate limit as the first frozen refusal: member index 1,916
 raises the regular total to 32,019,993 bytes. Complete reported coverage is
@@ -172,12 +172,12 @@ raw archive/member bytes, so coverage and member hashes remain source-bound
 observations. This resolves the original preflight's ambiguous refusal without
 qualifying revised admission or any native execution.
 
-[Draft PR477](https://github.com/CrispStrobe/bw-board/pull/477), reviewed head
+[Draft PR477](https://github.com/CrispStrobe/cw-board/pull/477), reviewed head
 `61fa4800434301843a648f9ad851067366b5525e`, publishes a separately named
 **64 MiB authority preflight** with eight changed paths and 26 source roles.
 Source and pure synthetic controls passed root and independent review. All
 ten enabled exact-head checks passed, with only two declared optional skips,
-before the single [report-only run37919948310](https://github.com/CrispStrobe/bw-board/actions/runs/37919948310)
+before the single [report-only run37919948310](https://github.com/CrispStrobe/cw-board/actions/runs/37919948310)
 was launched. The [independently audited original failure](receipts/2026-10-09-direct-v8-64m-preflight-failure/README.md)
 admitted the reported header map and Node versions, then refused the silent
 `cc1plus --version` probe. Complete tool authority remains unqualified. The [official release
@@ -209,7 +209,7 @@ sampling; no allocation hotspot or speedup is established by the census.
 
 ## Separate tool census source checkpoint
 
-[Draft PR479](https://github.com/CrispStrobe/bw-board/pull/479), source
+[Draft PR479](https://github.com/CrispStrobe/cw-board/pull/479), source
 `8ffca01b8ca675fcd2a3980ffd0697665b080771`, publishes eight new paths
 under `scripts/xv6-js-rollback-direct-v8-tool-census/` and its dedicated
 workflow, stacked on frozen PR477. Root and independent review passed the
@@ -229,7 +229,7 @@ census claims the final source recheck. Reports retain the 1 MiB per-file /
 2 MiB total closed inventory bounds.
 
 All ten enabled exact-head checks passed, with only the two declared optional
-skips, before the single [report-only run37945340430](https://github.com/CrispStrobe/bw-board/actions/runs/37945340430)
+skips, before the single [report-only run37945340430](https://github.com/CrispStrobe/cw-board/actions/runs/37945340430)
 was launched. Its [independently audited original failure](receipts/2026-10-09-direct-v8-tool-census-failure/README.md)
 retains cc1plus identity with explicit unavailable version, then refuses
 collect2 split stdout/stderr. Independent as/ld roles and final rechecks
@@ -241,7 +241,7 @@ allocation costs or a speedup from these report-only observations.
 
 ## Separate full tool roster source checkpoint
 
-[Draft PR482](https://github.com/CrispStrobe/bw-board/pull/482), reviewed source
+[Draft PR482](https://github.com/CrispStrobe/cw-board/pull/482), reviewed source
 `174767b449b1be4b3e76f41c6e44ffd46ba2edfd`, adds eight new paths under
 `scripts/xv6-js-rollback-direct-v8-tool-roster/` and its dedicated workflow,
 stacked on frozen PR479. Root and independent source/syntax review and three
@@ -269,7 +269,7 @@ a completed report-only observation, not a build or profiler qualification.
 
 ## Separate pinned first-build source
 
-[Draft PR484](https://github.com/CrispStrobe/bw-board/pull/484), reviewed source
+[Draft PR484](https://github.com/CrispStrobe/cw-board/pull/484), reviewed source
 `77fd5fbbc132d48622eb0790c0b2d66a6e66a5a4`, adds nine new paths under
 `scripts/xv6-js-rollback-direct-v8-first-build/` and its dedicated workflow,
 stacked on frozen PR482. Root and independent authority/source/syntax/workflow/
@@ -304,7 +304,7 @@ failure; a separately reviewed correction needs a fresh pinned build before
 the next support profile. Do not credit compiler-subprocess delegation or
 profiler behavior from matching tool identities alone.
 
-The separate [draft PR485 profiler-header correction](https://github.com/CrispStrobe/bw-board/pull/485),
+The separate [draft PR485 profiler-header correction](https://github.com/CrispStrobe/cw-board/pull/485),
 reviewed source `b8ce3eb36d6022eb82415c80fdbcf9b37e23284f`, adds nine new
 paths and admits 60 source roles, with all 51 inherited roles unchanged.
 Its derived addon adds only `#include <v8-profiler.h>`; both source admission
@@ -318,7 +318,7 @@ length limit; native and runner bytes remain unchanged. Root and independent
 review passed for the one-shot launch guard and the prospective original-result
 reader, including CPU-free refusal controls. All ten enabled exact-head checks
 passed, with only the two declared optional `vectors-full` skips. The guarded
-label was applied once; [corrected unloaded-build run37979252708](https://github.com/CrispStrobe/bw-board/actions/runs/37979252708)
+label was applied once; [corrected unloaded-build run37979252708](https://github.com/CrispStrobe/cw-board/actions/runs/37979252708)
 completed successfully. The [original unloaded-build receipt](receipts/2026-10-09-direct-v8-profiler-header-build/README.md)
 passes coordinator and independent audit: complete exit-zero compile, empty
 streams, matching five post-tool identities and final source recheck. It reports
@@ -338,7 +338,7 @@ before attempting the unchanged three-child xv6 comparison. Even a passing
 support control does not measure allocation CPU share or establish a speedup.
 
 
-The separate [draft PR488 corrected support source](https://github.com/CrispStrobe/bw-board/pull/488)
+The separate [draft PR488 corrected support source](https://github.com/CrispStrobe/cw-board/pull/488)
 is published at reviewed `ff8038de317569de3df8e7f6743a901a1f530c97`:
 ten new paths and seventy admitted roles, with all sixty inherited roles
 unchanged. Coordinator and independent source review and four CPU-free Python
@@ -366,9 +366,9 @@ separately named fixture with a dedicated target allocation site, preserving
 all lifetime, raw-identity and four-case requirements. Do not exclude the
 observed survivor after the fact or rerun/relabel the original.
 
-The separately named [draft PR491 target-site support profile](https://github.com/CrispStrobe/bw-board/pull/491)
+The separately named [draft PR491 target-site support profile](https://github.com/CrispStrobe/cw-board/pull/491)
 is published at `989bdf5ffdcb155aef27e426ce0af91aaaff7082`: ten new files,
-84 Git roles with 74 held unchanged. It selects the [PR489 fixture](https://github.com/CrispStrobe/bw-board/pull/489)
+84 Git roles with 74 held unchanged. It selects the [PR489 fixture](https://github.com/CrispStrobe/cw-board/pull/489)
 through exact source admission, preserves the pinned same-run Node/addon and
 pre-child/final leases, independently grades the four ordered raw cases, and
 retains first failures in a closed binary-free inventory. Coordinator and
@@ -386,7 +386,7 @@ The single [PR491 original38120597738](receipts/2026-10-11-target-site-support-f
 
 ## Zero-prior-GC fixture source checkpoint
 
-[Draft PR493](https://github.com/CrispStrobe/bw-board/pull/493), source
+[Draft PR493](https://github.com/CrispStrobe/cw-board/pull/493), source
 `79f1f13b6037265785e18342ca06b04eec2ab475`, adds exactly six new paths
 on frozen PR491. The new fixture admits exactly `--expose-gc`, records one
 full-GC invocation before arming, and requires zero observed collections
@@ -407,14 +407,14 @@ prior failure, application hotspots or performance from these source changes.
 
 ## Nursery support runner source checkpoint
 
-[Draft PR495](https://github.com/CrispStrobe/bw-board/pull/495), source
+[Draft PR495](https://github.com/CrispStrobe/cw-board/pull/495), source
 `52f418a9b82e8355a12de053e3498adcc0bc00c1`, adds ten paths on frozen
 PR493: nine namespace files and one dedicated workflow. Its
-[source contract](https://github.com/CrispStrobe/bw-board/blob/52f418a9b82e8355a12de053e3498adcc0bc00c1/scripts/xv6-js-rollback-direct-v8-nursery-support/README.md)
+[source contract](https://github.com/CrispStrobe/cw-board/blob/52f418a9b82e8355a12de053e3498adcc0bc00c1/scripts/xv6-js-rollback-direct-v8-nursery-support/README.md)
 holds 90 prior source roles unchanged, for 100 total admitted roles. Coordinator
 and independent core/workflow static reviews pass; four Python synthetic
 control suites pass. No local Node, native compilation, fixture GC or guest
-execution occurred. The [first hosted mock original38146147828](receipts/2026-10-11-nursery-support-mock-first-failure/README.md) failed a redundant Git transfer before any source receipt or controls. The workflow-only correction `21eef8f700132f2df90564fbf3661467a2275b64` replaces it with explicit local base/ancestor admission. The [sole corrected hosted mock original38147244263](receipts/2026-10-11-nursery-support-corrected-mock/README.md) and both original-byte audits now pass its finite synthetic controls; all eleven enabled exact-head source checks pass, with three declared skips (the two optional vectors and the label-only actual job). The first successful label application is now verified; its separately bounded [original38151633427](https://github.com/CrispStrobe/bw-board/actions/runs/38151633427) has completed with official failure before compilation or support cases; its preserved result is recorded below.
+execution occurred. The [first hosted mock original38146147828](receipts/2026-10-11-nursery-support-mock-first-failure/README.md) failed a redundant Git transfer before any source receipt or controls. The workflow-only correction `21eef8f700132f2df90564fbf3661467a2275b64` replaces it with explicit local base/ancestor admission. The [sole corrected hosted mock original38147244263](receipts/2026-10-11-nursery-support-corrected-mock/README.md) and both original-byte audits now pass its finite synthetic controls; all eleven enabled exact-head source checks pass, with three declared skips (the two optional vectors and the label-only actual job). The first successful label application is now verified; its separately bounded [original38151633427](https://github.com/CrispStrobe/cw-board/actions/runs/38151633427) has completed with official failure before compilation or support cases; its preserved result is recorded below.
 
 The runner preserves pinned Node20.20.2, headers, compiler/tool authority and
 one same-run build. It seals admission/case/policy and executable/addon bytes
@@ -444,7 +444,7 @@ workflow launched from that command. The failed reservation stays consumed.
 A separately reviewed, single-use recovery created a new reservation after the
 label existed, rechecked all 100 source roles and fresh complete official
 metadata, and verified the first successful application. Its single
-[original38151633427](https://github.com/CrispStrobe/bw-board/actions/runs/38151633427)
+[original38151633427](https://github.com/CrispStrobe/cw-board/actions/runs/38151633427)
 completed at exact source `21eef8f700132f2df90564fbf3661467a2275b64` with a pre-build staging failure.
 Do not rerun or relabel it. Both retained-original audits now pass the failure boundary. No fixture support or performance
 result exists yet. Even a later finite support pass would not establish object
@@ -472,7 +472,7 @@ The prior original stays failed and must not be rerun or relabeled. No sampler
 support, hotspot, guest or speed result exists.
 
 
-The scoped staging correction is published in [draft PR499](https://github.com/CrispStrobe/bw-board/pull/499),
+The scoped staging correction is published in [draft PR499](https://github.com/CrispStrobe/cw-board/pull/499),
 exact `3a0e595c7b813a753fd79c436bfafe2c20cea690`, stacked on frozen PR495.
 Only the runner, manufactured controls and workflow change. Coordinator and
 independent static reviews pass; all four Python control suites pass without
@@ -482,7 +482,7 @@ ceiling is 98,932,736 bytes; the temporary soft ceiling equals the admitted
 16 MiB. Failure refuses compilation/children while allowing bounded diagnostics.
 
 The workflow uses the distinct `xv6-js-v8-nursery-support-staging-correction`
-label. Its [automatic mock38154220002](https://github.com/CrispStrobe/bw-board/actions/runs/38154220002)
+label. Its [automatic mock38154220002](https://github.com/CrispStrobe/cw-board/actions/runs/38154220002)
 passed its controls; [coordinator and independent original-byte audits](receipts/2026-10-11-nursery-staging-corrected-mock/README.md)
 verify its seven-member inventory and all 100 source bindings. Enabled source
 checks are still pending; actual support is skipped and no label has been applied. The separately frozen prospective reader passed coordinator
@@ -532,7 +532,7 @@ membership references from the admitted run's immutable source/proof identity.
 
 Two distinct authenticated, complete captures then passed the reviewed one-shot
 guard. Its exclusive ticket was consumed before applying the opt-in label once.
-[Actual run38158179633](https://github.com/CrispStrobe/bw-board/actions/runs/38158179633)
+[Actual run38158179633](https://github.com/CrispStrobe/cw-board/actions/runs/38158179633)
 completed successfully on attempt1 at the same exact head; mock controls
 skipped. Its [sole original artifact and both independent audits](receipts/2026-10-11-nursery-staging-actual-support/README.md)
 qualify `FOUR_CASE_NURSERY_SUPPORT_ONLY`. Minor baseline53->0 and enabled53->53,

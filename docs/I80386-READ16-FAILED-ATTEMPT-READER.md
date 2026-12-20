@@ -1,7 +1,7 @@
 # Ordered 16-bit read: retain a failed paired attempt
 
 Status: source and retained-failed-attempt closeout **DONE**.
-[PR #705](https://github.com/CrispStrobe/bw-board/pull/705) qualified and merged
+[PR #705](https://github.com/CrispStrobe/cw-board/pull/705) qualified and merged
 the exact sixteen-row official step roster, including four checkout actions
 and four generated post-checkout steps. A separately admitted offline readback
 accepted only `failed-attempt-only`; independent review bound that report to
@@ -11,7 +11,7 @@ remains unadopted. The CPU arm, spent event, historical reader, thresholds and
 original bytes are unchanged.
 
 The historical paired source is
-[`55917c48`](https://github.com/CrispStrobe/bw-board/commit/55917c48dffe0c7c743388024481ef0a47a7c76c),
+[`55917c48`](https://github.com/CrispStrobe/cw-board/commit/55917c48dffe0c7c743388024481ef0a47a7c76c),
 which is not the mainline CPU source. Its selected reader is a byte-only,
 producer-free Python module at `scripts/i80386-read16-paired/reader.py` in
 that historical Git commit; that path is absent from current main. It imports

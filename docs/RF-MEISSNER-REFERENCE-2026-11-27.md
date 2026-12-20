@@ -2,7 +2,7 @@
 
 sb3-creator's `lab-meissner-squegg` asserts that the authored Meissner
 transmitter, with its 1 µF emitter bypass switched in, **squegs**: RF below
-10 mV between bursts, an earphone tone of 820 ± 250 Hz. On bw-board the
+10 mV between bursts, an earphone tone of 820 ± 250 Hz. On cw-board the
 answer has depended on numerics: steady at the default step and the
 scenario's advance schedule, bursting at ~2.7–2.8 kHz with any outer-step
 cap or with 20 µs advances from power-on, ~2.15 kHz with the stale-history
@@ -15,7 +15,7 @@ This one does not use the envelope at all.
 ## The reference
 
 `test/golden/run_ngspice_meissner.py` integrates the **carrier itself**
-(~800 kHz) in ngspice 47, with the values bw-board resolves for the bench
+(~800 kHz) in ngspice 47, with the values cw-board resolves for the bench
 (each source line is named in the script: ferrite windings and Q, tuning
 capacitors, link coefficient, pot and switches, Q_DEFAULT transistor with the
 RF view's Cjc/fT, 1N34A, crystal earphone). Summary:
@@ -53,7 +53,7 @@ The emitter bypass hardly takes part: the emitter sits at 0.05 V with the
 1 µF in or out; the self-bias forms at the base node (Cb 4.7 nF behind
 710 kΩ).
 
-## What bw-board does wrong
+## What cw-board does wrong
 
 On `b47e7e09`, the same entry, traced every 0.5 µs: at the start of a burst
 the base node falls from 0.748 V to −0.216 V within 30 µs (SPICE: 0.15 V
@@ -161,7 +161,7 @@ scenario's "> 0.5 V detector swing" would fail physically there too.
 
 sb3-creator #255/#258 redesigned the bench (`couplingRatio` 0.2, receiver
 0.22 m away) so that it squegs in its own full-carrier reference (bursts at
-~1057 Hz, 12.5–12.9 V peaks, detector 0.13–0.69 V). On bw-board 818e0263 its
+~1057 Hz, 12.5–12.9 V peaks, detector 0.13–0.69 V). On cw-board 818e0263 its
 squeg scenario still stops with "radio front end error". Traced with the big
 bypass in, from power-on:
 
@@ -231,7 +231,7 @@ to the RF model.
 ## Live-clock reproduction
 
 The redesigned gallery circuit can also fail with the small bypass and the
-feedback switches in their default positions. On bw-board `7e7bd94d`, advancing
+feedback switches in their default positions. On cw-board `7e7bd94d`, advancing
 the powered circuit in 100 µs live quanta stopped the 59.7548 MHz band at
 0.3973 ms after it reached 19.5 kV in the model. The coarse settle-and-sample
 test above took a different trajectory. Both schedules need to pass to
