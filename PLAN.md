@@ -58,6 +58,12 @@ overlapping output enables on the same decoded port, and shows removing the
 input card changes the guest read. Verified in
 `test/eng-13-rc2014-cards.test.mjs`.
 
+**ENG-21** *(CLAIMED 2026-12-20 by OpenCode on `feat/eng-21-offline-ethernet`;
+landing only)* — Offline Ethernet fixture: expose extracted NE2000 cards on two
+8086 PCs over the existing LAN, run guest code exchanging a known frame and
+reply through the receive rings, prove a disconnected link prevents delivery,
+and name both devices in an overlapping port window. Runs entirely offline.
+
 **ENG-15** *(Implemented 2026-12-20 in `src/z80-machine.js`)* — timer, sound
 and storage cards on the Z80 port bus: exposes the existing Z8430 CTC
 interrupt vector, adds a standalone AY-3-8912 select/data port kind with
