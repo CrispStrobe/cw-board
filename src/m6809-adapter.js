@@ -13,6 +13,27 @@ export function createM6809Adapter(options = {}) {
         onSerial: options.onSerial,
     });
     if (!(machine instanceof M6809Trainer)) throw new TypeError('M6809 adapter requires an M6809Trainer');
+    const {onPortChange, onPortRead} = machine.hooks;
+    const publishPort = (name, port, value, ddr) => {
+        if (!adapter.board) return;
+        for (let bit = 0; bit < 8; bit++) {
+            const pin = name + '.P' + port.toUpperCase() + bit;
+            const output = !!(ddr & (1 << bit));
+            adapter.board.setPin(pin, output ? 'pushpull' : 'input', output && !!(value & (1 << bit)));
+        }
+    };
+    machine.hooks.onPortChange = (name, port, value, ddr) => {
+        onPortChange?.(name, port, value, ddr);
+        publishPort(name, port, value, ddr);
+    };
+    machine.hooks.onPortRead = (name, port, ddr) => {
+        onPortRead?.(name, port, ddr);
+        const chip = machine.chips[name];
+        if (!adapter.board || !chip?.setInput) return;
+        for (let bit = 0; bit < 8; bit++) {
+            if (!(ddr & (1 << bit))) chip.setInput(port, bit, adapter.board.readPin(name + '.P' + port.toUpperCase() + bit));
+        }
+    };
     const {start, end} = machine.config.regions.find((region) => region.kind === 'rom');
     const adapter = createClassicCpuAdapter({
         machine,

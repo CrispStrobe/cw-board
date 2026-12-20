@@ -38,7 +38,8 @@ const VECTORS = { trap: 0x0024, rst55: 0x002c, rst65: 0x0034, rst75: 0x003c };
 const PRIORITY = ['trap', 'rst75', 'rst65', 'rst55'];
 
 export class I8085Machine {
-  /** @param {{aleConnected?: boolean}} [opts] */
+  /** @param {{aleConnected?: boolean, onIoWrite?: (port: number, byte: number) => void,
+   *           onIoRead?: (port: number) => number|null}} [opts] */
   constructor(opts = {}) {
     this.mem = new Uint8Array(0x10000);
     this.ioInputs = new Uint8Array(0x100);
@@ -46,6 +47,7 @@ export class I8085Machine {
     this.bus = { ad: 0, aHigh: 0, ale: false, rdB: false, wrB: false, iom: false };
     this.latch = new Latch373();
     this.aleConnected = opts.aleConnected !== false;
+    this.hooks = {onIoRead: opts.onIoRead, onIoWrite: opts.onIoWrite};
     this.memWrites = [];
     this.ioWrites = [];
     this.busTrace = [];
@@ -113,7 +115,13 @@ export class I8085Machine {
 
   /** The trainer's port bank is shared by the synchronous and wired buses. */
   accessPort(rw, address, data) {
-    if (rw === 'w') this.ioOutputs[address] = data;
+    if (rw === 'w') {
+      this.ioOutputs[address] = data;
+      this.hooks.onIoWrite?.(address, data);
+    } else {
+      const sampled = this.hooks.onIoRead?.(address);
+      if (sampled !== undefined && sampled !== null) this.ioInputs[address] = sampled & 0xff;
+    }
     return this.ioInputs[address];
   }
 
