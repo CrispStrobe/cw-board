@@ -796,6 +796,7 @@ export class I8086Machine {
             if (c.kind === 'ppi') {
                 chip = new I8255({
                     onPortChange: (port, value, out) => this._portChange(c.name, port, value, out),
+                    onPortRead: (port) => this.hooks.onPpiRead?.(c.name, port),
                 });
                 if (c.inputs) {
                     for (const p of ['a', 'b', 'c']) {
