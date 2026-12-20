@@ -54,19 +54,46 @@ export function createI8086Adapter(opts = {}) {
 
     if (opts.rom) machine.loadRom(opts.rom, opts.romAt);
 
-    /** Board → PPI, for every pin the chip is NOT driving. */
+    /** Does the drawn board carry this terminal on this chip? */
+    function boardTerminal(partId, terminal) {
+        const part = board?.partMap?.get(partId)
+            ?? board?.parts?.find((p) => p.id === partId);
+        return !!part && part.terminals?.some((t) => String(t).toLowerCase() === terminal);
+    }
+
+    /** Board → PPI / ADC / DAC reference, for every pin the chip does not drive. */
     function syncInputs() {
         if (!board || !board.readPin) return;
         for (const c of config.chips) {
-            if (c.kind !== 'ppi') continue;
-            const ppi = machine.chips[c.name];
-            if (!ppi) continue;
-            for (const [port, out] of [['a', ppi.dirA], ['b', ppi.dirB], ['c', ppi.dirC]]) {
-                for (let bit = 0; bit < 8; bit++) {
-                    if (out & (1 << bit)) continue;   // driven by the chip
-                    const pin = `${c.name}.P${port.toUpperCase()}${bit}`;
-                    if (ps2Pins.has(pin)) continue;   // a PS/2 bridge owns this input
-                    ppi.setInput(port, bit, board.readPin(pin));
+            if (c.kind === 'ppi') {
+                const ppi = machine.chips[c.name];
+                if (!ppi) continue;
+                for (const [port, out] of [['a', ppi.dirA], ['b', ppi.dirB], ['c', ppi.dirC]]) {
+                    for (let bit = 0; bit < 8; bit++) {
+                        if (out & (1 << bit)) continue;   // driven by the chip
+                        const pin = `${c.name}.P${port.toUpperCase()}${bit}`;
+                        if (ps2Pins.has(pin)) continue;   // a PS/2 bridge owns this input
+                        ppi.setInput(port, bit, board.readPin(pin));
+                    }
+                }
+            } else if (c.kind === 'adc0809' && typeof board.readAnalog === 'function') {
+                const adc = machine.chips[c.name];
+                if (!adc) continue;
+                // Each analogue input is a solved node voltage, and the
+                // reference is the solved difference between REF+ and REF−.
+                for (let n = 0; n < 8; n++) {
+                    const pin = `in${n}`;
+                    if (boardTerminal(c.name, pin)) adc.setChannel(n, board.readAnalog(`${c.name}.${pin}`));
+                }
+                if (boardTerminal(c.name, 'vrefp')) {
+                    const hi = board.readAnalog(`${c.name}.vrefp`);
+                    const lo = boardTerminal(c.name, 'vrefm') ? board.readAnalog(`${c.name}.vrefm`) : 0;
+                    adc.vref = hi - lo;
+                }
+            } else if (c.kind === 'dac0832' && typeof board.readAnalog === 'function') {
+                const dac = machine.chips[c.name];
+                if (dac && boardTerminal(c.name, 'vref')) {
+                    dac.vref = board.readAnalog(`${c.name}.vref`);
                 }
             }
         }

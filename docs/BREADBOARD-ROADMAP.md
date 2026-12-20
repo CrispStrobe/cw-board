@@ -235,24 +235,39 @@ complete.
 
 ## BB-PC · Wired x86
 
-- [ ] **ENG-19 · P2 · 8088 control card.** Extend the existing Tier A fixture with
+- [x] **ENG-19 · P2 · 8088 control card.** Extend the existing Tier A fixture with
   extracted 8255, PIT and PIC paths.
   **Done when** a guest reads switches, toggles LEDs from a timer ISR, acknowledges the
   PIC and resumes, while masking or cutting IRQ suppresses toggles. Record logical I/O and
-  ALE-latched bus timing independently.
+  ALE-latched bus timing independently. Implemented in
+  `test/eng-19-8088-control-card.test.mjs`: extracts the decoded PPI/PIT/PIC windows and
+  PIT OUT0 -> PIC IR0 wire, runs an assembled guest reading PPI switches, servicing a
+  timer ISR that toggles an LED, acknowledges with EOI and resumes, suppresses toggles
+  when IRQ0 is masked or the wire is cut, and compares the logical I/O hook with the
+  independent 8088 bus trace.
 
-- [ ] **ENG-20 · P2 · Sampling card.** After ENG-01, connect the existing ADC0809 and
+- [x] **ENG-20 · P2 · Sampling card.** After ENG-01, connect the existing ADC0809 and
   DAC0832 register models to drawn selects and solved board voltages.
   **Done when** two channels produce distinct codes, end-of-conversion changes at the
   modeled deadline, staged DAC data waits for transfer and an analogue loopback matches
   the stated quantization tolerance. Disconnect the reference or transfer line as
-  controls.
+  controls. Implemented in `test/eng-20-sampling-card.test.mjs` with
+  `src/i8086-extract.js` selecting drawn ADC0809/DAC0832 cards (including the XFER
+  connection), `src/i8086-adapter.js` feeding solved board channel/reference voltages,
+  and `src/devices/retro-dips.js` pin surfaces for the two converters. BoardImpl
+  solves the divider/reference/loopback nets; a cut reference collapses the two
+  codes and a cut XFER line leaves staged DAC data waiting.
 
-- [ ] **ENG-21 · P2 · Offline Ethernet.** After ENG-03, expose an extracted NE2000 card on
+- [x] **ENG-21 · P2 · Offline Ethernet.** After ENG-03, expose an extracted NE2000 card on
   each of two PCs using the existing [LAN](../src/net/lan.js).
   **Done when** guest code exchanges a known frame and reply through the receive rings, a
   disconnected link prevents delivery and an overlapping port window names both devices.
-  Run entirely offline.
+  Run entirely offline. Implemented in `test/eng-21-offline-ethernet.test.mjs`:
+  `src/i8086-extract.js` selects a drawn 74HC138-decoded NE2000 at 0320h-033Fh with
+  A0-A4 checks, two extracted PCs join `Lan` and run assembled guests that initialise the
+  card, send a known frame, consume the receive ring via remote DMA and reply, a
+  detached card receives nothing, and a duplicated select reports both eth0 and eth1 at
+  port 0320h.
 
 - [ ] **ENG-22 · Parallel · 386DX.** Continue
   [W386-08–12](https://github.com/CrispStrobe/crispwright/blob/main/docs/TARGET-EMULATOR-PERFORMANCE.md#wired-386dx-breadboard).
@@ -270,23 +285,36 @@ complete.
   MC6850 echo and debug stepping work, and a wrong lane or odd word access yields the
   expected fault or missing byte.
 
-- [ ] **ENG-24 · P2 · CDP1802 ELF.** Model LOAD, RUN, DMA input, EF switches and Q.
+- [x] **ENG-24 · P2 · CDP1802 ELF.** Model LOAD, RUN, DMA input, EF switches and Q.
   **Done when** front-panel deposits advance R0 once per accepted byte, the deposited
-  program blinks Q and stalled DMA cannot alter memory.
+  program blinks Q and stalled DMA cannot alter memory. Implemented in
+  `src/cdp1802.js` (`Cdp1802Machine`) and `test/eng-24-cdp1802-elf.test.mjs`: LOAD
+  deposits advance R0 per accepted byte and reject writes in RUN, a deposited
+  SEQ/REQ/BR program blinks Q, EF1 steers BN1 vs SEQ, and ready DMA input stores at R0
+  while a stalled DMA transfer leaves memory and R0 unchanged.
 
-- [ ] **ENG-25 · P3 · Apple-1-style terminal.** Reuse the 6502 and add a
+- [x] **ENG-25 · P3 · Apple-1-style terminal.** Reuse the 6502 and add a
   6820/6821-compatible PIA subset.
   **Done when** an original monitor accepts a strobed key and displays a memory byte, with
-  independent ready, busy and lost-strobe tests.
+  independent ready, busy and lost-strobe tests. Implemented in `src/m6821.js` (`M6821`)
+  wired as a `pia` chip in `src/m6502-machine.js`: the monitor ROM polls CRA7 key-ready,
+  reads KBD to clear it, selects a zero-page byte and writes DSP after CRB7/CB1 display
+  ready. `test/eng-25-apple1-pia.test.mjs` covers the key-to-display path, ready/IRQ
+  gating, monitor busy waiting and a lost strobe before KBD acknowledgement.
 
 - [ ] **ENG-26 · P3 · 6809.** Add a ROM, SRAM and ACIA trainer.
   **Done when** independent indexed-address, stack and IRQ/FIRQ vectors pass, the monitor
   echoes a byte and a broken vector prevents startup.
 
-- [ ] **ENG-27 · P3 · 8085.** Latch the multiplexed low address on ALE and qualify memory
+- [x] **ENG-27 · P3 · 8085.** Latch the multiplexed low address on ALE and qualify memory
   and I/O strobes.
   **Done when** a program writes distinct locations and a port, loss of ALE disrupts
-  addressing and a selected interrupt reaches its vector.
+  addressing and a selected interrupt reaches its vector. Implemented in
+  `src/i8085.js` (`I8085Machine`, `Latch373`) and `test/eng-27-8085.test.mjs`: every
+  cycle puts the low address byte on AD0-AD7 and latches it on ALE, memory and I/O
+  writes are trace-qualified separately, a program writes 2000h/2001h and port 42h,
+  cutting ALE holds the latch stale and disrupts addressing, and RST 7.5/TRAP reach
+  vectors 003Ch/0024h (with maskable RST 7.5 waiting while DI).
 
 - [ ] **ENG-28 · P3 · 65C816.** Extend the 65xx bus with bank capture and width state.
   **Done when** reset in emulation mode, native width changes, cross-bank accesses and a
@@ -363,10 +391,16 @@ while circuit integration remains open):
   LAB-32 `src/line-follower.js` — control/mechanics oracles and independent
   references for the real benches listed above.
 
-- [ ] **ENG-31 · P1 · EEPROM programmer.** Reuse [28C256 edge commits](../src/devices/bus-memory.js) and expose a verified image for another socket.
+- [x] **ENG-31 · P1 · EEPROM programmer.** Reuse [28C256 edge commits](../src/devices/bus-memory.js) and expose a verified image for another socket.
   **Done when** a wired writer programs and reads back a pattern, the exported bytes boot
   a second fixture and write protection, stuck WE and an address swap between programming
   and verification each reveal a mismatch. Declare any approximation of programming delay.
+  Implemented in `test/eng-31-eeprom-programmer.test.mjs`: the wired rig commits on the
+  write trailing edge, programs/reads back a pattern, exports the verified image to boot a
+  second W65C02 fixture, and shows read-only protection, stuck-high /WE and address swaps
+  in either programming/verification direction as mismatches. The 28C256 model and test
+  declare the approximation: no millisecond write cycle, /DATA polling or toggle-bit busy
+  delay is modelled.
 
 - [ ] **ENG-32 · P2 · Links.** After ENG-03, connect serial, optical, FSK, parallel
   handshake and packet bridges.

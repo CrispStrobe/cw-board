@@ -58,6 +58,14 @@ overlapping output enables on the same decoded port, and shows removing the
 input card changes the guest read. Verified in
 `test/eng-13-rc2014-cards.test.mjs`.
 
+**ENG-21** *(Implemented 2026-12-20 in `test/eng-21-offline-ethernet.test.mjs`)*
+— offline Ethernet fixture: extracts drawn 74HC138-selected NE2000 cards at
+0320h-033Fh (with A0-A4 register checks), attaches an extracted card on each of
+two 8086 PCs to the existing Lan, and runs assembled guests that initialise the
+NICs, send a known frame and reply through the receive rings via remote DMA.
+A detached link prevents delivery, and a duplicated select refuses at port
+0320h naming eth0 and eth1. Runs entirely offline.
+
 **ENG-15** *(Implemented 2026-12-20 in `src/z80-machine.js`)* — timer, sound
 and storage cards on the Z80 port bus: exposes the existing Z8430 CTC
 interrupt vector, adds a standalone AY-3-8912 select/data port kind with
@@ -66,6 +74,53 @@ interrupt vector, adds a standalone AY-3-8912 select/data port kind with
 `test/eng-15-timer-sound-storage.test.mjs`: CTC interrupts change the AY sound
 sequence, a fresh machine reads saved AY state from a CF sector and restores
 the tone after reset, and removing each card breaks its own observation.
+
+**ENG-19** *(Implemented 2026-12-20 in `test/eng-19-8088-control-card.test.mjs`)*
+— Tier A 8088 control card fixture: extracts the 74HC138-decoded 8255 PPI, 8254
+PIT and 8259 PIC paths and PIT OUT0 -> PIC IR0 wiring from a drawn backplane, runs
+an assembled guest that reads switches, toggles LEDs from a timer ISR,
+acknowledges the PIC with EOI and resumes, suppresses toggles when IRQ0 is
+masked or the wire is cut, and records logical I/O and ALE-latched bus timing
+independently.
+
+**ENG-20** *(Implemented 2026-12-20 in `test/eng-20-sampling-card.test.mjs`)* —
+sampling card fixture: extracts drawn 74HC138-selected ADC0809 and DAC0832
+windows (ADC ALE/START/OE strobes, DAC /CS and XFER connectivity), feeds solved
+BoardImpl divider/reference voltages into the ADC channels and DAC reference
+through the 8086 adapter, and proves two channels produce distinct codes, EOC
+changes exactly at the modelled conversion deadline, staged DAC data waits for
+XFER, and the DAC->ADC loopback matches within one LSB. Cut-reference and
+cut-XFER controls collapse the channel distinction and hold staged data
+respectively.
+
+**ENG-31** *(Implemented 2026-12-20 in `test/eng-31-eeprom-programmer.test.mjs`)*
+— 28C256 EEPROM programmer fixture: a wired writer commits on the write trailing
+edge, programs and reads back a pattern, exports the verified bytes to boot a
+second W65C02 fixture, and shows read-only write protection, stuck-high /WE and a
+programming-versus-verification address swap each produce a mismatch. The bus
+memory model and fixture declare the timing approximation: no millisecond write
+cycle, /DATA polling or toggle-bit busy delay is modelled.
+
+**ENG-27** *(Implemented 2026-12-20 in `src/i8085.js`)* — 8085 machine with an
+explicit external 74HC373 low-address latch on ALE and separate memory/I/O
+strobes. The fixture runs a classic 8085 program writing distinct memory
+locations and port 42h, cuts ALE to show the stale latch disrupts addressing,
+and delivers RST 7.5 and TRAP to vectors 003Ch/0024h (RST 7.5 waits while DI).
+Verified in `test/eng-27-8085.test.mjs`.
+
+**ENG-24** *(Implemented 2026-12-20 in `src/cdp1802.js`)* — CDP1802 COSMAC ELF
+machine with LOAD deposits, RUN execution, DMA input, EF1-EF4 switches and Q
+output. Front-panel deposits advance R0 once per accepted byte and are refused
+in RUN, a deposited SEQ/REQ/BR program blinks Q, EF1 steers its branch, and
+ready DMA input stores at R0 while stalled DMA leaves memory and R0 untouched.
+Verified in `test/eng-24-cdp1802-elf.test.mjs`.
+
+**ENG-25** *(Implemented 2026-12-20 in `src/m6821.js`)* — Apple-1-style
+terminal using a new 6820/6821-compatible PIA subset wired as a `pia` chip on
+`M6502Machine`. An original monitor accepts a key strobed on CA1, reads the
+zero-page memory byte it selects and writes it to DSP after the CB1/CRB7
+display-ready handshake. Verified in `test/eng-25-apple1-pia.test.mjs` with
+independent ready, busy and lost-strobe tests.
 
 **LAND-UI-LANES** *(DONE 2026-12-19, #919 at `78719c94`; cw-circuit-ui
 pinned it in #263)* — merge three engine branches that have no PR and are not on

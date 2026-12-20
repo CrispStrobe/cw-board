@@ -44,6 +44,19 @@ const IO_SELECT = {
     i8253: { kind: 'pit', low: ['csb'], variant: '8253' },
     i8259: { kind: 'pic', low: ['csb'] },
     i8251: { kind: 'usart8251', low: ['csb'] },
+    // The 0809 has no chip select; a sampling card drives its active-high
+    // ALE, START and OE pins from the decoded strobe (or the same decoded
+    // select as a simplified lead). Selecting on all three means a cut strobe
+    // stops the card answering instead of silently borrowing another net.
+    adc0809: { kind: 'adc0809', high: ['ale', 'start', 'oe'] },
+    // The 0832 opens its input latch on /CS + /WR1 + ILE and its DAC latch
+    // on /WR2 + /XFER. The address decoder supplies the card's /CS; WR1, WR2
+    // and ILE are strapped on the card because the 8086 card uses A0/A1 to
+    // choose single-buffered, staged or transfer writes (reg 0/1/2).
+    dac0832: { kind: 'dac0832', low: ['csb'] },
+    // An NE2000 occupies a 32-port block (A0-A4); its edge connector's /CS
+    // comes from the board's I/O decoder, the same way a prototype card's.
+    ne2000: { kind: 'ne2000', low: ['csb'] },
 };
 
 const RS_PINS = {
@@ -53,11 +66,14 @@ const RS_PINS = {
     pit: ['a0', 'a1'],      // A0/A1 pick counter 0/1/2 or the control word
     pic: ['a0'],            // A0 picks command/status vs data/mask
     usart8251: ['cd'],      // C/D picks data vs control/status
+    adc0809: ['a0', 'a1', 'a2'],   // A0-A2 pick the analogue mux channel
+    ne2000: ['a0', 'a1', 'a2', 'a3', 'a4'],   // 32-port card register block
 };
 
 const CHIP_DECL = {
     ppi: 'I8255', acia6850: 'MC6850', uart16550: 'NS16C550',
     pit: 'I8254', pic: 'I8259', usart8251: 'I8251',
+    adc0809: 'ADC0809', dac0832: 'DAC0832', ne2000: 'NE2000',
 };
 
 /**
@@ -326,7 +342,17 @@ export function extract8086Machine(circuit) {
         if (count > (rs ? (1 << rs.length) : 1)) {
             notes.push(`${c.part.id} mirrors through ports ${hx16(lo)}-${hx16(hi)}; its registers sit at ${hx16(lo)}`);
         }
-        chips.push({ kind: c.kind, name: c.part.id, at: lo, span: count, ...(c.variant ? { variant: c.variant } : {}) });
+        const chip = { kind: c.kind, name: c.part.id, at: lo, span: count, ...(c.variant ? { variant: c.variant } : {}) };
+        if (c.kind === 'dac0832') {
+            const hasXfer = wires.some((w) =>
+                (w.from === c.part.id && String(w.fromTerminal).toLowerCase() === 'xferb')
+                || (w.to === c.part.id && String(w.toTerminal).toLowerCase() === 'xferb'));
+            if (!hasXfer) {
+                chip.transfer = false;
+                notes.push(`${c.part.id} XFER line is not connected — staged data cannot reach the DAC latch`);
+            }
+        }
+        chips.push(chip);
     }
     if (reasons.length) return { ok: false, notes, reasons };
 
