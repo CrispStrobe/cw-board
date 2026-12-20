@@ -1068,7 +1068,10 @@ READY# is driven low for an acknowledgement and restored high at the
 start of the next phase. The bus master samples the resolved READY# pin
 on the relevant clock edge. The compiled controller skips its separate
 check only when its output is the sole driver of that pin. The PIT clock
-driver updates on divider edges, and the timer reads the resolved pin.
+driver updates on divider edges. The compiled timer uses that divider
+level when it is the sole CLK0 driver and caches GATE0 when wired solely
+to VCC. When the PIT and PIC share the board's reset driver, they reuse
+one resolved sample. Other wiring uses the individual pin checks.
 
 Bus acknowledgements extract the selected bytes with shifts and masks.
 Four-byte values retain their unsigned representation, including reads

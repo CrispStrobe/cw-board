@@ -929,9 +929,15 @@ export function createI80386DXMemoryBoard({
     const reuseCascadeRequest = cascade && hasSoleDriver('dma_secondary.dreq4', 'dma.hold_out');
     const readCascadeGrant = cascade ? bindInput('dma_secondary', 'hlda') : null;
     const readTimerReset = timer ? bindInput('pit', 'reset') : null;
-    const readTimerClock = timer ? bindInput('pit', 'clk0') : null;
+    // The local divider sets CLK0 before its first sample, including after
+    // checkpoint replay. With a sole driver the published level cannot differ.
+    const readTimerClock = timer && !hasSoleDriver('pit.clk0', 'pit_clock.clk') ?
+        bindInput('pit', 'clk0') : null;
     const readTimerGate = timer ? bindInput('pit', 'gate0') : null;
-    const readPICReset = controller ? bindInput('pic', 'reset') : null;
+    const fixedTimerGate = timer && hasSoleDriver('pit.gate0', 'inputs.vcc');
+    const sharedPeripheralReset = timer && controller &&
+        hasSoleDriver('pit.reset', 'inputs.reset') && hasSoleDriver('pic.reset', 'inputs.reset');
+    const readPICReset = controller && !sharedPeripheralReset ? bindInput('pic', 'reset') : null;
     const readHoldProbe = hold ? bindLevel('hlda_probe', 'in') : null;
     const readTimerProbe = timer ? bindLevel('pit_probe', 'in') : null;
     const readPICProbe = controller ? bindLevel('pic_probe', 'in') : null;
@@ -1192,6 +1198,7 @@ export function createI80386DXMemoryBoard({
             if (drivenReset !== reset) {
                 circuit.drive('inputs', {...packageInputs, reset: Number(reset), bs16_n: 1, vcc: 1, gnd: 0});
                 drivenReset = reset;
+                if (fixedTimerGate) sampledPITGate = undefined;
                 inputsChanged = true;
             }
             // READY# stays high between acknowledgements. On the first
@@ -1278,22 +1285,23 @@ export function createI80386DXMemoryBoard({
                 const transfer = next || wordChannel?.nextTransfer();
                 dmaJob = transfer ? {...transfer, channel: next ? 2 : wordChannel.systemChannel, completed: 0, readValue: 0} : null;
             }
+            let timerReset;
             if (timer) {
-                const timerReset = readTimerReset();
+                timerReset = readTimerReset();
                 timerPhases = timerReset ? 0 : (timerPhases + 1) % (2 * PIT_CLOCK_HALF_PERIOD);
                 const clockLevel = Number(timerPhases >= PIT_CLOCK_HALF_PERIOD);
                 if (clockLevel !== drivenTimerClock) {
                     if (driveTimerClock(clockLevel)) circuit.settle();
                     drivenTimerClock = clockLevel;
                 }
-                const clock = readTimerClock();
+                const clock = readTimerClock ? readTimerClock() : clockLevel;
                 if (timerReset) {
                     timer.reset();
                     sampledPITGate = undefined;
                     pitOutput = 0;
                     pitTicks = 0;
                 } else {
-                    const gate = readTimerGate();
+                    const gate = fixedTimerGate && sampledPITGate !== undefined ? sampledPITGate : readTimerGate();
                     if (gate !== sampledPITGate) {
                         setPITGate(gate);
                         sampledPITGate = gate;
@@ -1307,7 +1315,7 @@ export function createI80386DXMemoryBoard({
             }
             if (controller) {
                 if (timer && driveTimerOutput(pitOutput)) circuit.settle();
-                if (readPICReset()) {
+                if (readPICReset ? readPICReset() : timerReset) {
                     // Reset bypasses the PIC's normal INT change callback.
                     picOutputDirty ||= controller.intActive;
                     controller.reset();

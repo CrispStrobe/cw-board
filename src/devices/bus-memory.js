@@ -89,6 +89,7 @@ const IDEAL_READ_LEVELS = Object.freeze([
     Object.freeze({vTh: 5, rTh: R_OUT})
 ]);
 const idealReadDrives = new Array(256);
+const RELEASED_DIGITAL_DRIVES = Object.freeze({});
 function digitalReadDrives(byte) {
     return idealReadDrives[byte] ??= Object.freeze(Object.fromEntries(
         DATA.map((pin, index) => [pin, IDEAL_READ_LEVELS[(byte >>> index) & 1]])));
@@ -128,8 +129,8 @@ function parallelMemory(selPin, terminals, fill, eeprom) {
             }
             state._pending = null;
             if (cycle !== 'write') state._armed = true;
-            if (Object.keys(state.drives).length === 0) return true;
-            state.drives = {};
+            if (ideal) state.drives = RELEASED_DIGITAL_DRIVES;
+            else if (Object.keys(state.drives).length) state.drives = {};
             return true;
         }
 

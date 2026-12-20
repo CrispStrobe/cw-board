@@ -106,6 +106,24 @@ for (const backend of ['reference', 'compiled']) {
         assert.throws(() => board.stepPhase({reset: true}), /FLOATING: pit\.clk0/);
     });
 
+    test(`${backend}: a second CLK0 driver still faults when the divider goes high`, () => {
+        const board = createBoard(backend, [], {
+            editWires: wires => [...wires, {
+                from: 'inputs', fromTerminal: 'gnd', to: 'pit', toTerminal: 'clk0'
+            }]
+        });
+        board.stepPhase({reset: true});
+        assert.throws(() => board.runPhases(240), /CONTENTION: pit\.clk0/);
+    });
+
+    test(`${backend}: an independent PIC reset is checked even when the PIT reset is wired`, () => {
+        const board = createBoard(backend, [], {
+            pic: true,
+            editWires: wires => wires.filter(link => link.to !== 'pic' || link.toTerminal !== 'reset')
+        });
+        assert.throws(() => board.stepPhase({reset: true}), /FLOATING: pic\.reset/);
+    });
+
     test(`${backend}: contention appears when the held PIT output first changes`, () => {
         const board = createBoard(backend, programCounter(0x14, 4), {
             pic: true,
