@@ -91,6 +91,18 @@ export async function createDebugTarget(kind, opts) {
     if (opts?.board) adapter.attachBoard(opts.board);
     return {target: createCp1DebugTarget(adapter, opts), adapter};
   }
+  if (kind === 'i8085' || kind === 'cdp1802' || kind === 'm6809') {
+    const table = {
+      i8085: ['./i8085-adapter.js', './i8085-debug.js', 'createI8085Adapter', 'createI8085DebugTarget'],
+      cdp1802: ['./cdp1802-adapter.js', './cdp1802-debug.js', 'createCdp1802Adapter', 'createCdp1802DebugTarget'],
+      m6809: ['./m6809-adapter.js', './m6809-debug.js', 'createM6809Adapter', 'createM6809DebugTarget'],
+    };
+    const [adapterPath, debugPath, makeAdapter, makeDebug] = table[kind];
+    const [adapterMod, debugMod] = await Promise.all([import(adapterPath), import(debugPath)]);
+    const adapter = adapterMod[makeAdapter](opts || {});
+    adapter.attachBoard(opts?.board || {advanceTo() {}, setPin() {}});
+    return {target: debugMod[makeDebug](adapter, opts), adapter};
+  }
   if (kind === 'emulator') {
     return createEmulatorTarget(opts);
   }
@@ -138,7 +150,7 @@ export async function createDebugTarget(kind, opts) {
     return createSerialTarget(opts);
   }
   throw new Error(
-    `Unknown debug target kind: '${kind}'. Use 'cardiac', 'cp1', 'emulator', 'avr8js', 'atmega2560', 'attiny85', 'attiny88', 'eater6502', 'i8086', 'i80286', 'i80386', 'z80', 'riscv32', 'rp2040js', 'stm32f0', 'stm32g0', 'labwired', 'esp8266', or 'serial'.`
+    `Unknown debug target kind: '${kind}'. Use 'cardiac', 'cp1', 'i8085', 'cdp1802', 'm6809', 'emulator', 'avr8js', 'atmega2560', 'attiny85', 'attiny88', 'eater6502', 'i8086', 'i80286', 'i80386', 'z80', 'riscv32', 'rp2040js', 'stm32f0', 'stm32g0', 'labwired', 'esp8266', or 'serial'.`
   );
 }
 

@@ -57,6 +57,21 @@ export function getTargetKinds() {
       description: 'CP1 firmware machine with 8155 RAM/I/O and optional CP3. Requires a user-supplied 2 KB ROM.',
     },
     {
+      kind: 'i8085',
+      label: 'Simulated (8085 trainer)',
+      description: 'Intel 8085 multiplexed-bus trainer with an external 74HC373 low-address latch on ALE and memory/I/O strobes.',
+    },
+    {
+      kind: 'cdp1802',
+      label: 'Simulated (CDP1802 COSMAC ELF)',
+      description: 'RCA CDP1802 COSMAC ELF with front-panel LOAD/RUN, EF switches, DMA input and Q output.',
+    },
+    {
+      kind: 'm6809',
+      label: 'Simulated (MC6809 trainer)',
+      description: 'Motorola MC6809 trainer with configurable RAM/ROM/ACIA map, vectors and serial monitor console.',
+    },
+    {
       kind: 'emulator',
       label: 'Simulated (STC12 / 8051)',
       description: 'Full instruction-level 8051 emulation. All debug features available.',

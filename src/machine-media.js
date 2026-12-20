@@ -41,6 +41,18 @@ const SLOTS = {
         {id: 'program', label: 'CP1 program memory', accept: ['.bin'],
           hint: '256 bytes (base) or 512 bytes (CP3); opcode byte then operand byte per cell.'},
     ],
+    i8085: [
+        {id: 'rom', label: '8085 ROM image', accept: [...BIN_EXT, ...HEX_EXT], at: 0x0000,
+          hint: 'Program bytes loaded at 0000h; the core starts at PC 0000h and keeps hardware vectors.'},
+    ],
+    cdp1802: [
+        {id: 'rom', label: 'CDP1802 program image', accept: BIN_EXT, at: 0x00,
+          hint: 'Up to one 256-byte ELF memory page (or configured power-of-two page), loaded at 0000h.'},
+    ],
+    m6809: [
+        {id: 'rom', label: 'MC6809 ROM image', accept: [...BIN_EXT, ...HEX_EXT], at: 0xf000,
+          hint: '2..4096 bytes mapped at the trainer ROM region; reset and interrupt vectors come from the image.'},
+    ],
     eater6502: [
         { id: 'rom', label: 'ROM image', accept: [...BIN_EXT, ...HEX_EXT], at: 0x8000,
           hint: '32 KB at $8000, vectors included — what cc65/ca65 emit' },
