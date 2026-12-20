@@ -954,6 +954,14 @@ mode reports checkpoint restore separately and skips the cold boot.
 The floppy remains read-only in each mode. Pass `js` in place of the kernel
 path to measure the default compiled JavaScript devices.
 
+The December 20 run reached the prompt in 388,004,864 phases with the
+original floppy and 73,020,416 phases with the shell-only floppy.
+The stock run took 16m 47s elapsed on a CPU worker. The shell-only run
+took 18m 50s elapsed on the busy Apple M1, with 3m 30s of CPU time.
+Compare phase counts across those hosts. The receipt includes verified
+command timings, paired backend measurements, and the native memory
+region sample. [December 20 benchmark receipt](receipts/2026-12-20-wired-freedos-prompt.json)
+
 ### Try the native wired kernel
 
 Build the freestanding kernel with a Wasm-capable Clang and LLD.
