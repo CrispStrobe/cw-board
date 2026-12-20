@@ -58,6 +58,14 @@ overlapping output enables on the same decoded port, and shows removing the
 input card changes the guest read. Verified in
 `test/eng-13-rc2014-cards.test.mjs`.
 
+**ENG-21** *(Implemented 2026-12-20 in `test/eng-21-offline-ethernet.test.mjs`)*
+— offline Ethernet fixture: extracts drawn 74HC138-selected NE2000 cards at
+0320h-033Fh (with A0-A4 register checks), attaches an extracted card on each of
+two 8086 PCs to the existing Lan, and runs assembled guests that initialise the
+NICs, send a known frame and reply through the receive rings via remote DMA.
+A detached link prevents delivery, and a duplicated select refuses at port
+0320h naming eth0 and eth1. Runs entirely offline.
+
 **ENG-15** *(Implemented 2026-12-20 in `src/z80-machine.js`)* — timer, sound
 and storage cards on the Z80 port bus: exposes the existing Z8430 CTC
 interrupt vector, adds a standalone AY-3-8912 select/data port kind with

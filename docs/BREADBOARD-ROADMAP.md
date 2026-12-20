@@ -258,11 +258,16 @@ complete.
   solves the divider/reference/loopback nets; a cut reference collapses the two
   codes and a cut XFER line leaves staged DAC data waiting.
 
-- [ ] **ENG-21 · P2 · Offline Ethernet.** After ENG-03, expose an extracted NE2000 card on
+- [x] **ENG-21 · P2 · Offline Ethernet.** After ENG-03, expose an extracted NE2000 card on
   each of two PCs using the existing [LAN](../src/net/lan.js).
   **Done when** guest code exchanges a known frame and reply through the receive rings, a
   disconnected link prevents delivery and an overlapping port window names both devices.
-  Run entirely offline.
+  Run entirely offline. Implemented in `test/eng-21-offline-ethernet.test.mjs`:
+  `src/i8086-extract.js` selects a drawn 74HC138-decoded NE2000 at 0320h-033Fh with
+  A0-A4 checks, two extracted PCs join `Lan` and run assembled guests that initialise the
+  card, send a known frame, consume the receive ring via remote DMA and reply, a
+  detached card receives nothing, and a duplicated select reports both eth0 and eth1 at
+  port 0320h.
 
 - [ ] **ENG-22 · Parallel · 386DX.** Continue
   [W386-08–12](https://github.com/CrispStrobe/crispwright/blob/main/docs/TARGET-EMULATOR-PERFORMANCE.md#wired-386dx-breadboard).

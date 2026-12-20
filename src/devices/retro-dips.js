@@ -198,6 +198,12 @@ const DAC0832 = [   // DIP-20 (8-bit double-buffered multiplying DAC)
     'rfbb', 'gnd2', 'iout1', 'iout2', 'd7', 'd6', 'd5', 'd4',
     'xferb', 'wr2b', 'ile', 'vcc',
 ];
+const NE2000_CARD = [   // NE2000 16-bit ISA card, address/data side modelled here
+    'csb', 'a0', 'a1', 'a2', 'a3', 'a4',
+    'd0', 'd1', 'd2', 'd3', 'd4', 'd5', 'd6', 'd7',
+    'irq', 'vcc', 'gnd',
+
+];
 const TMS9918 = [   // DIP-40
     'nc1', 'xtal1', 'xtal2', 'cpuclk', 'intb', 'gromclk', 'comvid', 'd7',
     'd6', 'd5', 'd4', 'd3', 'd2', 'd1', 'd0', 'rw',
@@ -222,6 +228,7 @@ export function registerRetroDips() {
     registerDevice('i8259', dipSurface(I8259, 5.0));
     registerDevice('i8251', dipSurface(I8251, 5.0));
     registerDevice('i8284', dipSurface(I8284, 5.0));
+    registerDevice('ne2000', dipSurface(NE2000_CARD, 5.0));
     registerDevice('mc6850', dipSurface(MC6850, 5.0));
     registerDevice('adc0809', dipSurface(ADC0809, 5.0));
     registerDevice('dac0832', dipSurface(DAC0832, 5.0));
