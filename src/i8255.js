@@ -117,9 +117,9 @@ export class I8255 {
     /** @param {number} reg 0=A 1=B 2=C 3=control */
     read(reg) {
         switch (reg & 3) {
-            case 0: return this._pinsA();
-            case 1: return this._pinsB();
-            case 2: return this._pinsC();
+            case 0: this.hooks.onPortRead?.('a'); return this._pinsA();
+            case 1: this.hooks.onPortRead?.('b'); return this._pinsB();
+            case 2: this.hooks.onPortRead?.('c'); return this._pinsC();
             // Write-only. The bus floats and reads high; answering with the
             // control word would invent a register the chip does not have.
             default: return 0xff;

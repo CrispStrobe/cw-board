@@ -80,6 +80,18 @@ export function extractZ80Machine(circuit) {
                 setDriver(find(key(p.id, `${g}y`)), { type: 'not', a: find(key(p.id, `${g}a`)) }, `${p.id}.${g}y`);
             }
         }
+        // 74HC138 / 74LS138 — 3-to-8 decoder with active-low outputs.
+        if (p.kind === '74hc138' || p.kind === '74ls138') {
+            for (let out = 0; out < 8; out++) {
+                setDriver(find(key(p.id, `y${out}b`)), {
+                    type: '138', gate: p.id,
+                    e1b: find(key(p.id, 'g2ab')), e2b: find(key(p.id, 'g2bb')),
+                    e3: find(key(p.id, 'g1')),
+                    a: find(key(p.id, 'a')), b: find(key(p.id, 'b')), c: find(key(p.id, 'c')),
+                    out,
+                }, `${p.id}.y${out}b`);
+            }
+        }
         // 74HC32 / 74LS32 — Quad 2-input OR (same pinout as 74HC00)
         if (p.kind === '74hc32' || p.kind === '74ls32') {
             for (let g = 1; g <= 4; g++) {
@@ -134,6 +146,18 @@ export function extractZ80Machine(circuit) {
         } else if (d.type === 'not') {
             const a = evalNet(d.a, depth + 1);
             v = a === null ? null : 1 - a;
+        } else if (d.type === '138') {
+            const e1b = evalNet(d.e1b, depth + 1);
+            const e2b = evalNet(d.e2b, depth + 1);
+            const e3 = evalNet(d.e3, depth + 1);
+            if (e1b === null || e2b === null || e3 === null) v = null;
+            else if (e1b !== 0 || e2b !== 0 || e3 !== 1) v = 1;
+            else {
+                const a = evalNet(d.a, depth + 1) ?? 0;
+                const b = evalNet(d.b, depth + 1) ?? 0;
+                const c = evalNet(d.c, depth + 1) ?? 0;
+                v = (a | (b << 1) | (c << 2)) === d.out ? 0 : 1;
+            }
         } else if (d.type === 'buf') {
             const oe = evalNet(d.oe, depth + 1);
             v = (oe === 0) ? evalNet(d.a, depth + 1) : null;
@@ -203,6 +227,18 @@ export function extractZ80Machine(circuit) {
                 if (oe2Driven) pins.push({ net: oe2Net, want: 0, t: '2oeb' });
                 ioChips.push({ part: p, pins, ioKind: 'buffer', rsPin: null, dir: 'read', selected: new Uint8Array(256) });
             }
+        } else if (p.kind === 'z80_ctc') {
+            const pins = [{ net: find(key(p.id, 'csb')), want: 0, t: 'csb' }];
+            for (const pin of pins) if (!netDriver.has(pin.net)) reasons.push(`${p.id}.${pin.t} is undriven — a floating chip select is not a decode`);
+            ioChips.push({ part: p, pins, ioKind: 'ctc', rsPin: null, dir: 'level', selected: new Uint8Array(256) });
+        } else if (p.kind === 'compactflash8') {
+            const pins = [{ net: find(key(p.id, 'csb')), want: 0, t: 'csb' }];
+            for (const pin of pins) if (!netDriver.has(pin.net)) reasons.push(`${p.id}.${pin.t} is undriven — a floating chip select is not a decode`);
+            ioChips.push({ part: p, pins, ioKind: 'cf8', rsPin: null, dir: 'level', selected: new Uint8Array(256) });
+        } else if (p.kind === 'ay8912') {
+            const pins = [{ net: find(key(p.id, 'a8')), want: 1, t: 'a8' }];
+            for (const pin of pins) if (!netDriver.has(pin.net)) reasons.push(`${p.id}.${pin.t} is undriven — a floating AY chip select is not a decode`);
+            ioChips.push({ part: p, pins, ioKind: 'psg8912', rsPin: null, dir: 'level', selected: new Uint8Array(256) });
         } else if (p.kind === 'um245r') {
             // The UM245R is a parallel FIFO: its /RD pin IS the decoded
             // port-read strobe, not a traditional chip-select. It has no
@@ -339,7 +375,7 @@ export function extractZ80Machine(circuit) {
         lines: [
             ...regions.map((r) => `MAP ${r.kind.toUpperCase()} ${hx(r.start)}-${hx(r.end)}`),
             ...ports.map((p) => {
-                const label = p.kind === 'crtc' ? 'MC6845' : p.kind === 'vdp' ? 'TMS9918' : p.kind === 'um245r' ? 'UM245R' : p.kind === 'latch' ? '74HC374 OUT latch' : p.kind === 'buffer' ? '74HC244 IN buffer' : 'MC6850';
+                const label = p.kind === 'crtc' ? 'MC6845' : p.kind === 'vdp' ? 'TMS9918' : p.kind === 'um245r' ? 'UM245R' : p.kind === 'latch' ? '74HC374 OUT latch' : p.kind === 'buffer' ? '74HC244 IN buffer' : p.kind === 'ctc' ? 'Z8430 CTC' : p.kind === 'cf8' ? 'COMPACTFLASH8' : p.kind === 'psg8912' ? 'AY-3-8912' : 'MC6850';
                 return `CHIP ${p.name} = ${label} AT PORT ${hx(p.at)}`;
             }),
         ],

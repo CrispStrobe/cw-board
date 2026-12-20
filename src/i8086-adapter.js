@@ -40,6 +40,19 @@ export function createI8086Adapter(opts = {}) {
     const ps2Pins = new Set();
 
     const machine = new I8086Machine(config, {
+        onPpiRead(name, port) {
+            if (!board?.readPin) return;
+            const ppi = machine.chips[name];
+            if (!ppi) return;
+            if (board.advanceTo) board.advanceTo(BigInt(Math.round(machine.tMs * 1e6)));
+            const out = port === 'a' ? ppi.dirA : port === 'b' ? ppi.dirB : ppi.dirC;
+            for (let bit = 0; bit < 8; bit++) {
+                if (out & (1 << bit)) continue;
+                const pin = `${name}.P${port.toUpperCase()}${bit}`;
+                if (ps2Pins.has(pin)) continue;
+                ppi.setInput(port, bit, board.readPin(pin));
+            }
+        },
         onPinChange(pin, level, tMs) {
             if (!board) return;
             // Time first, edge second — the invariant every adapter keeps.
