@@ -1031,7 +1031,16 @@ compiled JavaScript board to 0.62 seconds with hybrid execution.
 
 ```sh
 node scripts/bench-i80386dx-wired-region.mjs /path/to/kernel-build/wired-net-kernel.wasm
+node scripts/bench-i80386dx-wired-region.mjs /path/to/kernel-build/wired-net-kernel.wasm --pga
 ```
+
+With 640 KiB and PGA132 wiring, the batched region used 15% less CPU
+across three SRAM-loop pairs. Both paths matched CPU state and all
+20 SRAM banks. Full shell-only cold boots with compiled JavaScript
+devices and per-phase Wasm devices both took 73,020,416 phases.
+JavaScript used 126.5 CPU seconds versus 129.8 for per-phase Wasm.
+The stock-prompt replay and individual timings are in the
+[expanded benchmark receipt](receipts/2026-12-20-wired-freedos-pga-region.json).
 
 The populated floppy board still schedules the PIC, 8237, floppy and
 full PGA wiring in JavaScript. In paired 700,000-phase windows on
