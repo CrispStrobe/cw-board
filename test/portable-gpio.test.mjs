@@ -12,7 +12,12 @@ registerBoardKinds();
 const part = (id, kind, terminals, params = {}) => ({ id, kind, terminals, params });
 const terminal = (part, terminal) => ({ part, terminal });
 const net = (id, ...terminals) => ({ id, terminals });
-const boardFor = (kind, terminals) => ({ parts: [part('cpu', kind, terminals)], nets: [] });
+const controllerPart = (kind, pads) => kind === 'stm32g030'
+  ? part('cpu', 'mcu', pads, { device: 'stm32g030', pins: pads })
+  : part('cpu', kind, pads);
+const boardFor = (kind, terminals) => ({
+  parts: [controllerPart(kind, terminals)], nets: [], vcc: kind === 'stm32g030' ? 3.3 : 5,
+});
 const unavailable = error => error.code === 'unavailable';
 
 // Independent pin anchors: original program-facing numbers must not shift as
@@ -25,13 +30,13 @@ const anchors = [
   ['circuit_playground_express', 'A7', 7], ['esp8266', 'GPIO12', 12],
   ['esp32_4848s040', 'GPIO44', 44], ['attiny85', 'PB5', 13],
   ['attiny88', 'PD7', 31], ['attiny88_qfn32', 'PA3', 3],
-  ['stm32f030', 'PB1', 17], ['eater6502', 'VIA1.PB7', 15],
+  ['stm32f030', 'PB1', 17], ['stm32g030', 'PA3', 3], ['stm32g030', 'PB1', 17], ['eater6502', 'VIA1.PB7', 15],
   ['stc15_mcu', 'P5.5', 45], ['pybadge', 'RX', 0],
 ];
 
-test('public inventory is immutable, explicit, and covers 18 electrical surfaces', () => {
-  assert.equal(PORTABLE_GPIO_PROFILES.length, 18);
-  assert.equal(new Set(PORTABLE_GPIO_PROFILES.map(entry => entry.kind)).size, 18);
+test('public inventory is immutable, explicit, and covers 19 electrical surfaces', () => {
+  assert.equal(PORTABLE_GPIO_PROFILES.length, 19);
+  assert.equal(new Set(PORTABLE_GPIO_PROFILES.map(entry => entry.kind)).size, 19);
   assert.ok(Object.isFrozen(PORTABLE_GPIO_PROFILES));
   for (const entry of PORTABLE_GPIO_PROFILES) {
     assert.ok(Object.isFrozen(entry) && Object.isFrozen(entry.pins) && entry.pins.every(Object.isFrozen));
@@ -64,6 +69,7 @@ test('numbering anchors retain complete names and exclude power, control and une
     ['esp32_4848s040', ['GPIO0', 'GPIO3', 'GPIO45']],
     ['attiny85', ['PB6', 'PA0']], ['attiny88', ['PA0', 'PA3']],
     ['attiny88_qfn32', ['PA4', 'PC8']],
+    ['stm32g030', ['PA8', 'PA13', 'PA14', 'P3.2', 'VCC2']],
     ['stm32f030', ['PA8', 'PA13', 'PA14', 'PF0', 'PF1', 'BOOT0', 'NRST']],
     ['eater6502', ['PA0', 'VIA2.PA0', 'VIA1.PC0']],
     ['stc15_mcu', ['P4.0', 'P4.3', 'P4.6', 'P4.7', 'P5.0', 'P5.3', 'P5.6', 'P6.0', 'RST', 'XTAL1']],
@@ -78,7 +84,7 @@ for (const entry of PORTABLE_GPIO_PROFILES) {
     // STC15's registry lists both uppercase and lowercase spellings for
     // compatibility with old lessons. A physical circuit must declare each
     // pad only once; independently test the duplicate-case refusal below.
-    const registered = entry.kind === 'mcu' ? entry.pins.map(pin => pin.terminal) : getDevice(entry.kind).terminals;
+    const registered = getDevice(entry.kind)?.terminals ?? entry.pins.map(pin => pin.terminal);
     const terminals = entry.kind === 'stc15_mcu' ? [...new Map(registered.map(pad => [pad.toLowerCase(), pad])).values()] : registered;
     const before = [...terminals];
     const mapping = resolvePortableGpioController(boardFor(entry.kind, terminals));
@@ -98,10 +104,11 @@ for (const entry of PORTABLE_GPIO_PROFILES) {
     for (const { pin, terminal: pad } of entry.pins) {
       // Deliberately use a 5 V bench for all 3.3 V models. A qualified logical
       // map must reach the model GPIO drive, never a generic qualified pin
-      // source accidentally using the bench voltage.
-      const board = new BoardImpl(5);
+      // source accidentally using the bench voltage. The STM32G030 interface
+      // is a generic body qualified only at the 3.3 V bench voltage.
+      const board = new BoardImpl(entry.kind === 'stm32g030' ? 3.3 : 5);
       board.setNetlist([
-        part('cpu', entry.kind, [pad]),
+        controllerPart(entry.kind, [pad]),
         part('load', 'resistor', ['a', 'b'], { ohms: 1000 }),
         part('ground', 'gnd', ['gnd']),
       ], [
@@ -131,7 +138,7 @@ for (const entry of PORTABLE_GPIO_PROFILES) {
       // Replace the external load with a known source to exercise input
       // sensing independently of the output latch, then release the source.
       board.setNetlist([
-        part('cpu', entry.kind, [pad]),
+        controllerPart(entry.kind, [pad]),
         part('supply', 'vcc', ['vcc'], { volts: expectedVoltage }),
         part('ground', 'gnd', ['gnd']),
         part('load', 'resistor', ['a', 'b'], { ohms: 10000 }),
@@ -166,6 +173,16 @@ test('missing, malformed, ambiguous and unqualified controllers fail before chan
   assert.throws(() => resolvePortableGpioController(boardFor('portable_gpio_unverified', ['p0'])), /does not support/);
   multiple.parts[1] = part('b', 'portable_gpio_unverified', ['p0']);
   assert.throws(() => resolvePortableGpioController(multiple), /exactly one GPIO controller/);
+});
+
+test('STM32G030 keeps the saved generic body and requires an explicit 3.3 V bench', () => {
+  const board = boardFor('stm32g030', ['pa3', 'PB1', 'vcc', 'vcc2', 'gnd', 'p1.0']);
+  const mapping = resolvePortableGpioController(board);
+  assert.deepEqual(mapping.controller, { id: 'cpu', kind: 'mcu' });
+  assert.equal(mapping.profile.kind, 'stm32g030');
+  assert.deepEqual(mapping.pinMap, [{ pin: 3, terminal: 'pa3' }, { pin: 17, terminal: 'PB1' }]);
+  assert.throws(() => resolvePortableGpioController({ ...board, vcc: 5 }), /requires a 3.3 V bench/);
+  assert.throws(() => resolvePortableGpioController(boardFor('mcu', ['pa3', 'pb1'])), /no supported digital pins/);
 });
 
 test('STC15 upper- and lowercase package maps preserve all 38 GPIOs and reject duplicate case drives', () => {
