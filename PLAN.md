@@ -67,11 +67,12 @@ interrupt vector, adds a standalone AY-3-8912 select/data port kind with
 sequence, a fresh machine reads saved AY state from a CF sector and restores
 the tone after reset, and removing each card breaks its own observation.
 
-**ENG-19** *(CLAIMED 2026-12-20 by OpenCode on `feat/eng-19-8088-control-card`;
-landing only)* — Tier A 8088 control card fixture: extract the 8255 PPI, 8254
-PIT and 8259 PIC paths from drawn glue, run a guest that reads switches, toggles
-LEDs from a timer ISR, acknowledges the PIC and resumes, suppress toggles by
-masking or cutting IRQ, and record logical I/O and ALE-latched bus timing
+**ENG-19** *(Implemented 2026-12-20 in `test/eng-19-8088-control-card.test.mjs`)*
+— Tier A 8088 control card fixture: extracts the 74HC138-decoded 8255 PPI, 8254
+PIT and 8259 PIC paths and PIT OUT0 -> PIC IR0 wiring from a drawn backplane, runs
+an assembled guest that reads switches, toggles LEDs from a timer ISR,
+acknowledges the PIC with EOI and resumes, suppresses toggles when IRQ0 is
+masked or the wire is cut, and records logical I/O and ALE-latched bus timing
 independently.
 
 **LAND-UI-LANES** *(DONE 2026-12-19, #919 at `78719c94`; cw-circuit-ui
