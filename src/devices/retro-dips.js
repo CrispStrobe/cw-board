@@ -203,6 +203,16 @@ const M6809 = [
     'vcc','d0','d1','d2','d3','d4','d5','d6','d7','nc1',
     'nc2','nc3','nc4','nc5','nc6','nc7','nc8','nc9','nc10','nc11',
 ];
+const Z80_CTC = [
+    'vss','csb','a0','a1','d0','d1','d2','d3','d4','d5','d6','d7','iorqb','intb',
+    'vcc','rdb','wrb','m1b','ce0','ce1','nc1','nc2','nc3','nc4','nc5','nc6','nc7','nc8',
+];
+const COMPACTFLASH8 = [
+    'vss','csb','rdb','wrb','a0','a1','a2','d0','d1','d2','d3','d4','d5','d6','d7','irq',
+    'nc1','nc2','nc3','nc4',
+    'vcc','nc5','nc6','nc7','nc8','nc9','nc10','nc11','nc12','nc13','nc14','nc15','nc16','nc17',
+    'nc18','nc19','nc20','nc21','nc22','nc23',
+];
 const MC6850 = [   // DIP-24
     'vss', 'rxd', 'rxclk', 'txclk', 'rtsb', 'txd', 'irqb', 'cs0',
     'cs2b', 'cs1', 'rs', 'vcc', 'ctsb', 'dcdb', 'd0', 'd1',
@@ -264,6 +274,8 @@ export function registerRetroDips() {
     registerDevice('mc6821', dipSurface(MC6821, 5.0));
     registerDevice('adc0809', dipSurface(ADC0809, 5.0));
     registerDevice('dac0832', dipSurface(DAC0832, 5.0));
+    registerDevice('z80_ctc', dipSurface(Z80_CTC, 5.0));
+    registerDevice('compactflash8', dipSurface(COMPACTFLASH8, 5.0));
     registerDevice('tms9918', {
         ...dipSurface(TMS9918, 5.0),
         init() {
