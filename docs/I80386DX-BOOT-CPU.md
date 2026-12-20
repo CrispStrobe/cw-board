@@ -1065,9 +1065,10 @@ sampling. A late PIT register access can still update the wire at the
 end of the phase.
 
 READY# is driven low for an acknowledgement and restored high at the
-start of the next phase. The PIT clock driver updates on divider edges.
-The board still reads the resolved READY# and PIT clock pins, including
-with authored wiring or after checkpoint replay.
+start of the next phase. The bus master samples the resolved READY# pin
+on the relevant clock edge. The compiled controller skips its separate
+check only when its output is the sole driver of that pin. The PIT clock
+driver updates on divider edges, and the timer reads the resolved pin.
 
 Bus acknowledgements extract the selected bytes with shifts and masks.
 Four-byte values retain their unsigned representation, including reads

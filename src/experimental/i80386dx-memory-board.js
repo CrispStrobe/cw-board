@@ -903,9 +903,21 @@ export function createI80386DXMemoryBoard({
     const driveCPUControl = bindBusOutput(cpuPins, I80386DX_CONTROL_PINS.map(cpuTerminal));
     const readCPUTerminal = cpuPins?.require ?? (pin => circuit.require('cpu', pin));
     const readHLDA = hold ? bindInput('cpu', cpuTerminal('hlda')) : null;
-    const readCPUReady = bindInput('cpu', cpuTerminal('ready_n'));
+    const hasSoleDriver = (input, driver) => {
+        if (!compiled) return false;
+        const net = circuit.root(input);
+        return circuit.root(driver) === net &&
+            [...circuit.outputs].every(pin => pin === driver || circuit.root(pin) !== net);
+    };
+    // The bus master still reads READY# on clock edges that sample it.
+    // The board's extra check is needed when wiring can change the level
+    // driven by the controller.
+    const cpuReadyPin = cpuTerminal('ready_n');
+    const readCPUReady = hasSoleDriver(`cpu.${cpuReadyPin.toLowerCase()}`, 'control.ready_n') ?
+        null : bindInput('cpu', cpuReadyPin);
     const readCPUSize = bindInput('cpu', cpuTerminal('bs16_n'));
-    const readDMAReady = dma ? bindInput('dma', 'ready_n') : null;
+    const readDMAReady = dma && !hasSoleDriver('dma.ready_n', 'control.ready_n') ?
+        bindInput('dma', 'ready_n') : null;
     const readDMASize = dma ? bindInput('dma', 'bs16_n') : null;
     const readWrite = bindInput('control', 'w_r');
     const readPOSTSelect = bindInput('control', 'post_selected');
@@ -914,10 +926,7 @@ export function createI80386DXMemoryBoard({
     const readCascadeRequest = cascade ? bindInput('dma_secondary', 'dreq4') : null;
     // Nothing between primary arbitration and secondary HOLD can drive
     // this net when the only driver is the primary HOLD output.
-    const cascadeRequestNet = compiled && cascade ? circuit.root('dma_secondary.dreq4') : null;
-    const reuseCascadeRequest = cascadeRequestNet !== null &&
-        circuit.root('dma.hold_out') === cascadeRequestNet &&
-        [...circuit.outputs].every(pin => pin === 'dma.hold_out' || circuit.root(pin) !== cascadeRequestNet);
+    const reuseCascadeRequest = cascade && hasSoleDriver('dma_secondary.dreq4', 'dma.hold_out');
     const readCascadeGrant = cascade ? bindInput('dma_secondary', 'hlda') : null;
     const readTimerReset = timer ? bindInput('pit', 'reset') : null;
     const readTimerClock = timer ? bindInput('pit', 'clk0') : null;
@@ -1383,8 +1392,8 @@ export function createI80386DXMemoryBoard({
                 releaseReady = true;
             }
             settleMemory();
-            const ready = dmaActive ? readDMAReady() : readCPUReady();
-            if (ready !== Number(!acknowledge)) {
+            const readReady = dmaActive ? readDMAReady : readCPUReady;
+            if (readReady && readReady() !== Number(!acknowledge)) {
                 throw new CircuitFault('READY_MISMATCH', 'controller and bus master disagree on READY#');
             }
             if (acknowledge && dmaActive && (readRAMSelect() !== 1 ||

@@ -62,6 +62,24 @@ test('batch stops before executing a breakpoint and honors held READY across the
     assert.equal(board.runPhases(64).postByte, 0x55);
 });
 
+test('compiled board checks an open, rewired or contended READY# before an acknowledgement', () => {
+    for (const [wiring, code] of [['open', 'FLOATING'], ['grounded', 'READY_MISMATCH'], ['contended', 'CONTENTION']]) {
+        const board = createI80386DXMemoryBoard({
+            enabled: true, cpuPackage: 'pga132', netBackend: 'compiled',
+            editWires: wires => {
+                const ready = wires.find(link => link.from === 'control' && link.fromTerminal === 'ready_n' &&
+                    link.to === 'cpu');
+                assert.ok(ready);
+                const ground = {...ready, from: 'inputs', fromTerminal: 'gnd'};
+                if (wiring === 'contended') return [...wires, ground];
+                const disconnected = wires.filter(link => link !== ready);
+                return wiring === 'grounded' ? [...disconnected, ground] : disconnected;
+            }
+        });
+        assert.throws(() => board.stepPhase({reset: true}), {code});
+    }
+});
+
 test('a halted batch returns on a wired NMI even when ordinary bus stops are disabled', () => {
     const board = boot({netBackend: 'compiled', rom: createI80386DXNMIROM(), nmi: true});
     const halted = board.runPhases(240);
