@@ -143,6 +143,11 @@ function parallelMemory(selPin, terminals, fill, eeprom) {
                 if (leavingWrite && state._armed && state._pending) {
                     const { a, byte } = state._pending;
                     if (!(eeprom && part?.params?.readOnly)) {
+                        // TIMING APPROXIMATION for the 28C256: the byte lands
+                        // on the trailing edge. The part's millisecond-scale
+                        // internal write time, /DATA polling and toggle-bit busy
+                        // status are not modelled; callers must not read this
+                        // as a qualified programming-delay model (ENG-31).
                         if(deferWrite)deferWrite(a,byte);
                         else state.mem[a] = byte;
                     }

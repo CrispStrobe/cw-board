@@ -378,10 +378,16 @@ while circuit integration remains open):
   LAB-32 `src/line-follower.js` — control/mechanics oracles and independent
   references for the real benches listed above.
 
-- [ ] **ENG-31 · P1 · EEPROM programmer.** Reuse [28C256 edge commits](../src/devices/bus-memory.js) and expose a verified image for another socket.
+- [x] **ENG-31 · P1 · EEPROM programmer.** Reuse [28C256 edge commits](../src/devices/bus-memory.js) and expose a verified image for another socket.
   **Done when** a wired writer programs and reads back a pattern, the exported bytes boot
   a second fixture and write protection, stuck WE and an address swap between programming
   and verification each reveal a mismatch. Declare any approximation of programming delay.
+  Implemented in `test/eng-31-eeprom-programmer.test.mjs`: the wired rig commits on the
+  write trailing edge, programs/reads back a pattern, exports the verified image to boot a
+  second W65C02 fixture, and shows read-only protection, stuck-high /WE and address swaps
+  in either programming/verification direction as mismatches. The 28C256 model and test
+  declare the approximation: no millisecond write cycle, /DATA polling or toggle-bit busy
+  delay is modelled.
 
 - [ ] **ENG-32 · P2 · Links.** After ENG-03, connect serial, optical, FSK, parallel
   handshake and packet bridges.
