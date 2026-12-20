@@ -134,6 +134,12 @@ IRQ/FIRQ vector entry and RTI with distinct frame sizes, monitor echo through
 the ACIA, configured ACIA/PIA relocation, and a broken reset vector faulting
 before startup. Verified in `test/eng-26-mc6809-trainer.test.mjs`.
 
+**ENG-33** *(CLAIMED 2026-12-20 by OpenCode on `feat/eng-33-storage-qualification`;
+landing only)* — Storage qualification fixture: exercise cassette FSK/WAV, SPI
+SD, 8-bit CompactFlash and floppy adapters independently through their exposed
+interfaces for save/reopen, malformed or missing media, and image-preserving
+refused writes.
+
 **LAND-UI-LANES** *(DONE 2026-12-19, #919 at `78719c94`; cw-circuit-ui
 pinned it in #263)* — merge three engine branches that have no PR and are not on
 master, in ONE landing PR, so cw-circuit-ui can repin and land their UI
