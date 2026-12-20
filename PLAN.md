@@ -122,6 +122,13 @@ zero-page memory byte it selects and writes it to DSP after the CB1/CRB7
 display-ready handshake. Verified in `test/eng-25-apple1-pia.test.mjs` with
 independent ready, busy and lost-strobe tests.
 
+**ENG-26** *(Implemented 2026-12-20 in `src/m6809-trainer.js`)* — MC6809
+trainer with 4 KiB ROM at F000-FFFF, 32 KiB SRAM at 0000-7FFF and an MC6850 ACIA
+at A000/A001. Fixture tests cover X/Y/U/S indexed addressing, PSHS/PULS stack
+frames, IRQ/FIRQ vector entry and RTI with distinct frame sizes, monitor echo
+through the ACIA, and a broken reset vector faulting before startup. Verified in
+`test/eng-26-mc6809-trainer.test.mjs`.
+
 **LAND-UI-LANES** *(DONE 2026-12-19, #919 at `78719c94`; cw-circuit-ui
 pinned it in #263)* — merge three engine branches that have no PR and are not on
 master, in ONE landing PR, so cw-circuit-ui can repin and land their UI
