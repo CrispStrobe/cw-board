@@ -93,6 +93,14 @@ XFER, and the DAC->ADC loopback matches within one LSB. Cut-reference and
 cut-XFER controls collapse the channel distinction and hold staged data
 respectively.
 
+**ENG-31** *(Implemented 2026-12-20 in `test/eng-31-eeprom-programmer.test.mjs`)*
+— 28C256 EEPROM programmer fixture: a wired writer commits on the write trailing
+edge, programs and reads back a pattern, exports the verified bytes to boot a
+second W65C02 fixture, and shows read-only write protection, stuck-high /WE and a
+programming-versus-verification address swap each produce a mismatch. The bus
+memory model and fixture declare the timing approximation: no millisecond write
+cycle, /DATA polling or toggle-bit busy delay is modelled.
+
 **LAND-UI-LANES** *(DONE 2026-12-19, #919 at `78719c94`; cw-circuit-ui
 pinned it in #263)* — merge three engine branches that have no PR and are not on
 master, in ONE landing PR, so cw-circuit-ui can repin and land their UI
