@@ -112,3 +112,35 @@ test('opening the wired ALE link leaves LE low and stops the SRAM demo reaching 
   assert.equal(board.getDeviceState('ram').mem[0x2001], 0);
   assert.equal(cpu.ioWrites.length, 0);
 });
+
+test('changing the instruction rate cannot shorten an in-flight bus transfer', () => {
+  const board = bench();
+  board.setControl('run', 1);
+  const state = board.getDeviceState('cpu');
+  for (let n = 0; n < 8 && state.phase !== 'release'; n++) board.advanceTo(state._wakeNs);
+  assert.equal(state.phase, 'release');
+  const release = state._wakeNs;
+  board.setPartParam('cpu', 'instructionHz', 1000);
+  assert.equal(state._wakeNs, release);
+  board.advanceTo(release);
+  const cpu = advanceBench(board, 1_000_000_000n);
+  assert.equal(cpu.halted, true);
+  assert.equal(cpu.fault, null);
+  assert.equal(board.getDeviceState('ram').mem[0x2001], 0x22);
+});
+
+test('opening ALE after latching a nonzero byte preserves that stale address', () => {
+  const board = bench();
+  board.setControl('run', 1);
+  const state = board.getDeviceState('cpu');
+  const latch = board.getDeviceState('latch');
+  for (let n = 0; n < 12 && !(state.phase === 'hold' && latch.reg === 1); n++) board.advanceTo(state._wakeNs);
+  assert.equal(state.phase, 'hold');
+  assert.equal(latch.reg, 1);
+  board.setControl('link', 0);
+  const cpu = advanceBench(board, 300_000_000n);
+  assert.equal(latch.reg, 1);
+  assert.ok(cpu.busTrace.length > 3);
+  assert.ok(cpu.busTrace.slice(1).every(transfer => transfer.latchedLow === 1));
+  assert.equal(board.getDeviceState('ram').mem[0x2001], 0);
+});

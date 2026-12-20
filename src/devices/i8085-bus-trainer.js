@@ -162,7 +162,10 @@ export function registerI8085BusTrainer() {
       }
       state.inputs = levels;
       if (state._wakeNs !== null && timeNs >= state._wakeNs) {
-        advanceTransfer(state, read, ground, timeNs, period);
+        // An edit to the rate takes effect on the next instruction. It
+        // cannot shorten an address or write hold that is already underway.
+        if (state.phase === 'idle') state.instructionPeriod = period;
+        advanceTransfer(state, read, ground, timeNs, state.instructionPeriod);
       }
       return publishBus(state);
     }
