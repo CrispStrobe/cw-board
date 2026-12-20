@@ -185,6 +185,13 @@ complete.
   16-bit I/O work with
   [SHEN-0/1](../ROADMAP.md#bill-shen-standalone-machines--independent-compatibility--2026-11-29).
   Keep Z80ALL boot qualification separate.
+  Implemented in `src/z80-machine.js` / `test/eng-15-timer-sound-storage.test.mjs`:
+  the existing Z8430 CTC interrupt vector is exposed on the port bus, standalone
+  AY-3-8912 select/data `psg8912` and 8-bit CompactFlash `cf8` port cards are
+  supported, timer-driven ISR writes change the AY tone sequence, a CF sector
+  read restores saved AY state in a fresh machine, and omitting each card breaks
+  its own observation. Shared banked and 16-bit I/O work stays with SHEN-0/1 and
+  Z80ALL boot qualification remains separate.
 
 ## BB-VIDEO · Build video from signals
 

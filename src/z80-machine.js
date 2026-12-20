@@ -26,6 +26,7 @@ import { ZXULA } from './zx-ula.js';
 import { ZXTape } from './zx-tape.js';
 import { hasTzxSignature, tzxToTape } from './zx-tzx.js';
 import { AY38912 } from './ay-3-8912.js';
+import { CompactFlash8 } from './compactflash.js';
 import { Latch374 } from './latch374.js';
 import { Buffer244 } from './buffer244.js';
 import {
@@ -203,6 +204,41 @@ export class Z80Machine {
                 for (let ch = 0; ch < 4; ch++) {
                     mapPort(p.at + ch, { chip, rs: ch });
                 }
+            } else if (p.kind === 'psg8912') {
+                // Standalone AY-3-8910/8912 port card: even offset selects
+                // the register, odd offset reads/writes its data. The chip
+                // mirrors the 6502 psg8912 contract so audioTone() and the
+                // sample renderer see the same core.
+                const ay = new AY38912({ clockHz: p.xtal || config.clockHz });
+                const ayRatio = (p.xtal || config.clockHz) / config.clockHz;
+                const readMask = p.readMask ?? 2;
+                const chip = {
+                    ay,
+                    read: (rs) => (((readMask >> (rs & 1)) & 1) ? ay.read() : 0xff),
+                    write: (rs, v) => { if ((rs & 1) === 0) ay.select(v); else ay.write(v); },
+                    advance: (n) => ay.advance(n * ayRatio),
+                };
+                this.chips[p.name] = chip;
+                mapPort(p.at, { chip, rs: 0 });
+                mapPort(p.at + 1, { chip, rs: 1 });
+            } else if (p.kind === 'cf8') {
+                // 8-bit CompactFlash task-file card at eight consecutive
+                // ports (DATA..STATUS/COMMAND), preserving the LAB-19 core
+                // and its removal/error semantics for the Z80 bus.
+                const card = new CompactFlash8({
+                    image: p.image,
+                    sectors: p.sectors ?? 8,
+                    present: p.present ?? true,
+                });
+                const chip = {
+                    card,
+                    read: (rs) => card.readPort(rs),
+                    write: (rs, v) => card.writePort(rs, v),
+                };
+                this.chips[p.name] = chip;
+                for (let rs = 0; rs < 8; rs++) {
+                    mapPort((p.at + rs) & 0xff, { chip, rs });
+                }
             } else {
                 throw new Error(`unknown port chip kind: ${p.kind}`);
             }
@@ -325,6 +361,32 @@ export class Z80Machine {
     }
 
     get tMs() { return this.cycles * 1000 / this.clockHz; }
+
+    /** Every chip on this machine that can render samples. */
+    _audioSources() {
+        const out = [];
+        for (const c of Object.values(this.chips || {})) {
+            const cand = c && c.ay ? c.ay : c;
+            if (cand && typeof cand.renderAudio === 'function') out.push(cand);
+        }
+        return out;
+    }
+
+    /** Whether capabilities().audio may advertise 'samples'. */
+    canRenderAudio() { return this._audioSources().length > 0; }
+
+    /** Per-voice `{hz, on, vol}` from standalone or 128K AY chips. */
+    audioTone() {
+        const out = [];
+        for (const c of Object.values(this.chips || {})) {
+            const cand = c && c.ay ? c.ay : c;
+            if (!cand || typeof cand.audioTone !== 'function') continue;
+            const t = cand.audioTone();
+            if (Array.isArray(t)) out.push(...t);
+            else if (t) out.push(t);
+        }
+        return out;
+    }
 
     /** Latch outputs as pin edges — Q, not P: a '374 output is always
      *  driven, no DDR exists. Identical contract to the 6502 machine. */
