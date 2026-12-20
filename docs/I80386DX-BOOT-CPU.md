@@ -1146,8 +1146,10 @@ and writes with the high bit set.
 When idle memory banks share power and command nets, the compiled solver
 checks those nets together. It skips a bank's preview when both commands
 are inactive, or when the bank's resolved select is high and the power
-and command levels are valid. Active banks still preflight and commit
-together, and unresolved inputs go through the bank's ordered pin checks.
+and command levels are valid. The solver maintains the deselected mask
+as nets publish, so checking idle banks requires no separate select
+read. Active banks still preflight and commit together, and unresolved
+inputs go through the bank's ordered pin checks.
 
 The masked memory solver consumes data-pin notifications while a bank
 is writing. Entering a write cycle samples the settled pins after

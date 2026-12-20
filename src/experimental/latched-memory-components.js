@@ -278,11 +278,9 @@ export function createMaskedBusMemorySettlement(circuit, memories, {exclusiveDat
         };
     }
     const pinGroups = pins => memories.map(bank => pins.map(pin => [bank.id, pin]));
-    const controlChanges = circuit.watchPinGroups(memories.map(bank =>
-        [...MEMORY_CONTROL_PINS, bank.select].map(pin => [bank.id, pin])));
     // A group of banks often shares power and command signals. Validate
-    // those pins once and narrow the idle-bank checks with a packed sample
-    // of the physical selects. A bad or unresolved input still goes through
+    // those pins once and narrow the idle-bank checks using the current
+    // resolved physical selects. A bad or unresolved input still goes through
     // the bank's ordered checks, preserving pin-specific diagnostics.
     const controlGroups = new Map();
     for (const [i, bank] of memories.entries()) {
@@ -296,10 +294,12 @@ export function createMaskedBusMemorySettlement(circuit, memories, {exclusiveDat
         group.mask |= 1 << i;
     }
     const sharedControls = [...controlGroups.values()].filter(({mask}) => (mask & (mask - 1)) !== 0);
-    const readSelects = sharedControls.length ?
-        circuit.tryVectorReader(memories.map(({id, select}) => [id, select])) : null;
     let sharedControlMask = 0;
     for (const {mask} of sharedControls) sharedControlMask |= mask;
+    const bankControls = memories.map(bank => [...MEMORY_CONTROL_PINS, bank.select].map(pin => [bank.id, pin]));
+    const sharedSelects = sharedControlMask ?
+        circuit.watchPinGroups(bankControls, {highPins: memories.map(({id, select}) => [id, select])}) : null;
+    const controlChanges = sharedSelects?.changed ?? circuit.watchPinGroups(bankControls);
     const addressChanges = circuit.watchPinGroups(pinGroups(MEMORY_ADDRESS_PINS));
     const dataChanges = circuit.watchPinGroups(pinGroups(MEMORY_DATA_PINS));
     const models = new Map();
@@ -325,7 +325,7 @@ export function createMaskedBusMemorySettlement(circuit, memories, {exclusiveDat
             let pending = dirty | eager;
             const idleChecks = dirty & idle & sharedControlMask & ~(again | eager);
             if (idleChecks) {
-                let selects;
+                const deselected = sharedSelects.high();
                 for (const {mask, read} of sharedControls) {
                     const candidates = idleChecks & mask;
                     if (!candidates) continue;
@@ -333,10 +333,7 @@ export function createMaskedBusMemorySettlement(circuit, memories, {exclusiveDat
                     if (word === null || (word & 3) !== 1) continue;
                     // VCC is high, GND is low, and both commands are inactive.
                     if (word === 0b1101) pending &= ~candidates;
-                    else {
-                        if (selects === undefined) selects = readSelects();
-                        if (selects !== null) pending &= ~(candidates & selects);
-                    }
+                    else pending &= ~(candidates & deselected);
                 }
             }
             if (!pending) return;

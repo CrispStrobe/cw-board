@@ -289,8 +289,14 @@ export class CompiledDigitalCircuit {
         const watchers=this.#watchers[n];
         if(watchers)
             for(const watcher of watchers) {
-                if(watcher.group)watcher.group.changed|=watcher.mask;
-                else watcher.revision=revision;
+                if(watcher.group) {
+                    watcher.group.changed|=watcher.mask;
+                    const highMask=watcher.highMask;
+                    if(highMask) {
+                        if(code===1)watcher.group.high|=highMask;
+                        else watcher.group.high&=~highMask;
+                    }
+                } else watcher.revision=revision;
             }
         this.#publishedCodes[n]=code;
     }
@@ -464,7 +470,9 @@ export class CompiledDigitalCircuit {
         for(const [part,pin] of terminals)nets.add(this.#lookup(part,pin).net);
         return this.#watchNets(nets);
     }
-    watchPinGroups(groups) {
+    // When requested, track one physical select per group alongside the
+    // change mask. Only a published binary high counts as deselected.
+    watchPinGroups(groups, {highPins = null} = {}) {
         if(!Array.isArray(groups)||groups.length>32)throw new RangeError('compiled watch groups 0..32');
         const masks=new Map();
         for(const [index,terminals] of groups.entries()) {
@@ -473,18 +481,31 @@ export class CompiledDigitalCircuit {
                 masks.set(net,(masks.get(net)??0)|(1<<index));
             }
         }
-        const group={changed:(2**groups.length-1)|0};
+        const group={changed:(2**groups.length-1)|0,high:0};
+        const highMasks=highPins?new Map():null;
+        if(highPins) {
+            if(!Array.isArray(highPins)||highPins.length!==groups.length)throw new RangeError('compiled high pins must match groups');
+            for(const [index,terminal] of highPins.entries()) {
+                if(!terminal)continue;
+                const net=this.#lookup(...terminal).net;
+                const bit=1<<index;
+                highMasks.set(net,(highMasks.get(net)??0)|bit);
+                if(this.#publishedCodes[net]===1)group.high|=bit;
+                masks.set(net,(masks.get(net)??0)|bit);
+            }
+        }
         for(const [net,mask] of masks) {
             const watchers=this.#watchers[net]??=[];
-            const watcher={group,mask};
+            const watcher={group,mask,highMask:highMasks?.get(net)??0};
             if(Array.isArray(watchers))watchers.push(watcher);
             else watchers.add(watcher);
         }
-        return ()=>{
-            const changed=group.changed;
+        const changed=()=>{
+            const mask=group.changed;
             group.changed=0;
-            return changed;
+            return mask;
         };
+        return highPins?{changed,high:()=>group.high}:changed;
     }
     bind(part) {
         if(this.#bound.has(part))return this.#bound.get(part);

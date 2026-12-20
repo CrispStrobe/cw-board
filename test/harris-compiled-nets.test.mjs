@@ -728,7 +728,8 @@ for (const exclusiveDataDrivers of [false, true]) test(
 for (const sharedControls of [false, true]) test(
     `masked memory settlement preserves a staged write when a later bank faults (shared controls=${sharedControls})`, () => {
     const banks = ['first', 'second'].map(id => new DigitalBusMemoryAdapter({
-        enabled: true, id, kind: '62256', model: getDevice('62256'), writeJournal: true
+        enabled: true, id, kind: '62256', model: getDevice('62256'), writeJournal: true,
+        contents: id === 'second' ? Uint8Array.of(0, 0x42) : undefined
     }));
     const pins = banks[0].part().pins;
     const source = [...pins, 'second_power', 'second_select'];
@@ -766,6 +767,43 @@ for (const sharedControls of [false, true]) test(
     assert.equal(banks[0].inspect().bytes[0], 2);
     assert.equal(banks[0].inspect().writes, 1);
     assert.equal(banks[1].inspect().writes, 0);
+    if (sharedControls) {
+        // Changes while both commands are inactive still matter when the
+        // next READ enables a bank on the shared control nets.
+        const data = banks[1].part().outputs;
+        net.drive('source', Object.fromEntries(data.map(pin => [pin, 'Z'])));
+        net.drive('source', {csb: 1, second_select: 0, a0: 1});
+        settle();
+        net.drive('source', {oeb: 0});
+        settle();
+        assert.equal(net.bind('second').vectorReader(data)(), 0x42);
+        net.drive('source', {second_select: 'Z'});
+        assert.throws(settle, /FLOATING: second\.csb/);
+    }
+});
+
+test('grouped high masks track only published binary-high levels', () => {
+    const circuit = new CompiledDigitalCircuit({
+        enabled: true,
+        parts: ['first', 'second'].map(id => ({id, pins: ['p'], outputs: ['p']})),
+        wires: [wire('first', 'second')]
+    });
+    circuit.drive('first', {p: 1});
+    circuit.settle();
+    const watch = circuit.watchPinGroups([[['first', 'p']], [['second', 'p']]],
+        {highPins: [['first', 'p'], ['second', 'p']]});
+    assert.equal(watch.high(), 3);
+    assert.equal(watch.changed(), 3);
+    circuit.drive('second', {p: 0});
+    circuit.resolve();
+    assert.equal(watch.high(), 3);
+    assert.equal(watch.changed(), 0);
+    circuit.settle();
+    assert.equal(watch.high(), 0);
+    assert.equal(watch.changed(), 3);
+    circuit.drive('second', {p: 'Z'});
+    circuit.settle();
+    assert.equal(watch.high(), 3);
 });
 
 test('masked memory settlement rechecks a control net fed by a read output', () => {
