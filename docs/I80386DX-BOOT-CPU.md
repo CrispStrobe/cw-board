@@ -951,7 +951,10 @@ the CPU and DMA bus sequencers, `--native-uart=kernel.wasm` selects
 COM1 and `--native-pit=kernel.wasm` selects the wired 8254 counter 0.
 These optional engines share the board's checkpoint format with
 their JavaScript equivalents. The populated floppy board resolves
-the complete circuit on the JavaScript phase scheduler.
+the complete circuit on the JavaScript phase scheduler. On a closing
+phase, the Wasm sequencer only needs a second input query when the
+resolved READY# pin is sampled low. A high READY# stalls the transfer
+without sampling BS16# or the data bus.
 
 For independent transfers, `board.createNativeMemoryRegion(wasmBytes)`
 admits a fresh signal-pin board with ROM, SRAM, COM1 and the wired

@@ -67,6 +67,43 @@ busTest('Wasm 386DX phase batches match the packed JS bus through READY waits, B
     });
 });
 
+busTest('native closing phases sample only the pins enabled by READY#', () => {
+    const bus = new NativeI80386DXBus({...enabled, module});
+    const clock = inputs => {
+        const read = readPins(inputs);
+        const sampled = [];
+        bus.beginPhase(read, 'vector');
+        const transfer = bus.endPhase(pin => {
+            sampled.push(pin);
+            return read(pin);
+        });
+        return {sampled, transfer};
+    };
+    assert.deepEqual(clock({reset: 1}).sampled, ['reset']);
+    for (let phase = 0; phase < 2; phase++) clock();
+    bus.submit({kind: 'memory-read', address: 0x500, width: 4});
+    for (let phase = 0; phase < 3; phase++) {
+        assert.deepEqual(clock({ready: 1}), {sampled: ['reset'], transfer: null});
+    }
+    assert.deepEqual(clock({ready: 1}), {sampled: ['reset', 'ready_n'], transfer: null});
+    assert.deepEqual(clock(), {sampled: ['reset'], transfer: null});
+
+    const {sampled, transfer} = clock({data: 0x89abcdef});
+    assert.deepEqual(sampled.slice(0, 3), ['reset', 'ready_n', 'bs16_n']);
+    assert.deepEqual(sampled.slice(3), Array.from({length: 32}, (_, bit) => `d${bit}`));
+    assert.deepEqual(transfer, {kind: 'memory-read', address: 0x500, width: 4, waits: 1, value: 0x89abcdef});
+
+    bus.submitInterruptAcknowledge();
+    const beats = [];
+    for (let phase = 0; phase < 20 && beats.length < 2; phase++) {
+        const result = clock({data: 0x89abcd33});
+        if (result.transfer) beats.push(result);
+    }
+    assert.deepEqual(beats.map(({transfer}) => [transfer.beat, transfer.value]), [[1, undefined], [2, 0x33]]);
+    assert.deepEqual(beats[0].sampled, ['reset', 'ready_n']);
+    assert.deepEqual(beats[1].sampled, ['reset', 'ready_n', ...Array.from({length: 8}, (_, bit) => `d${bit}`)]);
+});
+
 busTest('Wasm CPU and DMA bus sequencers preserve every wired floppy phase', () => {
     const options = {enabled: true, cpuPackage: 'pga132', netBackend: 'compiled', pit: true,
         floppy: true, atDMA: true, pic: true, rom: createI80386DXFloppyROM({count: 4, pic: true}),

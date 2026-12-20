@@ -3,6 +3,7 @@ import {describeI80386DXBus, writeBusVector, I80386DX_CONTROL_PINS} from '../i80
 
 const ADDRESS = bitPins('a', 32).slice(2);
 const DATA = bitPins('d', 32);
+const INTERRUPT_DATA = DATA.slice(0, 8);
 const RELEASED_ADDRESS = Object.freeze(Object.fromEntries(ADDRESS.map(pin => [pin, 'Z'])));
 const RELEASED_DATA = Object.freeze(Object.fromEntries(DATA.map(pin => [pin, 'Z'])));
 const HELD_CONTROL = Object.freeze(Object.fromEntries(I80386DX_CONTROL_PINS.map(pin =>
@@ -90,9 +91,11 @@ export class NativeI80386DXBus {
         const reset = input(read, 'reset');
         const hold = e.dx_bus_begin_inputs(reset) ? input(read, 'hold') : 0;
         check(e.dx_bus_begin(reset, hold), 'endPhase required');
-        const [flags, wordAddress, wordData, controlValue, controlZ] = this.#drives;
-        const address = flags & 1 ? wordAddress : null;
-        const data = flags & 2 ? wordData : null;
+        const drives = this.#drives;
+        const flags = drives[0];
+        const address = flags & 1 ? drives[1] : null;
+        const data = flags & 2 ? drives[2] : null;
+        const controlValue = drives[3], controlZ = drives[4];
         if (packed === 'vector') return writeBusVector(vector ?? {}, address, data, controlValue, controlZ);
         const controls = controlZ ? HELD_CONTROL : bitDrives(I80386DX_CONTROL_PINS, controlValue);
         if (packed) return {address, data, controls};
@@ -107,11 +110,13 @@ export class NativeI80386DXBus {
             const reset = input(read, 'reset');
             const maybeReady = e.dx_bus_end_inputs(reset, 1);
             const ready = maybeReady & NEED_READY ? input(read, 'ready_n') : 0;
-            const requested = e.dx_bus_end_inputs(reset, ready);
+            // The first query uses READY# high. Only a sampled low can
+            // enable extra inputs, so avoid a second Wasm call otherwise.
+            const requested = maybeReady && !ready ? e.dx_bus_end_inputs(reset, ready) : maybeReady;
             const narrow = requested & NEED_SIZE ? input(read, 'bs16_n') === 0 : false;
             if (requested & NEED_SIZE && e.dx_bus_second_beat() && !narrow) check(4);
             let data = 0;
-            if (requested & NEED_VECTOR) data = readBits(DATA.slice(0, 8), pin => input(read, pin));
+            if (requested & NEED_VECTOR) data = readBits(INTERRUPT_DATA, pin => input(read, pin));
             else if (requested & NEED_DATA) data = readDataWord ? readDataWord() : readBits(DATA, pin => input(read, pin));
             const result = e.dx_bus_end(reset, ready, Number(narrow), data);
             check(result);
@@ -123,9 +128,11 @@ export class NativeI80386DXBus {
     }
 
     #completion() {
-        const [id, address, width, waits, beat, word] = this.#receipt;
-        const value = id === 3 || id === 5 || beat === 1 ? undefined : word;
-        return {kind: KINDS[id], address, width, waits, ...(beat ? {beat} : {}), value};
+        const receipt = this.#receipt;
+        const id = receipt[0], beat = receipt[4];
+        const value = id === 3 || id === 5 || beat === 1 ? undefined : receipt[5];
+        return {kind: KINDS[id], address: receipt[1], width: receipt[2], waits: receipt[3],
+            ...(beat ? {beat} : {}), value};
     }
 
     runResolvedPhases(inputs, {trace = false} = {}) {
