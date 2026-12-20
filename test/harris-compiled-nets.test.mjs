@@ -725,7 +725,8 @@ for (const exclusiveDataDrivers of [false, true]) test(
     assert.deepEqual(outputs.at(-1), [0xa6, 0, 0xff]);
 });
 
-test('masked memory settlement preserves a staged write when a later bank faults', () => {
+for (const sharedControls of [false, true]) test(
+    `masked memory settlement preserves a staged write when a later bank faults (shared controls=${sharedControls})`, () => {
     const banks = ['first', 'second'].map(id => new DigitalBusMemoryAdapter({
         enabled: true, id, kind: '62256', model: getDevice('62256'), writeJournal: true
     }));
@@ -734,7 +735,7 @@ test('masked memory settlement preserves a staged write when a later bank faults
     const net = new CompiledDigitalCircuit({
         enabled: true, parts: [...banks.map(bank => bank.part()), {id: 'source', pins: source, outputs: source}],
         wires: banks.flatMap(({id}) => pins.map(pin => ({from: 'source', to: id,
-            fromTerminal: id === 'second' && pin === 'vcc' ? 'second_power' :
+            fromTerminal: !sharedControls && id === 'second' && pin === 'vcc' ? 'second_power' :
                 id === 'second' && pin === 'csb' ? 'second_select' : pin, toTerminal: pin})))
     });
     const settle = createMaskedBusMemorySettlement(net, banks);
@@ -751,10 +752,16 @@ test('masked memory settlement preserves a staged write when a later bank faults
     settle();
     assert.deepEqual(banks[0].inspect().pending, {a: 0, byte: 2});
 
-    net.drive('source', {web: 1, second_power: 'Z'});
-    assert.throws(settle, /FLOATING: second\.vcc/);
+    if (sharedControls) {
+        net.drive('source', {web: 1, oeb: 0, second_select: 'Z'});
+        assert.throws(settle, /FLOATING: second\.csb/);
+    } else {
+        net.drive('source', {web: 1, second_power: 'Z'});
+        assert.throws(settle, /FLOATING: second\.vcc/);
+    }
     assert.equal(banks[0].inspect().writes, 0);
-    net.drive('source', {second_power: 1});
+    // Both commands are inactive, so an unresolved select is immaterial.
+    net.drive('source', {second_power: 1, oeb: 1});
     settle();
     assert.equal(banks[0].inspect().bytes[0], 2);
     assert.equal(banks[0].inspect().writes, 1);

@@ -280,6 +280,26 @@ export function createMaskedBusMemorySettlement(circuit, memories, {exclusiveDat
     const pinGroups = pins => memories.map(bank => pins.map(pin => [bank.id, pin]));
     const controlChanges = circuit.watchPinGroups(memories.map(bank =>
         [...MEMORY_CONTROL_PINS, bank.select].map(pin => [bank.id, pin])));
+    // A group of banks often shares power and command signals. Validate
+    // those pins once and narrow the idle-bank checks with a packed sample
+    // of the physical selects. A bad or unresolved input still goes through
+    // the bank's ordered checks, preserving pin-specific diagnostics.
+    const controlGroups = new Map();
+    for (const [i, bank] of memories.entries()) {
+        if (bank.preview !== DigitalBusMemoryAdapter.prototype.preview) continue;
+        const key = JSON.stringify(MEMORY_CONTROL_PINS.map(pin => circuit.root(`${bank.id}.${pin}`)));
+        let group = controlGroups.get(key);
+        if (!group) {
+            group = {mask: 0, read: bindings[i].tryVectorReader(MEMORY_CONTROL_PINS)};
+            controlGroups.set(key, group);
+        }
+        group.mask |= 1 << i;
+    }
+    const sharedControls = [...controlGroups.values()].filter(({mask}) => (mask & (mask - 1)) !== 0);
+    const readSelects = sharedControls.length ?
+        circuit.tryVectorReader(memories.map(({id, select}) => [id, select])) : null;
+    let sharedControlMask = 0;
+    for (const {mask} of sharedControls) sharedControlMask |= mask;
     const addressChanges = circuit.watchPinGroups(pinGroups(MEMORY_ADDRESS_PINS));
     const dataChanges = circuit.watchPinGroups(pinGroups(MEMORY_DATA_PINS));
     const models = new Map();
@@ -289,7 +309,7 @@ export function createMaskedBusMemorySettlement(circuit, memories, {exclusiveDat
     const modelMasks = [...models];
     const previews = new Array(memories.length);
     const all = (2 ** memories.length - 1) | 0;
-    let active = 0, writing = 0, again = all;
+    let active = 0, idle = 0, writing = 0, again = all;
     return () => {
         circuit.settle();
         let eager = 0;
@@ -302,7 +322,23 @@ export function createMaskedBusMemorySettlement(circuit, memories, {exclusiveDat
             const dirty = again | controlChanges() | (addressChanges() & active) |
                 (writing ? dataChanges() & writing : 0);
             if (!dirty && pass) return;
-            const pending = dirty | eager;
+            let pending = dirty | eager;
+            const idleChecks = dirty & idle & sharedControlMask & ~(again | eager);
+            if (idleChecks) {
+                let selects;
+                for (const {mask, read} of sharedControls) {
+                    const candidates = idleChecks & mask;
+                    if (!candidates) continue;
+                    const word = read();
+                    if (word === null || (word & 3) !== 1) continue;
+                    // VCC is high, GND is low, and both commands are inactive.
+                    if (word === 0b1101) pending &= ~candidates;
+                    else {
+                        if (selects === undefined) selects = readSelects();
+                        if (selects !== null) pending &= ~(candidates & selects);
+                    }
+                }
+            }
             if (!pending) return;
             if (pass === 8) throw new CircuitFault('MEMORY_NON_CONVERGENT', 'no fixpoint after 8 passes');
             // Keep a retry valid if any preview throws before the commit loop.
@@ -323,8 +359,13 @@ export function createMaskedBusMemorySettlement(circuit, memories, {exclusiveDat
                 preview.commit();
                 if (preview.needsSample ?? preview.changed) again |= bit;
                 const cycle = memories[i].state._cycle;
-                if (cycle === 'idle') active &= ~bit;
-                else active |= bit;
+                if (cycle === 'idle') {
+                    active &= ~bit;
+                    idle |= bit;
+                } else {
+                    active |= bit;
+                    idle &= ~bit;
+                }
                 if (cycle === 'write') writing |= bit;
                 else writing &= ~bit;
                 if (preview.output !== undefined) {

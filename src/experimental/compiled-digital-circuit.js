@@ -453,6 +453,12 @@ export class CompiledDigitalCircuit {
             return changed;
         };
     }
+    tryVectorReader(terminals) {
+        if(!Array.isArray(terminals)||terminals.length>32)throw new RangeError('compiled vector width 0..32');
+        const nets=Uint32Array.from(terminals,([part,pin])=>this.#lookup(part,pin).net);
+        const levels=this.#publishedCodes;
+        return ()=>sampleVector(levels,nets);
+    }
     watchPins(terminals) {
         const nets=new Set();
         for(const [part,pin] of terminals)nets.add(this.#lookup(part,pin).net);
