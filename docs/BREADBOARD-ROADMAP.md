@@ -915,3 +915,19 @@ circuit, guest and engine revisions, declared fidelity, clock and work limits, e
 values and actual results. Report skipped checks separately. Supply the verified commit
 for downstream integration. A host lesson needs its own edited-circuit run at that
 revision.
+
+### Classic CPU debugger qualification
+
+The 8085, CDP1802 and MC6809 targets accept binary program images through
+the shared factory and expose instruction stepping, pre-execution address
+breakpoints and passive memory reads. The 8085 starts at $0000. The CDP1802
+runs from its load address by default and stops at IDL. The MC6809 gets its
+reset address from the supplied image and exposes serial input and output
+when its board configuration contains an ACIA.
+
+Reset restores the most recently accepted image. The MC6809 binary slot
+uses the configured ROM region, including relocated regions. Debugger
+stepping advances an attached board's clock across resets. These tests
+cover the instruction-level model and the debugger/media contract.
+Circuit Editor still needs saved circuits and controls that expose the ELF
+switches and Q output, the 8085 bus, and the MC6809 trainer console.

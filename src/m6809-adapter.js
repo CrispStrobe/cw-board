@@ -6,38 +6,30 @@ import { M6809Trainer, M6809_TRAINER } from './m6809-trainer.js';
 import { createClassicCpuAdapter } from './classic-cpu-debug.js';
 
 export function createM6809Adapter(options = {}) {
-    const config = options.config ?? M6809_TRAINER;
-    const rom = options.rom;
-    if (!(rom instanceof Uint8Array)) {
-        throw new RangeError('M6809 adapter requires opts.rom (2..4096 bytes mapped at the trainer ROM region)');
-    }
-    let serialListener = null;
     const machine = options.machine ?? new M6809Trainer({
-        rom,
-        config,
+        rom: options.rom,
+        config: options.config ?? M6809_TRAINER,
         clockHz: options.clockHz,
-        onSerial: (byte) => serialListener?.(byte & 0xff),
+        onSerial: options.onSerial,
     });
     if (!(machine instanceof M6809Trainer)) throw new TypeError('M6809 adapter requires an M6809Trainer');
-    const clockHz = options.clockHz ?? machine.clockHz ?? config.clockHz ?? 1_000_000;
-    const romRegion = (config.regions || []).find((region) => region.kind === 'rom');
-    const romBase = romRegion?.start ?? 0xf000;
+    const {start, end} = machine.config.regions.find((region) => region.kind === 'rom');
     const adapter = createClassicCpuAdapter({
         machine,
-        clockHz,
-        loadRom(bytes, at = romBase) {
-            const target = at & 0xffff;
-            machine.mem.set(bytes, target);
+        clockHz: options.clockHz ?? machine.clockHz,
+        romBase: start,
+        loadRom(bytes, at) {
+            if (bytes.length < 2 || at < start || at + bytes.length > end + 1) {
+                throw new RangeError('MC6809 ROM image must fit in the trainer ROM region');
+            }
+            machine.mem.fill(0, start, end + 1);
+            machine.mem.set(bytes, at);
             machine.reset();
         },
-        reset() {
-            machine.reset();
-        },
-        sendSerial(byte) {
-            return machine.sendSerial(byte & 0xff);
-        },
+        reset: () => machine.reset(),
+        sendSerial: machine.acia ? byte => machine.sendSerial(byte) : undefined,
     });
-    adapter.onSerial = (cb) => { serialListener = typeof cb === 'function' ? cb : null; };
+    if (options.rom) adapter.loadRom(options.rom);
     return adapter;
 }
 

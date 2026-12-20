@@ -91,17 +91,29 @@ export async function createDebugTarget(kind, opts) {
     if (opts?.board) adapter.attachBoard(opts.board);
     return {target: createCp1DebugTarget(adapter, opts), adapter};
   }
-  if (kind === 'i8085' || kind === 'cdp1802' || kind === 'm6809') {
-    const table = {
-      i8085: ['./i8085-adapter.js', './i8085-debug.js', 'createI8085Adapter', 'createI8085DebugTarget'],
-      cdp1802: ['./cdp1802-adapter.js', './cdp1802-debug.js', 'createCdp1802Adapter', 'createCdp1802DebugTarget'],
-      m6809: ['./m6809-adapter.js', './m6809-debug.js', 'createM6809Adapter', 'createM6809DebugTarget'],
-    };
-    const [adapterPath, debugPath, makeAdapter, makeDebug] = table[kind];
-    const [adapterMod, debugMod] = await Promise.all([import(adapterPath), import(debugPath)]);
-    const adapter = adapterMod[makeAdapter](opts || {});
-    adapter.attachBoard(opts?.board || {advanceTo() {}, setPin() {}});
-    return {target: debugMod[makeDebug](adapter, opts), adapter};
+  if (kind === 'i8085') {
+    const [{createI8085Adapter}, {createI8085DebugTarget}] = await Promise.all([
+      import('./i8085-adapter.js'), import('./i8085-debug.js')
+    ]);
+    const adapter = createI8085Adapter(opts);
+    if (opts?.board) adapter.attachBoard(opts.board);
+    return {target: createI8085DebugTarget(adapter, opts), adapter};
+  }
+  if (kind === 'cdp1802') {
+    const [{createCdp1802Adapter}, {createCdp1802DebugTarget}] = await Promise.all([
+      import('./cdp1802-adapter.js'), import('./cdp1802-debug.js')
+    ]);
+    const adapter = createCdp1802Adapter(opts);
+    if (opts?.board) adapter.attachBoard(opts.board);
+    return {target: createCdp1802DebugTarget(adapter, opts), adapter};
+  }
+  if (kind === 'm6809') {
+    const [{createM6809Adapter}, {createM6809DebugTarget}] = await Promise.all([
+      import('./m6809-adapter.js'), import('./m6809-debug.js')
+    ]);
+    const adapter = createM6809Adapter(opts);
+    if (opts?.board) adapter.attachBoard(opts.board);
+    return {target: createM6809DebugTarget(adapter, opts), adapter};
   }
   if (kind === 'emulator') {
     return createEmulatorTarget(opts);

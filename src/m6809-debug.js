@@ -4,7 +4,7 @@ import { createM6809Adapter } from './m6809-adapter.js';
 import { createClassicCpuDebugTarget } from './classic-cpu-debug.js';
 
 export function createM6809DebugTarget(adapterOrOptions = {}, options = {}) {
-    const adapter = typeof adapterOrOptions?.machine?.step === 'function'
+    const adapter = typeof adapterOrOptions?.loadRom === 'function'
         ? adapterOrOptions
         : createM6809Adapter(adapterOrOptions);
     const machine = adapter.machine;
