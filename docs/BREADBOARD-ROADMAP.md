@@ -293,10 +293,14 @@ complete.
   SEQ/REQ/BR program blinks Q, EF1 steers BN1 vs SEQ, and ready DMA input stores at R0
   while a stalled DMA transfer leaves memory and R0 unchanged.
 
-- [ ] **ENG-25 · P3 · Apple-1-style terminal.** Reuse the 6502 and add a
+- [x] **ENG-25 · P3 · Apple-1-style terminal.** Reuse the 6502 and add a
   6820/6821-compatible PIA subset.
   **Done when** an original monitor accepts a strobed key and displays a memory byte, with
-  independent ready, busy and lost-strobe tests.
+  independent ready, busy and lost-strobe tests. Implemented in `src/m6821.js` (`M6821`)
+  wired as a `pia` chip in `src/m6502-machine.js`: the monitor ROM polls CRA7 key-ready,
+  reads KBD to clear it, selects a zero-page byte and writes DSP after CRB7/CB1 display
+  ready. `test/eng-25-apple1-pia.test.mjs` covers the key-to-display path, ready/IRQ
+  gating, monitor busy waiting and a lost strobe before KBD acknowledgement.
 
 - [ ] **ENG-26 · P3 · 6809.** Add a ROM, SRAM and ACIA trainer.
   **Done when** independent indexed-address, stack and IRQ/FIRQ vectors pass, the monitor

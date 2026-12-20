@@ -115,10 +115,12 @@ in RUN, a deposited SEQ/REQ/BR program blinks Q, EF1 steers its branch, and
 ready DMA input stores at R0 while stalled DMA leaves memory and R0 untouched.
 Verified in `test/eng-24-cdp1802-elf.test.mjs`.
 
-**ENG-25** *(CLAIMED 2026-12-20 by OpenCode on `feat/eng-25-apple1-pia`;
-landing only)* — Apple-1-style terminal fixture: reuse the 6502 with a
-6820/6821-compatible PIA subset; an original monitor accepts a strobed key and
-displays a memory byte, with independent ready, busy and lost-strobe tests.
+**ENG-25** *(Implemented 2026-12-20 in `src/m6821.js`)* — Apple-1-style
+terminal using a new 6820/6821-compatible PIA subset wired as a `pia` chip on
+`M6502Machine`. An original monitor accepts a key strobed on CA1, reads the
+zero-page memory byte it selects and writes it to DSP after the CB1/CRB7
+display-ready handshake. Verified in `test/eng-25-apple1-pia.test.mjs` with
+independent ready, busy and lost-strobe tests.
 
 **LAND-UI-LANES** *(DONE 2026-12-19, #919 at `78719c94`; cw-circuit-ui
 pinned it in #263)* — merge three engine branches that have no PR and are not on
