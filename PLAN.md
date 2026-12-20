@@ -58,6 +58,12 @@ overlapping output enables on the same decoded port, and shows removing the
 input card changes the guest read. Verified in
 `test/eng-13-rc2014-cards.test.mjs`.
 
+**ENG-15** *(CLAIMED 2026-12-20 by OpenCode on `feat/eng-15-timer-sound-storage`;
+landing only)* — timer/sound/storage cards: expose the Z8430 CTC interrupt
+vector on the Z80 port bus, add a standalone AY-3-8912 select/data port decoder,
+qualify an 8-bit CompactFlash task-file card, and verify timer-driven sound
+sequences, save/read restore after reset, and per-card removal failures.
+
 **LAND-UI-LANES** *(DONE 2026-12-19, #919 at `78719c94`; cw-circuit-ui
 pinned it in #263)* — merge three engine branches that have no PR and are not on
 master, in ONE landing PR, so cw-circuit-ui can repin and land their UI
