@@ -122,6 +122,11 @@ zero-page memory byte it selects and writes it to DSP after the CB1/CRB7
 display-ready handshake. Verified in `test/eng-25-apple1-pia.test.mjs` with
 independent ready, busy and lost-strobe tests.
 
+**ENG-26** *(CLAIMED 2026-12-20 by OpenCode on `feat/eng-26-mc6809-trainer`;
+landing only)* — MC6809 trainer fixture: ROM, SRAM and ACIA trainer with
+indexed-address modes, stack operations, IRQ/FIRQ vectors and a monitor echo,
+plus a broken reset-vector control preventing startup.
+
 **LAND-UI-LANES** *(DONE 2026-12-19, #919 at `78719c94`; cw-circuit-ui
 pinned it in #263)* — merge three engine branches that have no PR and are not on
 master, in ONE landing PR, so cw-circuit-ui can repin and land their UI
