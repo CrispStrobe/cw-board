@@ -93,6 +93,13 @@ XFER, and the DAC->ADC loopback matches within one LSB. Cut-reference and
 cut-XFER controls collapse the channel distinction and hold staged data
 respectively.
 
+**ENG-31** *(CLAIMED 2026-12-20 by OpenCode on `feat/eng-31-eeprom-programmer`;
+landing only)* — 28C256 EEPROM programmer fixture: reuse edge-committed bus
+memory to program and read back a pattern, export verified bytes to boot a
+second fixture, and expose write protection, stuck /WE and a programming-versus-
+verification address swap as each producing a mismatch. Declare the programming-
+delay approximation.
+
 **LAND-UI-LANES** *(DONE 2026-12-19, #919 at `78719c94`; cw-circuit-ui
 pinned it in #263)* — merge three engine branches that have no PR and are not on
 master, in ONE landing PR, so cw-circuit-ui can repin and land their UI
