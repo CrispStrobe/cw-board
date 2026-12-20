@@ -1467,8 +1467,8 @@ export class I80386DXBootCPU {
         const width = Math.min(bytesLeft, 4 - (address & 3));
         if (memory.kind === 'memory-read') return {kind: memory.kind, address, width, locked: memory.locked};
         let value = 0;
-        for (let i = 0; i < width; i++) value += memory.bytes[offset + i] * 256 ** i;
-        return {kind: memory.kind, address, width, value, locked: memory.locked};
+        for (let i = 0; i < width; i++) value |= memory.bytes[offset + i] << (8 * i);
+        return {kind: memory.kind, address, width, value: value >>> 0, locked: memory.locked};
     }
 
     #acceptByte(value) {

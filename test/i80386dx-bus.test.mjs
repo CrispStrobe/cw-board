@@ -12,7 +12,7 @@ const ROM_WORD = 0x561234eb;
 const RESET_VECTOR = 0xfffffff0;
 const wire = (part, pin) => ({from: part, fromTerminal: pin, to: 'cpu', toTerminal: pin});
 
-function fixture({disconnect, narrowRom = false, mappedAddress = RESET_VECTOR} = {}) {
+function fixture({disconnect, narrowRom = false, mappedAddress = RESET_VECTOR, romWord = ROM_WORD} = {}) {
     const bus = new I80386DXBus({enabled: true});
     const controlPins = Object.keys(INACTIVE).filter(pin => !narrowRom || pin !== 'bs16_n');
     const romInputs = [...ADDRESS, ...ENABLE, 'w_r', 'm_io', 'd_c'];
@@ -24,10 +24,10 @@ function fixture({disconnect, narrowRom = false, mappedAddress = RESET_VECTOR} =
             const addressWord = readBits(ADDRESS, read);
             const selected = addressWord === mappedAddress / 4 && read('m_io') === 1;
             const enabled = selected && read('w_r') === 0;
-            if (!narrowRom) return enabled ? bitDrives(DATA, ROM_WORD) : RELEASED;
+            if (!narrowRom) return enabled ? bitDrives(DATA, romWord) : RELEASED;
             // Decode the lower word if either lower byte is enabled.
             const upper = read('be0_n') === 1 && read('be1_n') === 1;
-            const word = upper ? ROM_WORD >>> 16 : ROM_WORD & 0xffff;
+            const word = upper ? romWord >>> 16 : romWord & 0xffff;
             const lines = enabled ? bitDrives(DATA, 0xffff0000 | word) : RELEASED;
             return {...lines, bs16_n: Number(!selected)};
         }
@@ -222,8 +222,8 @@ test('rejects an unreset session and an operand spanning two bus words', () => {
     assert.throws(() => f.bus.submit({kind: 'memory-write', address: 0, width: 1, value: 256}), /byte lanes/);
 });
 
-test('all ten contiguous byte selections expose the expected active-low enables', () => {
-    const f = fixture();
+test('all ten contiguous byte selections expose the expected active-low enables and unsigned values', () => {
+    const f = fixture({romWord: 0xfedcba98});
     f.reset();
     for (let lane = 0; lane < 4; lane++) {
         for (let width = 1; width + lane <= 4; width++) {
@@ -234,7 +234,7 @@ test('all ten contiguous byte selections expose the expected active-low enables'
             f.end();
             f.phase();
             f.phase();
-            const bytes = [0xeb, 0x34, 0x12, 0x56].slice(lane, lane + width);
+            const bytes = [0x98, 0xba, 0xdc, 0xfe].slice(lane, lane + width);
             const value = bytes.reduce((sum, byte, index) => sum + byte * 256 ** index, 0);
             assert.equal(f.phase({ready_n: 0}).value, value);
         }

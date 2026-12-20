@@ -1069,6 +1069,10 @@ start of the next phase. The PIT clock driver updates on divider edges.
 The board still reads the resolved READY# and PIT clock pins, including
 with authored wiring or after checkpoint replay.
 
+Bus acknowledgements extract the selected bytes with shifts and masks.
+Four-byte values retain their unsigned representation, including reads
+and writes with the high bit set.
+
 Direct board callers can use `serialIn(byte, {waitForRoom: true})` to
 retry a full receive buffer. Calling `serialIn(byte)` models immediate
 arrival, including UART overrun.

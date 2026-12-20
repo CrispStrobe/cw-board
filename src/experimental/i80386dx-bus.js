@@ -22,6 +22,10 @@ const CYCLES = Object.freeze({
     'io-write': [1, 0, 1]
 });
 
+function byteWidthMask(width) {
+    return 0xffffffff >>> (32 - 8 * width);
+}
+
 function mirrorUpperWord(word) {
     return (word & 0xffff0000) | (word >>> 16);
 }
@@ -128,7 +132,7 @@ export class I80386DXBus {
             !Number.isInteger(width) || width < 1 || width + (address & 3) > 4) {
             throw new RangeError('cycle must fit within one aligned bus word');
         }
-        if (write && (!Number.isInteger(value) || value < 0 || value >= 2 ** (8 * width))) {
+        if (write && (!Number.isInteger(value) || value < 0 || value > byteWidthMask(width))) {
             throw new RangeError('write value does not fit the byte lanes');
         }
         if (locked) this.#locked = true;
@@ -275,7 +279,8 @@ export class I80386DXBus {
         // An upper logical word arrives on D0–D15 for any 16-bit upper beat.
         const upperWordRemapped = narrow && (cycle.secondBeat || cycle.lane >= 2);
         const word = upperWordRemapped ? (cycle.lowerWord | (data << 16)) >>> 0 : data;
-        const value = cycle.write ? undefined : (word >>> (8 * cycle.lane)) % 2 ** (8 * cycle.width);
+        const value = cycle.write ? undefined :
+            ((word >>> (8 * cycle.lane)) & byteWidthMask(cycle.width)) >>> 0;
         this.#cycle = null;
         this.#state = 'idle';
         return {kind: cycle.kind, address: cycle.address, width: cycle.width, waits: cycle.waits, value};
