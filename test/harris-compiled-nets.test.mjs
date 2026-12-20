@@ -701,12 +701,18 @@ test('masked memory settlement preserves a staged write when a later bank faults
     settle();
     assert.deepEqual(banks[0].inspect().pending, {a: 0, byte: 1});
 
+    // Change only data while WE# stays low. The bank must still be
+    // scheduled even though its select, address, and controls held.
+    net.drive('source', {d0: 0, d1: 1});
+    settle();
+    assert.deepEqual(banks[0].inspect().pending, {a: 0, byte: 2});
+
     net.drive('source', {web: 1, second_power: 'Z'});
     assert.throws(settle, /FLOATING: second\.vcc/);
     assert.equal(banks[0].inspect().writes, 0);
     net.drive('source', {second_power: 1});
     settle();
-    assert.equal(banks[0].inspect().bytes[0], 1);
+    assert.equal(banks[0].inspect().bytes[0], 2);
     assert.equal(banks[0].inspect().writes, 1);
     assert.equal(banks[1].inspect().writes, 0);
 });
@@ -735,14 +741,20 @@ test('masked memory settlement rechecks a control net fed by a read output', () 
 test('a read-only bank settles contention without sampling the data bus as input', () => {
     const rom = new DigitalBusMemoryAdapter({
         enabled: true, id: 'rom', kind: '28c256', model: getDevice('28c256'),
-        contents: Uint8Array.of(1, 0), readOnly: true, writeJournal: true
+        contents: Uint8Array.of(1, 0, 0), readOnly: true, writeJournal: true
     });
     const pins = rom.part().pins;
     const net = new CompiledDigitalCircuit({
         enabled: true, parts: [rom.part(), {id: 'source', pins, outputs: pins}],
         wires: pins.map(pin => ({from: 'source', fromTerminal: pin, to: 'rom', toTerminal: pin}))
     });
-    const settle = createMaskedBusMemorySettlement(net, [rom]);
+    const settle = createMaskedBusMemorySettlement(net, [rom], {exclusiveDataDrivers: true});
+    let settles = 0;
+    const settleNets = net.settle.bind(net);
+    net.settle = () => {
+        settles++;
+        return settleNets();
+    };
     let previews = 0;
     const preview = rom.preview.bind(rom);
     rom.preview = (...args) => {
@@ -764,6 +776,13 @@ test('a read-only bank settles contention without sampling the data bus as input
     net.drive('source', {a0: 1});
     settle();
     assert.equal(net.require('rom', 'd0'), 0);
+
+    const priorSettles = settles;
+    net.drive('source', {a0: 0, a1: 1});
+    settle();
+    assert.equal(net.require('rom', 'd0'), 0);
+    assert.equal(rom.state.addr, 2);
+    assert.equal(settles - priorSettles, 1);
 });
 
 test('compiled words keep lane order, the high bit and the first unresolved pin', () => {

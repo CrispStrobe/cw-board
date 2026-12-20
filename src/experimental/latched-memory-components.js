@@ -143,11 +143,12 @@ export class DigitalBusMemoryAdapter {
         const drivePins = packed ? binding.vectorDriver?.(MEMORY_DATA_PINS) : undefined;
         let drivenByte;
         const driveData = drivePins && (byte => {
-            if (!watchBanks && byte === drivenByte) return;
+            if (!watchBanks && byte === drivenByte) return false;
             if (byte < 0) drivePins(0, 0xff);
             else if (exclusiveDataDrivers && drivenByte >= 0) drivePins(byte, 0, 0, byte ^ drivenByte);
             else drivePins(byte);
             drivenByte = byte;
+            return true;
         });
         let again=true;
         const pins = {...binding,readControl,readControlWord,readAddress,readData,driveData};
@@ -298,7 +299,8 @@ export function createMaskedBusMemorySettlement(circuit, memories, {exclusiveDat
         // A read output never samples its own data pins. Follow up only
         // for turnaround or a changed input on the actual wired nets.
         for (let pass = 0; ; pass++) {
-            const dirty = again | controlChanges() | (addressChanges() & active) | (dataChanges() & writing);
+            const dirty = again | controlChanges() | (addressChanges() & active) |
+                (writing ? dataChanges() & writing : 0);
             if (!dirty && pass) return;
             const pending = dirty | eager;
             if (!pending) return;
@@ -311,6 +313,8 @@ export function createMaskedBusMemorySettlement(circuit, memories, {exclusiveDat
                 previews[i] = memories[i].preview(binding.require, binding);
             }
             again = 0;
+            const wasWriting = writing;
+            let needsSettle = !exclusiveDataDrivers;
             for (let bits = pending; bits; bits &= bits - 1) {
                 const bit = bits & -bits, i = 31 - Math.clz32(bit);
                 const preview = previews[i];
@@ -323,10 +327,18 @@ export function createMaskedBusMemorySettlement(circuit, memories, {exclusiveDat
                 else active |= bit;
                 if (cycle === 'write') writing |= bit;
                 else writing &= ~bit;
-                if (preview.output !== undefined) binding.driveData(preview.output);
-                else if (preview.drives) binding.drive(preview.drives);
+                if (preview.output !== undefined) {
+                    needsSettle = binding.driveData(preview.output) || needsSettle;
+                } else if (preview.drives) {
+                    binding.drive(preview.drives);
+                    needsSettle = true;
+                }
             }
-            circuit.settle();
+            // Drop old notifications before the first active writer's
+            // turnaround. Its next preview samples the settled data pins.
+            if (writing && !wasWriting) dataChanges();
+            if (needsSettle) circuit.settle();
+            else if (!again) return;
         }
     };
 }

@@ -1073,6 +1073,12 @@ Bus acknowledgements extract the selected bytes with shifts and masks.
 Four-byte values retain their unsigned representation, including reads
 and writes with the high bit set.
 
+The masked memory solver consumes data-pin notifications while a bank
+is writing. Entering a write cycle samples the settled pins after
+turnaround and discards notifications from before the first active write.
+If a preview requests no further sample and leaves the board-owned
+data drivers unchanged, the solver can finish without another net pass.
+
 Direct board callers can use `serialIn(byte, {waitForRoom: true})` to
 retry a full receive buffer. Calling `serialIn(byte)` models immediate
 arrival, including UART overrun.
