@@ -54,6 +54,9 @@ const IO_SELECT = {
     // and ILE are strapped on the card because the 8086 card uses A0/A1 to
     // choose single-buffered, staged or transfer writes (reg 0/1/2).
     dac0832: { kind: 'dac0832', low: ['csb'] },
+    // An NE2000 occupies a 32-port block (A0-A4); its edge connector's /CS
+    // comes from the board's I/O decoder, the same way a prototype card's.
+    ne2000: { kind: 'ne2000', low: ['csb'] },
 };
 
 const RS_PINS = {
@@ -64,12 +67,13 @@ const RS_PINS = {
     pic: ['a0'],            // A0 picks command/status vs data/mask
     usart8251: ['cd'],      // C/D picks data vs control/status
     adc0809: ['a0', 'a1', 'a2'],   // A0-A2 pick the analogue mux channel
+    ne2000: ['a0', 'a1', 'a2', 'a3', 'a4'],   // 32-port card register block
 };
 
 const CHIP_DECL = {
     ppi: 'I8255', acia6850: 'MC6850', uart16550: 'NS16C550',
     pit: 'I8254', pic: 'I8259', usart8251: 'I8251',
-    adc0809: 'ADC0809', dac0832: 'DAC0832',
+    adc0809: 'ADC0809', dac0832: 'DAC0832', ne2000: 'NE2000',
 };
 
 /**
