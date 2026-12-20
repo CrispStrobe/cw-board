@@ -75,6 +75,13 @@ acknowledges the PIC with EOI and resumes, suppresses toggles when IRQ0 is
 masked or the wire is cut, and records logical I/O and ALE-latched bus timing
 independently.
 
+**ENG-20** *(CLAIMED 2026-12-20 by OpenCode on `feat/eng-20-sampling-card`;
+landing only)* — Sampling card fixture: connect the existing ADC0809 and
+DAC0832 register models to drawn selects and solved board voltages, verify two
+channels produce distinct codes, EOC changes at the modeled deadline, staged
+DAC data waits for transfer, and an analogue loopback matches quantization
+tolerance, with reference/transfer disconnection controls.
+
 **LAND-UI-LANES** *(DONE 2026-12-19, #919 at `78719c94`; cw-circuit-ui
 pinned it in #263)* — merge three engine branches that have no PR and are not on
 master, in ONE landing PR, so cw-circuit-ui can repin and land their UI
