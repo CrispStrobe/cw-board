@@ -302,9 +302,14 @@ complete.
   ready. `test/eng-25-apple1-pia.test.mjs` covers the key-to-display path, ready/IRQ
   gating, monitor busy waiting and a lost strobe before KBD acknowledgement.
 
-- [ ] **ENG-26 · P3 · 6809.** Add a ROM, SRAM and ACIA trainer.
+- [x] **ENG-26 · P3 · 6809.** Add a ROM, SRAM and ACIA trainer.
   **Done when** independent indexed-address, stack and IRQ/FIRQ vectors pass, the monitor
-  echoes a byte and a broken vector prevents startup.
+  echoes a byte and a broken vector prevents startup. Implemented in
+  `src/m6809-trainer.js` (`M6809Trainer`): ROM F000-FFFF, SRAM 0000-7FFF and MC6850 ACIA
+  at A000/A001. `test/eng-26-mc6809-trainer.test.mjs` covers X/Y/U/S indexed modes and
+  auto-inc/dec offsets, PSHS/PULS stack layout, IRQ (12-byte frame) and FIRQ (3-byte
+  frame) vector entry/RTI return, monitor echo through the ACIA, and a broken reset
+  vector faulting before startup.
 
 - [x] **ENG-27 · P3 · 8085.** Latch the multiplexed low address on ALE and qualify memory
   and I/O strobes.
