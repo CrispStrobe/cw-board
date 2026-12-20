@@ -4,7 +4,9 @@
 // through the ACIA, and a broken reset vector preventing startup.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { M6809Trainer } from '../src/m6809-trainer.js';
+import { M6809Trainer, M6809_TRAINER } from '../src/m6809-trainer.js';
+import { MC6850 } from '../src/mc6850.js';
+import { M6821 } from '../src/m6821.js';
 
 function romImage({ code = [], codeAt = 0xf000, extras = [], vectors = {} } = {}) {
   const rom = new Uint8Array(0x1000);
@@ -160,4 +162,68 @@ test('a broken reset vector prevents startup and produces no echo', () => {
   assert.match(m.fault, /unmapped instruction fetch at \$8000/);
   assert.equal(m.halted, true);
   assert.deepEqual(m.serialOut, [], 'no monitor byte was echoed');
+});
+
+test('configured ACIA and PIA attach at declared addresses through the shared chip factory', () => {
+  // Same config language as EATER6502: the ACIA and PIA are not baked into
+  // the trainer. Relocate the ACIA to C000 and add a PIA at B000.
+  const config = {
+    ...M6809_TRAINER,
+    chips: [
+      { kind: 'pia', name: 'pia1', at: 0xb000 },
+      { kind: 'acia6850', name: 'console', at: 0xc000 },
+    ],
+  };
+  const code = [
+    0x86, 0xff, 0xb7, 0xb0, 0x00,   // LDA #$FF; STA $B000 (DDRA)
+    0x86, 0x04, 0xb7, 0xb0, 0x01,   // LDA #$04; STA $B001 (CRA: ORA)
+    0x86, 0x5a, 0xb7, 0xb0, 0x00,   // LDA #$5A; STA $B000 (ORA)
+    0xb6, 0xb0, 0x00,               // LDA $B000 (read PIA port A)
+    0xb7, 0x01, 0x00,               // STA $0100
+    0x20, 0xfe,                     // BRA *
+  ];
+  const out = [];
+  const m = new M6809Trainer({
+    rom: romImage({ code }),
+    config,
+    onSerial: (b) => out.push(b),
+  });
+  m.runFor(200);
+  assert.equal(m.fault, null);
+  assert.equal(m.mem[0x0100], 0x5a, 'PIA loopback landed at the declared window');
+  assert.ok(m.chips.pia1 instanceof M6821, 'PIA is the shared M6821 model');
+  assert.ok(m.chips.console instanceof MC6850, 'ACIA is the shared MC6850 model');
+  assert.equal(m.acia, m.chips.console, 'the named ACIA is the serial chip');
+  assert.equal(m._read8(0xa000), 0xff, 'the old hardcoded A000 window is open bus');
+
+  // The relocated ACIA both transmits and receives through the shared hooks.
+  m._write8(0xc001, 0x55);
+  assert.deepEqual(out, [0x55], 'relocated ACIA TX reached onSerial');
+  assert.equal(m.sendSerial(0x66), true);
+  assert.equal(m._read8(0xc000) & 0x01, 0x01, 'relocated ACIA status reports RDRF');
+  assert.equal(m._read8(0xc001), 0x66, 'relocated ACIA data register returned the byte');
+});
+
+test('the 6809 config accepts the EATER6502 W65C51 and VIA chip kinds', () => {
+  const config = {
+    ...M6809_TRAINER,
+    chips: [
+      { kind: 'acia', name: 'acia1', at: 0xd000 },
+      { kind: 'via', name: 'via1', at: 0xd100, inputs: { a: 0x00 } },
+    ],
+  };
+  const out = [];
+  const m = new M6809Trainer({
+    rom: romImage({ code: [0x20, 0xfe] }),
+    config,
+    onSerial: (b) => out.push(b),
+  });
+  m.runFor(10);
+  assert.equal(m.fault, null);
+  assert.equal(m.sendSerial(0x42), true);
+  assert.equal(m._read8(0xd001) & 0x08, 0x08, 'W65C51 status reports RDRF');
+  assert.equal(m._read8(0xd000), 0x42, 'W65C51 data register returned the byte');
+  m._write8(0xd000, 0x77);
+  assert.deepEqual(out, [0x77], 'W65C51 TX reached onSerial');
+  assert.equal(m.chips.via1.read(1) & 0x01, 0x01, 'VIA port A input reads the configured level');
 });

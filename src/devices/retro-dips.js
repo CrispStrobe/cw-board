@@ -187,6 +187,13 @@ const MC6850 = [   // DIP-24
     'cs2b', 'cs1', 'rs', 'vcc', 'ctsb', 'dcdb', 'd0', 'd1',
     'd2', 'd3', 'd4', 'd5', 'd6', 'd7', 'e', 'rw',
 ];
+const MC6821 = [   // DIP-40 (Motorola 6820/6821 PIA pinout, package order)
+    'vss', 'pa0', 'pa1', 'pa2', 'pa3', 'pa4', 'pa5', 'pa6',
+    'pa7', 'pb0', 'pb1', 'pb2', 'pb3', 'pb4', 'pb5', 'pb6',
+    'pb7', 'cb1', 'cb2', 'vcc', 'rw', 'cs0', 'cs2b', 'cs1',
+    'e', 'd7', 'd6', 'd5', 'd4', 'd3', 'd2', 'd1',
+    'd0', 'resb', 'rs1', 'rs0', 'irqb', 'irqa', 'ca2', 'ca1',
+];
 const ADC0809 = [   // DIP-28 (8-bit 8-channel ADC with mux; datasheet pinout)
     'in3', 'in4', 'in5', 'in6', 'in7', 'start', 'eoc', 'd3',
     'oe', 'clk', 'vcc', 'vrefp', 'gnd', 'd1', 'd2', 'vrefm',
@@ -230,6 +237,7 @@ export function registerRetroDips() {
     registerDevice('i8284', dipSurface(I8284, 5.0));
     registerDevice('ne2000', dipSurface(NE2000_CARD, 5.0));
     registerDevice('mc6850', dipSurface(MC6850, 5.0));
+    registerDevice('mc6821', dipSurface(MC6821, 5.0));
     registerDevice('adc0809', dipSurface(ADC0809, 5.0));
     registerDevice('dac0832', dipSurface(DAC0832, 5.0));
     registerDevice('tms9918', {

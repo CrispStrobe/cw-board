@@ -42,6 +42,10 @@ const SELECT = {
     // high, /cs2 low. The E clock is timing (same bound as PHI2 above);
     // the z80 twin extracts this chip identically on the IO side.
     mc6850: { kind: 'acia6850', high: ['cs0', 'cs1'], low: ['cs2b'] },
+    // Motorola 6820/6821 PIA (Apple-1-style terminal I/O): same three-select
+    // shape as the 6850 (CS0/CS1 high, /CS2 low), with two register selects
+    // RS1:RS0 riding A1:A0.
+    mc6821: { kind: 'pia', high: ['cs0', 'cs1'], low: ['cs2b'] },
     // NS16C550 (E5.1): same three-select shape as the 6850; /ADS, the
     // strobes and the crystal are timing. The machine already ran
     // 'uart16550' from MAP/CHIP declarations — this entry lets the
@@ -57,10 +61,11 @@ const RS_PINS = {
     via: ['rs0', 'rs1', 'rs2', 'rs3'], acia: ['rs0', 'rs1'], vdp: ['mode'],
     acia6850: ['rs'], crtc: ['rsb'], uart16550: ['a0', 'a1', 'a2'],
     riot: ['a0', 'a1', 'a2', 'a3', 'a4', 'a5', 'a6', 'rs0b'],
+    pia: ['rs0', 'rs1'],
 };
 const CHIP_DECL = {
     via: 'W65C22', acia: 'W65C51', vdp: 'TMS9918', crtc: 'MC6845', tilevga: 'TILEVGA', simplevga: 'SIMPLEVGA',
-    acia6850: 'MC6850', uart16550: 'NS16C550', riot: 'M6532', psg8912: 'AY38912', um245r: 'UM245R',
+    acia6850: 'MC6850', pia: 'MC6821', uart16550: 'NS16C550', riot: 'M6532', psg8912: 'AY38912', um245r: 'UM245R',
 };
 
 /**

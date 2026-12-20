@@ -300,16 +300,21 @@ complete.
   wired as a `pia` chip in `src/m6502-machine.js`: the monitor ROM polls CRA7 key-ready,
   reads KBD to clear it, selects a zero-page byte and writes DSP after CRB7/CB1 display
   ready. `test/eng-25-apple1-pia.test.mjs` covers the key-to-display path, ready/IRQ
-  gating, monitor busy waiting and a lost strobe before KBD acknowledgement.
+  gating, monitor busy waiting and a lost strobe before KBD acknowledgement. The same
+  core is exported as the `mc6821` DIP-40 surface and extracted as a reusable `pia` chip
+  by `extract6502Machine` (`test/m6502-extract-mc6821.test.mjs`).
 
 - [x] **ENG-26 · P3 · 6809.** Add a ROM, SRAM and ACIA trainer.
   **Done when** independent indexed-address, stack and IRQ/FIRQ vectors pass, the monitor
   echoes a byte and a broken vector prevents startup. Implemented in
-  `src/m6809-trainer.js` (`M6809Trainer`): ROM F000-FFFF, SRAM 0000-7FFF and MC6850 ACIA
-  at A000/A001. `test/eng-26-mc6809-trainer.test.mjs` covers X/Y/U/S indexed modes and
-  auto-inc/dec offsets, PSHS/PULS stack layout, IRQ (12-byte frame) and FIRQ (3-byte
-  frame) vector entry/RTI return, monitor echo through the ACIA, and a broken reset
-  vector faulting before startup.
+  `src/m6809-trainer.js` (`M6809Trainer`) as a config-driven `regions`/`chips` machine
+  (the EATER6502 config shape): the preset maps ROM F000-FFFF, SRAM 0000-7FFF and an
+  MC6850 ACIA at A000/A001, while shared ACIA/PIA/VIA chips from `src/bus-chips.js`
+  can be relocated or attached at declared addresses. `test/eng-26-mc6809-trainer.test.mjs`
+  covers X/Y/U/S indexed modes and auto-inc/dec offsets, PSHS/PULS stack layout, IRQ
+  (12-byte frame) and FIRQ (3-byte frame) vector entry/RTI return, monitor echo through
+  the ACIA, configured ACIA/PIA relocation, and a broken reset vector faulting before
+  startup.
 
 - [x] **ENG-27 · P3 · 8085.** Latch the multiplexed low address on ALE and qualify memory
   and I/O strobes.
