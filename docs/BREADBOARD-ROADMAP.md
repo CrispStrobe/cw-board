@@ -443,10 +443,14 @@ while circuit integration remains open):
   SETUP_RETR/MAX_RT retries and recovery, and RF channel isolation. All five named link
   primitives have executable engine stages; cross-machine/UI integration remains open.
 
-- [ ] **ENG-33 · P2–P4 · Storage.** Qualify cassette pulse encoding, SPI SD, 8-bit CF and
+- [x] **ENG-33 · P2–P4 · Storage.** Qualify cassette pulse encoding, SPI SD, 8-bit CF and
   floppy adapters independently.
   **Done when** each saves and reopens a known payload through its exposed interface,
   reports missing or malformed media and preserves the original image on a refused write.
+  Qualification fixture implemented in `test/eng-33-storage-qualification.test.mjs`:
+  each adapter independently covers a round-trip saved image, malformed or missing media
+  (truncated/bad-CRC cassette, absent/illegal SD, bounded/absent CF, bad geometry/empty/
+  ejected/invalid-track floppy), and image-preserving refused or interrupted writes.
   SPI SD first stage implemented for LAB-18: `src/sdcard-spi.js` adds removable-card
   `eject()`/`insert()` aborting in-flight traffic without committing partial writes, and
   `test/lab18-sdcard-spi.test.mjs` reads/modifies/reopens one block through the VIA
