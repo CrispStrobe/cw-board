@@ -1064,6 +1064,11 @@ and a committed poll read. PIT output changes reach the PIC before IRQ
 sampling. A late PIT register access can still update the wire at the
 end of the phase.
 
+READY# is driven low for an acknowledgement and restored high at the
+start of the next phase. The PIT clock driver updates on divider edges.
+The board still reads the resolved READY# and PIT clock pins, including
+with authored wiring or after checkpoint replay.
+
 Direct board callers can use `serialIn(byte, {waitForRoom: true})` to
 retry a full receive buffer. Calling `serialIn(byte)` models immediate
 arrival, including UART overrun.

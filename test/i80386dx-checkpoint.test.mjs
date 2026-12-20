@@ -52,3 +52,32 @@ for (const netBackend of ['reference', 'compiled']) test(`${netBackend} resumes 
     assert.throws(() => createI80386DXMemoryBoard({...config, rom: changedROM, checkpoint}),
         {code: 'CHECKPOINT_MISMATCH'});
 });
+
+test('checkpoint replay releases an acknowledged READY# before a held phase', () => {
+    const config = {
+        ...options('compiled'),
+        editWires: links => [
+            ...links.filter(link => link.to !== 'pit_probe'),
+            {from: 'control', fromTerminal: 'ready_n', to: 'pit_probe', toTerminal: 'in'}
+        ]
+    };
+    const board = createI80386DXMemoryBoard(config);
+    board.stepPhase({reset: true});
+    let checkpoint;
+    for (let phase = 0; phase < 120; phase++) {
+        const receipt = board.stepPhase();
+        if (receipt && board.canCheckpoint()) {
+            checkpoint = board.saveCheckpoint();
+            break;
+        }
+    }
+    assert.ok(checkpoint);
+    assert.equal(board.snapshot().pit.out, 0);
+
+    const restored = createI80386DXMemoryBoard({...config, checkpoint});
+    assert.equal(restored.snapshot().pit.out, 0);
+    assert.equal(restored.stepPhase({holdReady: true}), null);
+    assert.equal(restored.snapshot().pit.out, 1);
+    assert.equal(restored.stepPhase({holdReady: true}), null);
+    assert.equal(restored.snapshot().pit.out, 1);
+});

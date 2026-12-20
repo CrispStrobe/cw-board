@@ -930,10 +930,12 @@ export function createI80386DXMemoryBoard({
     const dmaControlReleaseMask = (1 << dmaControlPins.length) - 1;
     const readDMA = dmaBinding?.require ?? (pin => circuit.require('dma', pin));
     const driveReady = bindOutput('control', 'ready_n');
+    let releaseReady = true;
     const driveWriteEnable = bindOutput('control', 'ram_we_n');
     let writeEnableInitialized = false;
     const driveINTA = interrupts ? bindOutput('control', 'inta_n') : null;
     const driveTimerClock = timer ? bindOutput('pit_clock', 'clk') : null;
+    let drivenTimerClock;
     const driveTimerOutput = timer ? bindOutput('pit', 'out0') : null;
     const drivePICInterrupt = controller ? bindOutput('pic', 'int') : null;
     const driveDMAHold = dma ? bindOutput('dma', 'hold_out') : null;
@@ -1177,7 +1179,12 @@ export function createI80386DXMemoryBoard({
                 drivenReset = reset;
                 inputsChanged = true;
             }
-            inputsChanged = driveReady(1) || inputsChanged;
+            // READY# stays high between acknowledgements. On the first
+            // phase (including after replay), re-establish the idle level.
+            if (releaseReady) {
+                inputsChanged = driveReady(1) || inputsChanged;
+                releaseReady = false;
+            }
             // A completed write pulse releases WE# before leaving this
             // phase. Initialise it once, including after checkpoint replay.
             if (!writeEnableInitialized) {
@@ -1256,7 +1263,10 @@ export function createI80386DXMemoryBoard({
                 const timerReset = readTimerReset();
                 timerPhases = timerReset ? 0 : (timerPhases + 1) % (2 * PIT_CLOCK_HALF_PERIOD);
                 const clockLevel = Number(timerPhases >= PIT_CLOCK_HALF_PERIOD);
-                if (driveTimerClock(clockLevel)) circuit.settle();
+                if (clockLevel !== drivenTimerClock) {
+                    if (driveTimerClock(clockLevel)) circuit.settle();
+                    drivenTimerClock = clockLevel;
+                }
                 const clock = readTimerClock();
                 if (timerReset) {
                     timer.reset();
@@ -1350,7 +1360,10 @@ export function createI80386DXMemoryBoard({
                     else driveDeviceData('pic', bitDrives(DATA.slice(0, 8), wiredVector));
                 }
             }
-            driveReady(Number(!acknowledge));
+            if (acknowledge) {
+                driveReady(0);
+                releaseReady = true;
+            }
             settleMemory();
             const ready = dmaActive ? readDMAReady() : readCPUReady();
             if (ready !== Number(!acknowledge)) {
