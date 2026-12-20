@@ -1164,6 +1164,11 @@ The compiled AT DMA board reuses the primary arbitration sample for
 secondary HOLD when primary HOLD is the only driver on the DREQ4 net.
 Other wiring still samples DREQ4 after the timer and PIC outputs settle,
 so a level change or contention during those updates remains visible.
+On a dedicated DREQ4 net, the board publishes the primary HOLD value
+from arbitration directly. Idle DACK# and terminal-count nets with a
+sole controller driver keep their last sample. The HLDA probe reuses
+the bus owner's sample when they share a net. Rewired handshake and
+probe nets still use their resolved levels.
 
 The compiled solver stores a wire's logic level and contention in one
 byte for each of the resolved and published states. Contention changes

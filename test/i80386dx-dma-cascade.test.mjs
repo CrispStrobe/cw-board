@@ -97,6 +97,33 @@ for (const backend of ['reference', 'compiled']) {
         assert.equal(memory(board, 0x503), 0);
     });
 
+    test(`${backend}: an independent HLDA probe follows its own wire during a DMA grant`, () => {
+        const board = boot(backend, {editWires: wires => wires.map(link => link.to !== 'hlda_probe' ?
+            link : {...link, from: 'inputs', fromTerminal: 'gnd'})});
+        until(board, receipt => receipt?.master === 'dma');
+        const {atDMA, hlda, isa8237} = board.snapshot();
+        assert.equal(atDMA.dack4_n, 0);
+        assert.equal(hlda, 0);
+        assert.equal(isa8237.transferred, 1);
+    });
+
+    test(`${backend}: idle handshakes still sample a peripheral rewired to the PIT clock`, () => {
+        const board = boot(backend, {
+            pit: true,
+            editWires: wires => wires.map(link => link.to !== 'dma_peripheral' || link.toTerminal !== 'dack2_n' ?
+                link : {...link, from: 'pit_clock', fromTerminal: 'clk'})
+        });
+        const observed = new Set();
+        for (let phase = 0; phase < 16; phase++) {
+            board.stepPhase();
+            const {pit, isa8237} = board.snapshot();
+            observed.add(isa8237.handshake.dack2_n);
+            assert.equal(isa8237.handshake.dack2_n, pit.clock);
+            assert.equal(isa8237.transferred, 0);
+        }
+        assert.deepEqual(observed, new Set([0, 1]));
+    });
+
     test(`${backend}: RESET drops both grants and preserves an acknowledged byte`, () => {
         const board = boot(backend);
         until(board, receipt => receipt?.master === 'dma');

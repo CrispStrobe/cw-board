@@ -956,6 +956,10 @@ export function createI80386DXMemoryBoard({
     // Nothing between primary arbitration and secondary HOLD can drive
     // this net when the only driver is the primary HOLD output.
     const reuseCascadeRequest = cascade && hasSoleDriver('dma_secondary.dreq4', 'dma.hold_out');
+    // When no other pin sees primary HOLD, arbitration can publish its
+    // final value without first driving the value from the previous job.
+    const deferPrimaryHold = reuseCascadeRequest &&
+        hasOnlyTerminals('dma.hold_out', ['dma.hold_out', 'dma_secondary.dreq4']);
     const readCascadeGrant = cascade ? bindInput('dma_secondary', 'hlda') : null;
     const readTimerReset = timer ? bindInput('pit', 'reset') : null;
     // The local divider sets CLK0 before its first sample, including after
@@ -971,10 +975,13 @@ export function createI80386DXMemoryBoard({
     const sharedPeripheralReset = timer && controller &&
         hasSoleDriver('pit.reset', 'inputs.reset') && hasSoleDriver('pic.reset', 'inputs.reset');
     const readPICReset = controller && !sharedPeripheralReset ? bindInput('pic', 'reset') : null;
-    const readHoldProbe = hold ? bindLevel('hlda_probe', 'in') : null;
+    const sharedHoldProbe = hold && compiled &&
+        circuit.root(`cpu.${cpuTerminal('hlda').toLowerCase()}`) === circuit.root('hlda_probe.in');
+    const readHoldProbe = hold && !sharedHoldProbe ? bindLevel('hlda_probe', 'in') : null;
     const readTimerProbe = timer ? bindLevel('pit_probe', 'in') : null;
     const readPICProbe = controller ? bindLevel('pic_probe', 'in') : null;
-    const readCascadeAcknowledge = cascade ? bindLevel('dma', 'cascade_ack_n') : null;
+    const readCascadeAcknowledge = cascade && !hasSoleDriver('dma.cascade_ack_n', 'dma_secondary.dack4_n') ?
+        bindLevel('dma', 'cascade_ack_n') : null;
     const dmaBinding = compiled && dma ? circuit.bind('dma') : null;
     const driveDMAAddress = bindBusOutput(dmaBinding, ADDRESS);
     const driveDMAData = bindBusOutput(dmaBinding, DATA);
@@ -1026,6 +1033,11 @@ export function createI80386DXMemoryBoard({
     let resampleDMARequests = true;
     const handshakesChanged = compiled && dmaStreams.length ? circuit.watchPins(dmaStreams.flatMap(
         ({part, ack, tc}) => [[part, ack], [part, tc]])) : () => true;
+    // Once idle levels have been driven and sampled, a sole controller
+    // cannot change them until an actual grant. Edited nets still poll.
+    const pollIdleHandshakes = dmaStreams.some(({part, controller, ack, tc}) =>
+        !hasSoleDriver(`${part}.${ack}`, `${controller}.${ack}`) ||
+        !hasSoleDriver(`${part}.${tc}`, `${controller}.${tc}`));
     let lastHandshakeStream = null, lastTerminal = false;
     const eopSwitches = [...eopInputs.values()];
     let peripheralOutputsDirty = true;
@@ -1274,7 +1286,9 @@ export function createI80386DXMemoryBoard({
                     releaseDMAPins = false;
                     inputsChanged = true;
                 }
-                inputsChanged = driveDMAHold(Number(holdLevel || Boolean(primaryRequestsBus))) || inputsChanged;
+                if (!deferPrimaryHold || reset || isaTransferGranted || burstChannel !== null) {
+                    inputsChanged = driveDMAHold(Number(holdLevel || Boolean(primaryRequestsBus))) || inputsChanged;
+                }
             } else if (hold) inputsChanged = driveExternalHold(Number(holdLevel)) || inputsChanged;
             if (uart && reset) uart.reset();
             if (diskette && reset) diskette.reset();
@@ -1391,14 +1405,15 @@ export function createI80386DXMemoryBoard({
             if (cascade) {
                 const granted = cascadeLines.hold && readCascadeGrant();
                 const grantWord = granted && dmaJob?.channel >= 5;
-                if (driveCascadeGrant(Number(!granted || grantWord), Number(grantWord))) circuit.settle();
-                cascadeLines.dack4_n = readCascadeAcknowledge();
+                const ack = Number(!granted || grantWord);
+                if (driveCascadeGrant(ack, Number(grantWord))) circuit.settle();
+                cascadeLines.dack4_n = readCascadeAcknowledge ? readCascadeAcknowledge() : ack;
             }
 
             const held = hold && readHLDA() === 1;
             busHeld = held;
-            if (hold) holdAcknowledge = readHoldProbe();
-            const dmaDrive = beginDMA(held, reset);
+            if (hold) holdAcknowledge = readHoldProbe ? readHoldProbe() : Number(held);
+            const dmaDrive = dmaBus && (dmaJob || reset) ? beginDMA(held, reset) : false;
             const verifyActive = dmaDrive === 'verify';
             // An active cycle can carry zero data or leave the lanes at Z.
             const dmaActive = dmaDrive !== false && !verifyActive;
@@ -1418,7 +1433,10 @@ export function createI80386DXMemoryBoard({
                 verifyComplete = dmaJob.verifyPhases === 4;
             }
             if (isaDMA) {
-                driveISAHandshake(dmaDrive, verifyActive || (dmaActive && busPhase !== 0), acknowledge || verifyComplete);
+                const active = verifyActive || (dmaActive && busPhase !== 0);
+                if (active || lastHandshakeStream !== undefined || pollIdleHandshakes) {
+                    driveISAHandshake(dmaDrive, active, acknowledge || verifyComplete);
+                }
             }
             if (interrupts) {
                 if (reset) {
