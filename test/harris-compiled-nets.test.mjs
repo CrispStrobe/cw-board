@@ -414,6 +414,50 @@ test('compiled resolution handles more drivers than fit in the packed tallies', 
     }
 });
 
+test('contention-only changes notify watchers without reevaluating an unchanged X', () => {
+    let calls = 0;
+    const net = new CompiledDigitalCircuit({
+        enabled: true,
+        parts: [
+            ...['low', 'high', 'unknown'].map(id => ({id, pins: ['p'], outputs: ['p']})),
+            {id: 'probe', pins: ['p'], evaluate: () => { calls++; return {}; }}
+        ],
+        wires: ['low', 'high', 'unknown'].map(id => wire(id, 'probe'))
+    });
+    const probe = net.bind('probe');
+    const changed = probe.watch(['p']);
+    const vector = probe.vectorReader(['p']);
+    const tryVector = probe.tryVectorReader(['p']);
+
+    net.drive('unknown', {p: 'X'});
+    net.settle();
+    assert.equal(changed(), true);
+    assert.throws(vector, {code: 'UNKNOWN'});
+    const evaluations = calls;
+
+    net.drive('low', {p: 0});
+    net.settle();
+    assert.equal(changed(), false);
+    assert.equal(net.inspect('probe', 'p').drivers.length, 2);
+
+    net.drive('high', {p: 1});
+    net.resolve();
+    assert.equal(changed(), false);
+    assert.throws(vector, {code: 'UNKNOWN'});
+    net.settle();
+    assert.equal(changed(), true);
+    assert.equal(probe.read('p'), 'X');
+    assert.equal(tryVector(), null);
+    assert.throws(vector, {code: 'CONTENTION'});
+    assert.equal(calls, evaluations);
+
+    net.drive('high', {p: 'Z'});
+    net.settle();
+    assert.equal(changed(), true);
+    assert.throws(vector, {code: 'UNKNOWN'});
+    assert.equal(calls, evaluations);
+});
+
 test('compiled scalar and vector readers use published levels and preserve pin faults', () => {
     const net = new CompiledDigitalCircuit({
         enabled: true,

@@ -1089,6 +1089,11 @@ secondary HOLD when primary HOLD is the only driver on the DREQ4 net.
 Other wiring still samples DREQ4 after the timer and PIC outputs settle,
 so a level change or contention during those updates remains visible.
 
+The compiled solver stores a wire's logic level and contention in one
+byte for each of the resolved and published states. Contention changes
+still notify watchers when the logic level stays X. Driver snapshots
+commit even when a change leaves the resolved wire state unchanged.
+
 Direct board callers can use `serialIn(byte, {waitForRoom: true})` to
 retry a full receive buffer. Calling `serialIn(byte)` models immediate
 arrival, including UART overrun.

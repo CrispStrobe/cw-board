@@ -3,7 +3,10 @@
  * resolution below uses driver/net indices, not an alternative machine topology.
  */
 import {DigitalCircuit,CircuitFault} from './digital-circuit.js';
-const decode=[0,1,'X','Z'];
+const CONTENTION = 4;
+const LEVEL_MASK = 3;
+// A resolved net carries the logic level and the contention bit together.
+const decode=[0,1,'X','Z',undefined,undefined,'X'];
 const UNDRIVEN = 4;
 const MAX_PACKED_COUNT = 0x3ff;
 const HIGH_COUNT_MASK = MAX_PACKED_COUNT << 10;
@@ -37,7 +40,7 @@ export class CompiledDigitalCircuit {
     #driverNames; #driverNets; #netDriverOffsets; #netDriverIds;
     #drivers; #previousDrivers; #driverEpoch; #publishEpoch=1;
     #netCounts; #scanNet;
-    #levels; #conflicts; #publishedLevels; #publishedConflicts;
+    #netCodes; #publishedCodes;
     #dirty=[]; #pendingEvaluators=[]; #snapshotDirty=[];
     #netPending; #dirtyEvaluatorInput=0;
     #evaluators; #netEvaluators; #scheduled; #watchers;
@@ -87,11 +90,12 @@ export class CompiledDigitalCircuit {
             this.#netDriverIds.set(drivers,offset);
             this.#netDriverOffsets[n+1]=offset+drivers.length;
         }
-        this.#levels=new Uint8Array(this.#roots.length);this.#conflicts=new Uint8Array(this.#roots.length);
+        this.#netCodes=new Uint8Array(this.#roots.length);
         for(let n=0;n<this.#roots.length;n++) {
-            const state=reference.snapshot.get(this.#roots[n]);this.#levels[n]=encode(state.value);this.#conflicts[n]=Number(state.conflict);
+            const state=reference.snapshot.get(this.#roots[n]);
+            this.#netCodes[n]=encode(state.value)|(state.conflict?CONTENTION:0);
         }
-        this.#publishedLevels=this.#levels.slice();this.#publishedConflicts=this.#conflicts.slice();
+        this.#publishedCodes=this.#netCodes.slice();
         for(const [id,part] of this.parts) {
             const bindings=new Map();
             for(const pin of part.pins) {
@@ -101,7 +105,7 @@ export class CompiledDigitalCircuit {
             this.#bindings.set(id,bindings);
         }
         this.#evaluators=[...this.parts].filter(([,part])=>part.evaluate).map(([id,part],index)=>{
-            const read=pin=>decode[this.#levels[this.#lookup(id,pin).net]];
+            const read=pin=>decode[this.#netCodes[this.#lookup(id,pin).net]];
             // A word evaluator drives binary levels in declared output order.
             const factory=compileEvaluators&&(part.compileEvaluateWord??part.compileEvaluate);
             const wordOutput=Boolean(compileEvaluators&&part.compileEvaluateWord);
@@ -109,11 +113,11 @@ export class CompiledDigitalCircuit {
             if(outputDrivers&&(outputDrivers.length>32||new Set(outputDrivers).size!==outputDrivers.length))
                 throw new RangeError('compiled output word requires up to 32 distinct pins');
             const evaluate=factory?factory.call(part,Object.freeze({
-                pin:pin=>{const net=this.#lookup(id,pin).net;return ()=>decode[this.#levels[net]];},
+                pin:pin=>{const net=this.#lookup(id,pin).net;return ()=>decode[this.#netCodes[net]];},
                 vector:pins=>{
                     if(!Array.isArray(pins)||pins.length>32)throw new RangeError('compiled vector width 0..32');
                     const nets=Uint32Array.from(pins,pin=>this.#lookup(id,pin).net);
-                    return ()=>sampleVector(this.#levels,nets);
+                    return ()=>sampleVector(this.#netCodes,nets);
                 }
             })):()=>part.evaluate(read);
             if(typeof evaluate!=='function')throw new TypeError('compiled evaluator must return a function');
@@ -241,21 +245,23 @@ export class CompiledDigitalCircuit {
             const counts=this.#netCounts[n];
             low=counts&MAX_PACKED_COUNT;high=counts&HIGH_COUNT_MASK;unknown=counts&UNKNOWN_COUNT_MASK;
         }
-        if(low&&high)return 6; // X plus a contention bit
+        if(low&&high)return 2|CONTENTION;
         return unknown?2:low?0:high?1:3;
     }
     #resolveDirty() {
         for(const n of this.#dirty) {
-            const code=this.#resolveCode(n),value=code&3,conflict=code>>>2;
+            const code=this.#resolveCode(n);
             const pending=this.#netPending[n];
-            if((pending&EVALUATOR_INPUT)&&this.#levels[n]!==value) {
+            // Evaluators see the logic level. Watchers also see changes in
+            // contention when the level itself remains X.
+            if((pending&EVALUATOR_INPUT)&&((this.#netCodes[n]^code)&LEVEL_MASK)) {
                 for(const evaluator of this.#netEvaluators[n]) {
                     if(this.#scheduled[evaluator])continue;
                     this.#scheduled[evaluator]=1;
                     this.#pendingEvaluators.push(evaluator);
                 }
             }
-            this.#levels[n]=value;this.#conflicts[n]=conflict;
+            this.#netCodes[n]=code;
             if(!(pending&PUBLISH_PENDING))this.#snapshotDirty.push(n);
             this.#netPending[n]=(pending&EVALUATOR_INPUT)|PUBLISH_PENDING;
         }
@@ -263,7 +269,7 @@ export class CompiledDigitalCircuit {
         this.#dirtyEvaluatorInput=0;
     }
     #state(n,published) {
-        const levels=published?this.#publishedLevels:this.#levels,conflicts=published?this.#publishedConflicts:this.#conflicts;
+        const code=published?this.#publishedCodes[n]:this.#netCodes[n];
         const drivers=[];
         const end=this.#netDriverOffsets[n+1];
         for(let i=this.#netDriverOffsets[n];i<end;i++) {
@@ -272,20 +278,21 @@ export class CompiledDigitalCircuit {
                 this.#previousDrivers[d]:this.#drivers[d];
             if(value<3)drivers.push({pin:this.#driverNames[d],value:decode[value]});
         }
-        return {value:decode[levels[n]],conflict:!!conflicts[n],drivers};
+        return {value:decode[code],conflict:Boolean(code&CONTENTION),drivers};
     }
     // Diagnostics are materialized only when requested, never per settled clock.
     get snapshot(){return new Map(this.#roots.map((root,n)=>[root,this.#state(n,true)]));}
     get drives(){return new Map(this.#driverNames.flatMap((name,d)=>this.#drivers[d]!==UNDRIVEN?[[name,decode[this.#drivers[d]]]]:[]));}
     resolve(){this.#resolveDirty();return new Map(this.#roots.map((root,n)=>[root,this.#state(n,false)]));}
-    #publishNet(n,level,conflict,revision) {
+    #publishNet(n,code,revision) {
+        if(this.#publishedCodes[n]===code)return;
         const watchers=this.#watchers[n];
-        if(watchers&&(this.#publishedLevels[n]!==level||this.#publishedConflicts[n]!==conflict))
+        if(watchers)
             for(const watcher of watchers) {
                 if(watcher.group)watcher.group.changed|=watcher.mask;
                 else watcher.revision=revision;
             }
-        this.#publishedLevels[n]=level;this.#publishedConflicts[n]=conflict;
+        this.#publishedCodes[n]=code;
     }
     #commitDrivers() {
         if(this.#publishEpoch===0xffffffff) {
@@ -296,7 +303,7 @@ export class CompiledDigitalCircuit {
     #publish() {
         const revision=++this.#watchRevision;
         for(const n of this.#snapshotDirty) {
-            this.#publishNet(n,this.#levels[n],this.#conflicts[n],revision);
+            this.#publishNet(n,this.#netCodes[n],revision);
             this.#netPending[n]&=~PUBLISH_PENDING;
         }
         this.#commitDrivers();
@@ -307,10 +314,10 @@ export class CompiledDigitalCircuit {
         // final. Resolve and publish each changed wire in the same pass.
         const revision=++this.#watchRevision;
         for(const n of this.#dirty) {
-            const code=this.#resolveCode(n),value=code&3,conflict=code>>>2;
-            this.#levels[n]=value;this.#conflicts[n]=conflict;
+            const code=this.#resolveCode(n);
+            this.#netCodes[n]=code;
             this.#netPending[n]=0;
-            this.#publishNet(n,value,conflict,revision);
+            this.#publishNet(n,code,revision);
         }
         this.#dirty.length=0;
         this.#commitDrivers();
@@ -417,9 +424,9 @@ export class CompiledDigitalCircuit {
         throw new CircuitFault('NON_CONVERGENT',`digital network did not settle in ${this.maxDeltas} deltas`);
     }
     inspect(part,pin){return this.#state(this.#lookup(part,pin).net,true);}
-    read(part,pin){return decode[this.#publishedLevels[this.#lookup(part,pin).net]];}
+    read(part,pin){return decode[this.#publishedCodes[this.#lookup(part,pin).net]];}
     #require(info) {
-        const value=this.#publishedLevels[info.net];if(value<2)return value;
+        const value=this.#publishedCodes[info.net];if(value<2)return value;
         const state=this.#state(info.net,true);
         throw new CircuitFault(state.conflict?'CONTENTION':value===3?'FLOATING':'UNKNOWN',
             `${info.key} (${state.drivers.map(d=>`${d.pin}=${d.value}`).join(', ')||'no driver'})`);
@@ -485,7 +492,7 @@ export class CompiledDigitalCircuit {
             if(!Array.isArray(pins)||pins.length>32)throw new RangeError('compiled vector width 0..32');
             const infos=pins.map(lookup);
             const nets=Uint32Array.from(infos,info=>info.net);
-            const levels=this.#publishedLevels;
+            const levels=this.#publishedCodes;
             return ()=>{
                 const word=sampleVector(levels,nets);
                 if(word===null&&!allowUnresolved) {
@@ -495,11 +502,11 @@ export class CompiledDigitalCircuit {
             };
         };
         const wordEvaluator=this.#wordEvaluators.get(part);
-        const bound=Object.freeze({read:pin=>decode[this.#publishedLevels[lookup(pin).net]],
+        const bound=Object.freeze({read:pin=>decode[this.#publishedCodes[lookup(pin).net]],
             require:pin=>this.#require(lookup(pin)),drive:values=>this.#drive(part,bindings,values),
             levelReader:pin=>{
                 const net=lookup(pin).net;
-                return ()=>decode[this.#publishedLevels[net]];
+                return ()=>decode[this.#publishedCodes[net]];
             },
             pinDriver:pin=>{
                 const info=lookup(pin);
