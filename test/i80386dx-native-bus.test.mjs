@@ -104,6 +104,26 @@ busTest('native closing phases sample only the pins enabled by READY#', () => {
     assert.deepEqual(beats[1].sampled, ['reset', 'ready_n', ...Array.from({length: 8}, (_, bit) => `d${bit}`)]);
 });
 
+busTest('native clock order follows the live Wasm state across batches and restore', () => {
+    const bus = new NativeI80386DXBus({...enabled, module});
+    const unexpectedRead = () => assert.fail('clock order must be checked before sampling a pin');
+    assert.throws(() => bus.endPhase(unexpectedRead), {code: 'CLOCK_ORDER'});
+    const reset = readPins({reset: 1});
+    bus.beginPhase(reset, 'vector');
+    assert.throws(() => bus.beginPhase(unexpectedRead), {code: 'CLOCK_ORDER'});
+    assert.throws(() => bus.runResolvedPhases([{}]), {code: 'CLOCK_ORDER'});
+    assert.throws(() => bus.saveState(), {code: 'CHECKPOINT_BUSY'});
+    assert.equal(bus.endPhase(reset), null);
+
+    const closed = bus.saveState();
+    bus.beginPhase(reset, 'vector');
+    bus.restoreState(closed);
+    assert.throws(() => bus.endPhase(unexpectedRead), {code: 'CLOCK_ORDER'});
+    assert.equal(bus.runResolvedPhases([{}, {}]).phases, 2);
+    bus.beginPhase(readPins(), 'vector');
+    assert.equal(bus.endPhase(readPins()), null);
+});
+
 busTest('Wasm CPU and DMA bus sequencers preserve every wired floppy phase', () => {
     const options = {enabled: true, cpuPackage: 'pga132', netBackend: 'compiled', pit: true,
         floppy: true, atDMA: true, pic: true, rom: createI80386DXFloppyROM({count: 4, pic: true}),

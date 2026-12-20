@@ -869,6 +869,25 @@ export function createI80386DXMemoryBoard({
     const firstByteDevice = byteDevices[0];
     const shareIOSelect = compiled && byteDevices.length > 1 && byteDevices.every(({id}) =>
         IO_SELECT_PINS.every(pin => circuit.root(`${id}.${pin}`) === circuit.root(`${firstByteDevice.id}.${pin}`)));
+    // Standard wiring puts every byte peripheral on the same address
+    // and lane nets. Predecode its fixed register ranges once. If a
+    // range overlaps, retain the ordered runtime checks for that port.
+    const sharedPorts = shareIOSelect ? new Map() : null;
+    if (sharedPorts) {
+        for (const device of byteDevices) {
+            const {base, size, matches} = device;
+            for (let address = Math.ceil(base / 4) * 4; address < base + size; address += 4) {
+                let lanes = sharedPorts.get(address);
+                if (!lanes) sharedPorts.set(address, lanes = []);
+                for (let lane = 0; lane < 4; lane++) {
+                    const register = address - base + lane;
+                    if (!matches || matches(register)) {
+                        lanes[lane] = lanes[lane] === undefined ? {device, register, lane} : null;
+                    }
+                }
+            }
+        }
+    }
     for (const stream of streams.values()) {
         const {controller: id, part, ack, tc, request} = stream;
         stream.readRequest = bindInput(id, request);
@@ -1013,16 +1032,22 @@ export function createI80386DXMemoryBoard({
 
 
     function selectByteDevice() {
-        const sharedAddress = shareIOSelect ? firstByteDevice.readAddress() : null;
-        if (shareIOSelect && sharedAddress === null) return null;
-        let selected = null, sharedLane;
+        if (sharedPorts) {
+            const address = firstByteDevice.readAddress();
+            if (address === null) return null;
+            const lanes = sharedPorts.get(address);
+            if (!lanes) return null;
+            const selection = lanes[firstByteDevice.readLane()];
+            if (selection !== null && !posting && !writingRam) return selection ?? null;
+        }
+        let selected = null;
         for (const device of byteDevices) {
             const {id, base, size} = device;
-            const address = shareIOSelect ? sharedAddress : device.readAddress();
+            const address = device.readAddress();
             if (address === null) continue;
             const offset = address - base;
             if (offset < 0 || offset >= size) continue;
-            const lane = shareIOSelect ? (sharedLane ??= firstByteDevice.readLane()) : device.readLane();
+            const lane = device.readLane();
             const register = offset + lane;
             if (lane < 0 || (device.matches && !device.matches(register))) continue;
             if (selected || posting || writingRam) {

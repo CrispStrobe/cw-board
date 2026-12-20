@@ -62,6 +62,22 @@ test('batch stops before executing a breakpoint and honors held READY across the
     assert.equal(board.runPhases(64).postByte, 0x55);
 });
 
+test('byte port dispatch honors individual wired selects and the POST lane', () => {
+    const rom = createI80386DXBootROM();
+    rom.set([0xba, 0xff, 0x03, 0xb0, 0xa5, 0xee, 0xec, 0xe6, 0x80, 0xf4], 0x100);
+    for (const rewired of [false, true]) {
+        const board = boot({
+            netBackend: 'compiled', rom, com1: true, pit: true, atDMA: true,
+            editWires: wires => rewired ? wires.map(link => link.to === 'com1' && link.toTerminal === 'a31' ?
+                {...link, from: 'inputs', fromTerminal: 'gnd'} : link) : wires
+        });
+        const done = board.runPhases(240);
+        assert.equal(done.cpu.status, 'halted');
+        assert.equal(done.postByte, 0xa5);
+        assert.equal(done.postWrites, 1);
+    }
+});
+
 test('compiled board checks an open, rewired or contended READY# before an acknowledgement', () => {
     for (const [wiring, code] of [['open', 'FLOATING'], ['grounded', 'READY_MISMATCH'], ['contended', 'CONTENTION']]) {
         const board = createI80386DXMemoryBoard({

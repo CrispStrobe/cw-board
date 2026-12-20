@@ -951,9 +951,10 @@ the CPU and DMA bus sequencers, `--native-uart=kernel.wasm` selects
 COM1 and `--native-pit=kernel.wasm` selects the wired 8254 counter 0.
 These optional engines share the board's checkpoint format with
 their JavaScript equivalents. The populated floppy board resolves
-the complete circuit on the JavaScript phase scheduler. On a closing
-phase, the Wasm sequencer only needs a second input query when the
-resolved READY# pin is sampled low. A high READY# stalls the transfer
+the complete circuit on the JavaScript phase scheduler. The bus adapter
+checks clock order against the live Wasm state. One closing-phase query
+identifies the pins needed for a possible acknowledgement. The resolved
+READY# level gates further sampling, so a high READY# stalls the transfer
 without sampling BS16# or the data bus.
 
 For independent transfers, `board.createNativeMemoryRegion(wasmBytes)`
@@ -1075,6 +1076,10 @@ driver updates on divider edges. The compiled timer uses that divider
 level when it is the sole CLK0 driver and caches GATE0 when wired solely
 to VCC. When the PIT and PIC share the board's reset driver, they reuse
 one resolved sample. Other wiring uses the individual pin checks.
+
+When byte peripherals share physical address and lane-select nets, the
+compiled board looks up their fixed port map using the resolved pins.
+Individually wired selects and overlaps still use the per-device checks.
 
 Bus acknowledgements extract the selected bytes with shifts and masks.
 Four-byte values retain their unsigned representation, including reads

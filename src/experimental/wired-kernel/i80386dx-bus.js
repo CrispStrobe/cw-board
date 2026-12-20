@@ -14,6 +14,7 @@ const ROW_WORDS = 12;
 const STATES = ['reset-required', 'reset', 'idle', 'hold', 'T1', 'T2', 'inta-gap', 'fault'];
 // The versioned C state has nine header words followed by the cycle.
 const STATE_WORDS = 20;
+const STATE_OPEN = 2;
 
 const NEED_READY = 2, NEED_SIZE = 4, NEED_DATA = 8, NEED_VECTOR = 16;
 
@@ -43,12 +44,17 @@ export class NativeI80386DXBus {
     #drives;
     #receipt;
     #rows;
+    #state;
 
     constructor({enabled = false, hold = false, module} = {}) {
         if (enabled !== true) throw new CircuitFault('EXPERIMENT_DISABLED', 'enabled:true required');
         if (!(module instanceof WebAssembly.Module)) throw new TypeError('compiled wired Wasm module required');
         const {exports: e} = new WebAssembly.Instance(module, {});
-        if (e.dx_bus_version?.() !== 1) throw new TypeError('386DX bus ABI mismatch');
+        if (e.dx_bus_version?.() !== 1 || e.dx_bus_state_bytes() !== STATE_WORDS * 4) {
+            throw new TypeError('386DX bus ABI mismatch');
+        }
+        // Closing and opening phases can read the live ABI state directly.
+        this.#state = new Uint32Array(e.memory.buffer, e.dx_bus_state_ptr(), STATE_WORDS);
         this.#exports = e;
         this.#hold = hold;
         this.#drives = new Uint32Array(e.memory.buffer, e.dx_bus_drives_ptr(), 5);
@@ -87,7 +93,7 @@ export class NativeI80386DXBus {
 
     beginPhase(read, packed = false, vector) {
         const e = this.#exports;
-        if (e.dx_bus_phase_open()) check(2, 'endPhase required');
+        if (this.#state[STATE_OPEN]) check(2, 'endPhase required');
         const reset = input(read, 'reset');
         const hold = e.dx_bus_begin_inputs(reset) ? input(read, 'hold') : 0;
         check(e.dx_bus_begin(reset, hold), 'endPhase required');
@@ -105,14 +111,15 @@ export class NativeI80386DXBus {
 
     endPhase(read, readDataWord) {
         const e = this.#exports;
-        if (!e.dx_bus_phase_open()) check(2, 'beginPhase required');
+        if (!this.#state[STATE_OPEN]) check(2, 'beginPhase required');
         try {
             const reset = input(read, 'reset');
-            const maybeReady = e.dx_bus_end_inputs(reset, 1);
-            const ready = maybeReady & NEED_READY ? input(read, 'ready_n') : 0;
-            // The first query uses READY# high. Only a sampled low can
-            // enable extra inputs, so avoid a second Wasm call otherwise.
-            const requested = maybeReady && !ready ? e.dx_bus_end_inputs(reset, ready) : maybeReady;
+            // Ask which pins an acknowledged phase would sample. The
+            // query is pure and the physical READY# pin still decides
+            // whether the remaining inputs are read.
+            const onAcknowledge = e.dx_bus_end_inputs(reset, 0);
+            const ready = onAcknowledge & NEED_READY ? input(read, 'ready_n') : 0;
+            const requested = ready ? 0 : onAcknowledge;
             const narrow = requested & NEED_SIZE ? input(read, 'bs16_n') === 0 : false;
             if (requested & NEED_SIZE && e.dx_bus_second_beat() && !narrow) check(4);
             let data = 0;
@@ -161,7 +168,7 @@ export class NativeI80386DXBus {
 
     saveState() {
         const [state, phase, open, held, hasHeld, interruptBeat, interruptGap, locked, ,
-            id, address, width, lane, write, word, waits, second, lowerWord, controlValue, data] = this.#stateView();
+            id, address, width, lane, write, word, waits, second, lowerWord, controlValue, data] = this.#state;
         if (open) throw new CircuitFault('CHECKPOINT_BUSY', 'finish the open bus phase');
         return {
             state: STATES[state], phase, writeHold: hasHeld ? held : null, interruptBeat, interruptGap,
@@ -178,18 +185,12 @@ export class NativeI80386DXBus {
         const id = cycle ? KINDS.indexOf(cycle.kind) : 0;
         if (index < 0 || id < 0 || (state.phase !== 1 && state.phase !== 2))
             throw new CircuitFault('CHECKPOINT_INVALID', 'native bus state');
-        const view = this.#stateView();
+        const view = this.#state;
         view.set([index, state.phase, 0, state.writeHold ?? 0, Number(state.writeHold !== null),
             state.interruptBeat, state.interruptGap, Number(state.locked), Number(this.#hold)]);
         view.fill(0, 9);
         if (cycle) view.set([id, cycle.address, cycle.width, cycle.lane, cycle.write,
             cycle.word, cycle.waits, Number(cycle.secondBeat), cycle.lowerWord,
             cycle.controlValue, cycle.data ?? 0], 9);
-    }
-
-    #stateView() {
-        const e = this.#exports;
-        if (e.dx_bus_state_bytes() !== STATE_WORDS * 4) throw new TypeError('386DX bus state ABI mismatch');
-        return new Uint32Array(e.memory.buffer, e.dx_bus_state_ptr(), STATE_WORDS);
     }
 }
