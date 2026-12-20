@@ -235,11 +235,16 @@ complete.
 
 ## BB-PC · Wired x86
 
-- [ ] **ENG-19 · P2 · 8088 control card.** Extend the existing Tier A fixture with
+- [x] **ENG-19 · P2 · 8088 control card.** Extend the existing Tier A fixture with
   extracted 8255, PIT and PIC paths.
   **Done when** a guest reads switches, toggles LEDs from a timer ISR, acknowledges the
   PIC and resumes, while masking or cutting IRQ suppresses toggles. Record logical I/O and
-  ALE-latched bus timing independently.
+  ALE-latched bus timing independently. Implemented in
+  `test/eng-19-8088-control-card.test.mjs`: extracts the decoded PPI/PIT/PIC windows and
+  PIT OUT0 -> PIC IR0 wire, runs an assembled guest reading PPI switches, servicing a
+  timer ISR that toggles an LED, acknowledges with EOI and resumes, suppresses toggles
+  when IRQ0 is masked or the wire is cut, and compares the logical I/O hook with the
+  independent 8088 bus trace.
 
 - [ ] **ENG-20 · P2 · Sampling card.** After ENG-01, connect the existing ADC0809 and
   DAC0832 register models to drawn selects and solved board voltages.
