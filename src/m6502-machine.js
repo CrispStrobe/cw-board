@@ -30,6 +30,7 @@ import { TileVGA } from './tilevga.js';
 import { NS16C550 } from './ns16c550.js';
 import { MC6850 } from './mc6850.js';
 import { M6532 } from './m6532.js';
+import { M6821 } from './m6821.js';
 import { AY38912 } from './ay-3-8912.js';
 import { Latch374 } from './latch374.js';
 import { SDCardSPI } from './sdcard-spi.js';
@@ -50,7 +51,7 @@ import {
  * @property {number} clockHz phi2 frequency
  * @property {Array<{kind: 'ram'|'rom', start: number, end: number, perm?: number[]}>} regions
  *   inclusive ranges; perm (E5.2) maps chip A-pin i to CPU address bit perm[i]
- * @property {Array<{kind: 'via'|'acia'|'acia6850'|'riot'|'psg8912'|'um245r'|'uart16550'|'latch', name: string, at: number,
+ * @property {Array<{kind: 'via'|'acia'|'acia6850'|'riot'|'pia'|'psg8912'|'um245r'|'uart16550'|'latch', name: string, at: number,
  *   xtal?: number, span?: number}>} chips
  *   base addresses; xtal overrides a uart16550's input clock (defaults to
  *   the machine clock — the KiT wiring — since a breadboard that gives the
@@ -234,6 +235,7 @@ export class M6502Machine {
                 : c.kind === 'latch' ? 1 : c.kind === 'vdp' ? 2
                 : ['acia6850', 'crtc', 'bbcvideo'].includes(c.kind) ? 2
                 : c.kind === 'riot' ? 256
+                : c.kind === 'pia' ? 4
                 : c.kind === 'psg8912' ? 2
                 : c.kind === 'um245r' ? 1
                 : c.kind === 'console' ? 8
@@ -321,6 +323,19 @@ export class M6502Machine {
                     onPortChange: (port, value, ddr) => this._portChange(c.name, port, value, ddr),
                     onPortRead: (port, ddr) => this.hooks.onViaRead?.(c.name, port, ddr, this.tMs),
                 });
+            } else if (c.kind === 'pia') {
+                // Motorola 6820/6821 PIA: four registers at RS1:RS0 = 00..11
+                // (ORA/DDRA, CRA, ORB/DDRB, CRB). Used by Apple-1-style
+                // terminals, where key ready is CRA7 and the display handshake
+                // is CRB7 on the CB1 input.
+                chip = new M6821({
+                    onPortChange: (port, value, ddr) => this._portChange(c.name, port, value, ddr),
+                    onPortRead: (port, ddr) => this.hooks.onViaRead?.(c.name, port, ddr, this.tMs),
+                });
+                if (c.inputs) {
+                    if (c.inputs.a != null) chip.inA = c.inputs.a & 0xff;
+                    if (c.inputs.b != null) chip.inB = c.inputs.b & 0xff;
+                }
             } else if (c.kind === 'acia6850') {
                 // The Motorola-bus ACIA on a 6502 bus — memory-mapped
                 // ctrl/status + data, same chip class the z80 machines
