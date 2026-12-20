@@ -965,3 +965,17 @@ readback, a deselected $8000 write, and a port write with the SRAM disabled.
 Opening the ALE link holds the 74HC373 outputs and changes the effective
 addresses. The phase intervals are instructional. This fixture qualifies
 signal order and bus ownership at those boundaries.
+
+### Wake the wired 8085 from HLT
+
+The processor accepts a pending maskable interrupt only after the
+instruction following EI. DI cancels that enable and TRAP can enter its
+handler with maskable interrupts disabled. On entry the core leaves HLT,
+disables maskable interrupts and writes the next PC onto the stack. The
+wired bus tests witness both stack bytes in the placed SRAM and a fetch
+from each vector. RET returns to the instruction following HLT.
+[8080/8085 Assembly Language Programming Manual, chapter 3](https://www.bitsavers.org/components/intel/8085/9800301C_8080_8085_Assembly_Language_Programming_Manual_Nov78.pdf#page=77)
+
+The extracted 8085 map now requires ALE at the latch enable and active
+latch outputs. The memory decode sweep sets IO/M to its memory-cycle
+level. An open ALE or /OE connection refuses the extracted map.

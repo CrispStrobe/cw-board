@@ -54,12 +54,12 @@ function buildNets (wires) {
     return { find, key };
 }
 
-function buildDrivers (parts, addrNets, addrWidth, find, key, reasons) {
+function buildDrivers (parts, addrNets, addrWidth, find, key, reasons, memoryPins = []) {
     const netDriver = new Map();
     const setDriver = (net, d, what) => {
         const prev = netDriver.get(net);
         if (prev && (prev.type !== d.type || prev.bit !== d.bit || prev.gate !== d.gate ||
-            prev.a !== d.a || prev.b !== d.b)) {
+            prev.a !== d.a || prev.b !== d.b || prev.value !== d.value)) {
             reasons.push(`net has two drivers (${prev.what} and ${what}) — that is a short, not a decode`);
             return;
         }
@@ -68,6 +68,7 @@ function buildDrivers (parts, addrNets, addrWidth, find, key, reasons) {
     for (let bit = 0; bit < addrWidth; bit++) {
         setDriver(addrNets[bit], { type: 'addr', bit }, `address bit A${bit}`);
     }
+    for (const {net, name} of memoryPins) setDriver(net, {type: 'const', value: 0}, name);
     for (const p of parts) {
         if (p.kind === 'vcc') setDriver(find(key(p.id, 'vcc')), { type: 'const', value: 1 }, p.id);
         if (p.kind === 'gnd') setDriver(find(key(p.id, 'gnd')), { type: 'const', value: 0 }, p.id);
@@ -233,6 +234,10 @@ export function extractI8085Machine (circuit) {
         return { ok: false, notes, reasons };
     }
 
+    if (find(key(cpu.id, 'ale')) !== find(key(latch.id, 'le'))) {
+        return {ok: false, notes, reasons: ['8085 ALE must reach ' + latch.id + '.le to capture the low address']};
+    }
+
     const latchNets = [];
     const cpuLowNets = [];
     for (let bit = 0; bit < 8; bit++) {
@@ -244,7 +249,13 @@ export function extractI8085Machine (circuit) {
 
     // Low-address drivers: CPU AD pins drive the latch D inputs (addr bit),
     // and the latch Q output follows D (transparent during the address phase).
-    const netDriver = buildDrivers(parts, [...cpuLowNets, ...highNets], 16, find, key, reasons);
+    // The sweep describes memory cycles, whose IO/M is low.
+    const netDriver = buildDrivers(parts, [...cpuLowNets, ...highNets], 16, find, key, reasons,
+        [{net: find(key(cpu.id, 'iom')), name: '8085 IO/M on memory cycles'}]);
+    const latchEnable = netDriver.get(find(key(latch.id, 'oeb')));
+    if (latchEnable?.type !== 'const' || latchEnable.value !== 0) {
+        reasons.push(latch.id + '.oeb must be held low to drive the memory address bus');
+    }
     for (let bit = 0; bit < 8; bit++) {
         const net = latchNets[bit];
         const prev = netDriver.get(net);

@@ -37,7 +37,7 @@ export function createClassicCpuAdapter({
         board.advanceTo(boardOffset + timeNs());
         stats.advanceToCount++;
     };
-    const canStep = () => !machine.halted && !machine.fault && !machine.waiting
+    const canStep = () => (!machine.halted || machine.canAcceptInterrupt?.()) && !machine.fault && !machine.waiting
         && (machine.mode === undefined || machine.mode === 'run');
 
     const adapter = {

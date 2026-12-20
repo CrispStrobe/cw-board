@@ -61,6 +61,10 @@ function install(part, state, model) {
   state.instructionHz = part.params?.instructionHz;
 }
 
+function parked(machine) {
+  return machine.waiting || (machine.halted && !machine.canAcceptInterrupt?.());
+}
+
 function registerTrainer(kind, model) {
   const inputs = ['RUN', ...model.inputs];
   function syncOutputs(state) {
@@ -115,13 +119,13 @@ function registerTrainer(kind, model) {
       }
       model.sample(state.machine, levels, state.inputs);
       state.inputs = levels;
-      if (!levels.RUN || state.machine.waiting || state.machine.halted) return syncOutputs(state);
+      if (!levels.RUN || parked(state.machine)) return syncOutputs(state);
 
       state._wakeNs ??= timeNs + state.period;
       if (timeNs >= state._wakeNs) {
         state.machine.step();
         model.limitTrace?.(state.machine);
-        state._wakeNs = state.machine.waiting || state.machine.halted ? null : timeNs + state.period;
+        state._wakeNs = parked(state.machine) ? null : timeNs + state.period;
       }
       return syncOutputs(state);
     },

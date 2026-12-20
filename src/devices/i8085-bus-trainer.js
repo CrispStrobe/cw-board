@@ -81,7 +81,7 @@ function queueTransfer(state, transfer, timeNs, period) {
   state.request = null;
   state.reply = null;
   state.phase = 'idle';
-  state._wakeNs = state.machine.halted ? null : state.instructionStarted + period;
+  state._wakeNs = state.machine.halted && !state.machine.canAcceptInterrupt() ? null : state.instructionStarted + period;
   for (const log of [state.machine.memWrites, state.machine.ioWrites, state.machine.busTrace, state.machine.interruptLog]) {
     if (log.length > 256) log.splice(0, log.length - 256);
   }
@@ -159,6 +159,7 @@ export function registerI8085BusTrainer() {
         if (levels.TRAP && !state.inputs.TRAP) state.machine.raiseInterrupt('trap');
         if (levels.RST75 && !state.inputs.RST75) state.machine.raiseInterrupt('rst75');
         state.machine.ioInputs[MONITOR_PORT] = Number(levels.IN0);
+        if (state.machine.canAcceptInterrupt()) state._wakeNs ??= timeNs + period;
       }
       state.inputs = levels;
       if (state._wakeNs !== null && timeNs >= state._wakeNs) {

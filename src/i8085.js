@@ -63,6 +63,7 @@ export class I8085Machine {
     this.cycles = 0;
     this.halted = false;
     this.interruptsEnabled = false;
+    this.interruptDelay = 0;
     this.pending = new Set();
     this.fault = null;
     this.memWrites.length = 0;
@@ -251,19 +252,28 @@ export class I8085Machine {
     }
   }
 
+  _nextInterrupt() {
+    if (this.fault) return undefined;
+    const maskable = this.interruptsEnabled && this.interruptDelay === 0;
+    return PRIORITY.find(kind => (kind === 'trap' || maskable) && this.pending.has(kind));
+  }
+
+  canAcceptInterrupt() { return this._nextInterrupt() !== undefined; }
+
   *_takeInterrupt() {
-    for (const kind of PRIORITY) {
-      if (!this.pending.has(kind)) continue;
-      if (kind !== 'trap' && !this.interruptsEnabled) continue;
-      this.pending.delete(kind);
-      yield* this._push16(this.pc);
-      const vector = VECTORS[kind];
-      this.interruptLog.push({ kind, vector, from: this.pc, cycles: this.cycles });
-      this.pc = vector;
-      this.cycles += 4;
-      return true;
-    }
-    return false;
+    const kind = this._nextInterrupt();
+    if (!kind) return false;
+    this.pending.delete(kind);
+    this.halted = false;
+    this.interruptsEnabled = false;
+    this.interruptDelay = 0;
+    const from = this.pc;
+    yield* this._push16(from);
+    const vector = VECTORS[kind];
+    this.interruptLog.push({kind, vector, from, cycles: this.cycles});
+    this.pc = vector;
+    this.cycles += 4;
+    return true;
   }
 
   /** Execute one instruction on the built-in bus. */
@@ -280,12 +290,13 @@ export class I8085Machine {
    * transfer with the sampled low address and the read byte.
    */
   *busInstruction() {
-    if (this.halted) { this.cycles++; return 1; }
     if (yield* this._takeInterrupt()) return 5;
+    if (this.halted) { this.cycles++; return 1; }
     const before = this.cycles;
     try {
       const op = yield* this._fetch8();
       yield* this._exec(op);
+      if (this.interruptDelay > 0 && --this.interruptDelay === 0) this.interruptsEnabled = true;
     } catch (err) {
       this.fault = err.message;
       this.halted = true;
@@ -411,8 +422,8 @@ export class I8085Machine {
       this._setPair('h', 'l', de); return;
     }
     if (op === 0xf9) { this.sp = this._pair('h', 'l'); return; } // SPHL
-    if (op === 0xf3) { this.interruptsEnabled = false; return; } // DI
-    if (op === 0xfb) { this.interruptsEnabled = true; return; } // EI
+    if (op === 0xf3) { this.interruptsEnabled = false; this.interruptDelay = 0; return; } // DI
+    if (op === 0xfb) { this.interruptDelay = 2; return; } // EI, followed by one instruction
     if (op === 0x20 || op === 0x30) return;                     // RIM/SIM ignored
     throw new Error(`8085: unsupported opcode ${op.toString(16).padStart(2, '0')}h at ${(this.pc - 1).toString(16).padStart(4, '0')}h`);
   }

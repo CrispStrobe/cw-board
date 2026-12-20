@@ -20,7 +20,7 @@ const PROGRAM = [
   0x76              // HLT
 ];
 
-function bench() {
+function bench(program = PROGRAM) {
   const part = (id, kind, params = {}) => ({id, kind, params, terminals: getDevice(kind)?.terminals ?? ['a', 'b']});
   const net = (id, ...pins) => ({id, terminals: pins.map(pin => {
     const [part, terminal] = pin.split('.');
@@ -28,15 +28,17 @@ function bench() {
   })});
   const parts = [
     part('cpu', 'i8085-bus-trainer'),
-    part('latch', '74hc373'), part('ram', '62256', {contents: PROGRAM}),
+    part('latch', '74hc373'), part('ram', '62256', {contents: program}),
     part('decode', '74hc32'), part('link', 'switch', {closed: true}),
-    part('run', 'switch'), part('bias', 'resistor', {ohms: 33000})
+    part('run', 'switch'), part('rst75', 'switch'), part('trap', 'switch'), part('bias', 'resistor', {ohms: 33000})
   ];
   const nets = [
-    net('VCC', 'cpu.5v', 'latch.vcc', 'ram.vcc', 'decode.vcc', 'run.a'),
+    net('VCC', 'cpu.5v', 'latch.vcc', 'ram.vcc', 'decode.vcc', 'run.a', 'rst75.a', 'trap.a'),
     net('GND', 'cpu.gnd', 'latch.gnd', 'latch.oeb', 'ram.gnd', 'decode.gnd',
       'decode.2a', 'decode.2b', 'decode.3a', 'decode.3b', 'decode.4a', 'decode.4b', 'bias.b'),
     net('run', 'run.b', 'cpu.RUN'),
+    net('rst75', 'rst75.b', 'cpu.RST75'),
+    net('trap', 'trap.b', 'cpu.TRAP'),
     net('ALE', 'cpu.ALE', 'link.a'),
     net('LE', 'link.b', 'latch.le', 'bias.a'),
     net('read', 'cpu.RDb', 'ram.oeb'),
@@ -143,4 +145,36 @@ test('opening ALE after latching a nonzero byte preserves that stale address', (
   assert.ok(cpu.busTrace.length > 3);
   assert.ok(cpu.busTrace.slice(1).every(transfer => transfer.latchedLow === 1));
   assert.equal(board.getDeviceState('ram').mem[0x2001], 0);
+});
+
+
+test('an interrupt wakes HLT and pushes the next PC into the placed SRAM', () => {
+  for (const [enable, switchId, vector, data] of [[true, 'rst75', 0x3c, 0x75], [false, 'trap', 0x24, 0x24]]) {
+    const program = new Uint8Array(0x48);
+    // LXI SP,$7000; EI or DI; HLT; JMP $0003
+    program.set([0x31, 0x00, 0x70, enable ? 0xfb : 0xf3, 0x76, 0xc3, 0x03, 0x00]);
+    // Service the interrupt, store its marker and return.
+    program.set([0x3e, data, 0x32, 0x02, 0x20, 0xc9], vector);
+    const board = bench([...program]);
+    const ram = board.getDeviceState('ram').mem;
+    board.setControl('run', 1);
+    const cpu = advanceBench(board, 180_000_000n);
+    assert.equal(cpu.halted, true);
+    assert.equal(cpu.pc, 5);
+    assert.equal(board.getDeviceState('cpu')._wakeNs, null);
+    if (!enable) {
+      board.setControl('rst75', 1);
+      advanceBench(board, 100_000_000n);
+      assert.equal(cpu.interruptLog.length, 0);
+    }
+    board.setControl(switchId, 1);
+    advanceBench(board, 350_000_000n);
+    assert.deepEqual(cpu.interruptLog.map(({kind, vector, from}) => [kind, vector, from]), [[switchId, vector, 5]]);
+    assert.ok(cpu.busTrace.some(transfer => transfer.fetch && transfer.address === vector));
+    assert.deepEqual([...ram.slice(0x6ffe, 0x7000)], [5, 0]);
+    assert.equal(ram[0x2002], data);
+    assert.equal(cpu.sp, 0x7000);
+    assert.equal(cpu.pc, 5);
+    assert.equal(cpu.halted, true);
+  }
 });
