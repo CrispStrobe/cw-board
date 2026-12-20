@@ -190,6 +190,14 @@ export function createLabwiredDebugTarget (opts) {
     return true;
   };
 
+  const exitCode = () => sim().firmware_exit_code?.() ?? null;
+  const haltOnFirmwareExit = () => {
+    const code = exitCode();
+    if (code === null) return false;
+    halted('exit', { exitCode: code, summary: `Firmware exited with status ${code}` });
+    return true;
+  };
+
   // ── Reverse (opt-in recording) ───────────────────────────────────────
   //
   // bw-debug's reverse step restores the nearest checkpoint and replays one
@@ -329,6 +337,7 @@ export function createLabwiredDebugTarget (opts) {
     replayInstruction () {
       if (!recording) return { accepted: false, code: 'not-recording', reason: 'recording is off' };
       if (detached) return { accepted: false, code: 'detached', reason: 'the target is detached' };
+      if (exitCode() !== null) return { accepted: false, code: 'firmware-exited', reason: 'firmware has exited' };
       stepOne();
       return { accepted: true, boundary: 'instruction', cycles: 1 };
     },
@@ -441,7 +450,10 @@ export function createLabwiredDebugTarget (opts) {
         return { accepted: false, code: 'input-boundary-passed', reason: 'already past the recorded input boundary' };
       }
       if (!recording) return { accepted: false, code: 'not-recording', reason: 'recording is off' };
-      while (BigInt(retired) < requested) stepOne();
+      while (BigInt(retired) < requested) {
+        if (exitCode() !== null) return { accepted: false, code: 'firmware-exited', reason: 'firmware has exited' };
+        stepOne();
+      }
       return { accepted: true, boundary: 'input', time: target.debugTime() };
     },
 
@@ -748,12 +760,13 @@ export function createLabwiredDebugTarget (opts) {
         writeWatches.size > 0;
 
       try {
+        if (haltOnFirmwareExit()) return 'halted';
         if (typeof adapter.assertRunnable === 'function') adapter.assertRunnable();
         // The adapter bounds GPIO sampling inside each slice. Pump serial
         // and displays once per slice, including on mixed SPI/I²C circuits.
         if (!mustWatch && adapter.maxBatchCycles) {
           adapter.advanceNs(budgetNs);
-          return haltOnNewFault() ? 'halted' : 'running';
+          return haltOnFirmwareExit() || haltOnNewFault() ? 'halted' : 'running';
         }
         if (!mustWatch) {
           // Batch size from the OBSERVED cycles per instruction: a batch of
@@ -771,6 +784,7 @@ export function createLabwiredDebugTarget (opts) {
             sim().step_batch(chunk);
             stepsLeft -= chunk;
             adapter.pump();
+            if (haltOnFirmwareExit()) return 'halted';
             const advanced = Number(((adapter.timeNs() - before) * clockHzBig) / NS_PER_S);
             if (advanced > 0) cpi = Math.max(1, advanced / chunk);
             first = false;
@@ -780,6 +794,11 @@ export function createLabwiredDebugTarget (opts) {
 
         for (let i = 0; i < budgetCycles; i++) {
           stepOne();
+          if (exitCode() !== null) {
+            adapter.pump();
+            haltOnFirmwareExit();
+            return 'halted';
+          }
           const here = codeAddr(pc());
           for (const [handle, w] of writeWatches) {
             const now = Array.from(sim().read_memory(w.addr, w.len));
