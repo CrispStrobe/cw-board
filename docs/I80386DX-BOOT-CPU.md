@@ -934,6 +934,26 @@ in 1.91 seconds on the same host. Running `VER` and `DIR /B` then
 returned to the prompt within 12.96 seconds of launching the terminal.
 The listing contained all five visible FAT12 root entries.
 
+### Benchmark boot and DOS commands
+
+Use the original release image in `stock` mode or the output of the
+shell-image preparer in `shell` mode. Both start at reset and wait for
+`A:\>` over wired COM1. The benchmark reports startup time, host CPU
+time, elapsed time, and emulated phases. It times each command from
+serial input to the next prompt.
+
+```sh
+node scripts/bench-i80386dx-freedos.mjs stock /path/to/x86BOOT.img /path/to/wired-net-kernel.wasm
+node scripts/bench-i80386dx-freedos.mjs shell /path/to/shell.img /path/to/wired-net-kernel.wasm
+node scripts/bench-i80386dx-freedos.mjs resume /path/to/x86BOOT.img /path/to/wired-net-kernel.wasm /path/to/prompt.chk VER 'DIR /B'
+```
+
+With no command arguments, the benchmark runs `ECHO`, `VER`,
+`DIR /B`, `TYPE FDCONFIG.SYS`, and `DIR` in order. The `resume`
+mode reports checkpoint restore separately and skips the cold boot.
+The floppy remains read-only in each mode. Pass `js` in place of the kernel
+path to measure the default compiled JavaScript devices.
+
 ### Try the native wired kernel
 
 Build the freestanding kernel with a Wasm-capable Clang and LLD.
