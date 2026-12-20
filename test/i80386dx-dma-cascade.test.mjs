@@ -74,6 +74,21 @@ for (const backend of ['reference', 'compiled']) {
         assert.equal(memory(board, 0x503), 0);
     });
 
+    test(`${backend}: a second DREQ4 driver is checked after the PIT clock edge`, () => {
+        const board = boot(backend, {
+            pit: true,
+            editWires: wires => [
+                ...wires.map(link => link.to === 'pit' && link.toTerminal === 'clk0' ?
+                    {...link, from: 'inputs', fromTerminal: 'gnd'} : link),
+                {from: 'pit_clock', fromTerminal: 'clk', to: 'dma_secondary', toTerminal: 'dreq4'}
+            ]
+        });
+        for (let phase = 0; phase < 3; phase++) board.stepPhase();
+        assert.throws(() => board.stepPhase(), /CONTENTION: dma_secondary\.dreq4/);
+        assert.equal(board.snapshot().atDMA.dreq4, 0);
+        assert.equal(board.snapshot().isa8237.transferred, 0);
+    });
+
     test(`${backend}: disconnecting DACK4# faults without a channel-2 write`, () => {
         const board = boot(backend, {editWires: wires => wires.filter(link => link.from !== 'dma_secondary' ||
             link.fromTerminal !== 'dack4_n')});

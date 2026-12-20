@@ -912,6 +912,12 @@ export function createI80386DXMemoryBoard({
     const readRAMSelect = bindInput('control', 'ram_selected');
     const readAddressStrobe = bindInput('control', 'ads_n');
     const readCascadeRequest = cascade ? bindInput('dma_secondary', 'dreq4') : null;
+    // Nothing between primary arbitration and secondary HOLD can drive
+    // this net when the only driver is the primary HOLD output.
+    const cascadeRequestNet = compiled && cascade ? circuit.root('dma_secondary.dreq4') : null;
+    const reuseCascadeRequest = cascadeRequestNet !== null &&
+        circuit.root('dma.hold_out') === cascadeRequestNet &&
+        [...circuit.outputs].every(pin => pin === 'dma.hold_out' || circuit.root(pin) !== cascadeRequestNet);
     const readCascadeGrant = cascade ? bindInput('dma_secondary', 'hlda') : null;
     const readTimerReset = timer ? bindInput('pit', 'reset') : null;
     const readTimerClock = timer ? bindInput('pit', 'clk0') : null;
@@ -1231,6 +1237,7 @@ export function createI80386DXMemoryBoard({
             if (inputsChanged) circuit.settle();
             // The nets are settled here. Each of the following device
             // transitions can skip a settle if it leaves its output latched.
+            let sampledDreq4, primaryEligible;
             if (burstChannel !== null) {
                 const {model, readRequest} = streams.get(burstChannel);
                 const requestLevel = readRequest();
@@ -1252,9 +1259,12 @@ export function createI80386DXMemoryBoard({
                 // Sampling, programming and terminal count maintain HRQ.
                 const primary = isaBusYield === 0 && isaDMA.core.hrq ? isaDMA.nextTransfer() : null;
                 if (driveDMAHold(Number(holdLevel || Boolean(primary)))) circuit.settle();
-                const primaryEligible = !cascade || cascade.request(readCascadeRequest());
+                if (cascade) {
+                    sampledDreq4 = readCascadeRequest();
+                    primaryEligible = cascade.request(sampledDreq4);
+                }
                 // AT channel 4 has priority over the secondary's own channel 5.
-                const next = primaryEligible && primary;
+                const next = (!cascade || primaryEligible) && primary;
                 const wordChannel = !next && isaBusYield === 0 ? cascade?.pendingWord : undefined;
                 const transfer = next || wordChannel?.nextTransfer();
                 dmaJob = transfer ? {...transfer, channel: next ? 2 : wordChannel.systemChannel, completed: 0, readValue: 0} : null;
@@ -1298,9 +1308,10 @@ export function createI80386DXMemoryBoard({
                 if (interrupts && picOutputDirty) publishPICInterrupt();
             }
             if (cascade) {
-                const dreq4 = reset ? 0 : readCascadeRequest();
+                const reuse = reuseCascadeRequest && sampledDreq4 !== undefined;
+                const dreq4 = reuse ? sampledDreq4 : reset ? 0 : readCascadeRequest();
                 cascadeLines.dreq4 = dreq4;
-                const primaryHold = cascade.request(dreq4);
+                const primaryHold = reuse ? primaryEligible : cascade.request(dreq4);
                 cascadeLines.hold = Number(dmaJob?.channel >= 5 || primaryHold);
                 if (driveCascadeHold(cascadeLines.hold)) circuit.settle();
             }

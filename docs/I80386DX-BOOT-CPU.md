@@ -1084,6 +1084,11 @@ between phases. It sends a group to the pin drivers only when its value
 or release mask changes. The first phase publishes all three groups,
 including after checkpoint replay.
 
+The compiled AT DMA board reuses the primary arbitration sample for
+secondary HOLD when primary HOLD is the only driver on the DREQ4 net.
+Other wiring still samples DREQ4 after the timer and PIC outputs settle,
+so a level change or contention during those updates remains visible.
+
 Direct board callers can use `serialIn(byte, {waitForRoom: true})` to
 retry a full receive buffer. Calling `serialIn(byte)` models immediate
 arrival, including UART overrun.
