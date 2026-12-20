@@ -67,6 +67,13 @@ interrupt vector, adds a standalone AY-3-8912 select/data port kind with
 sequence, a fresh machine reads saved AY state from a CF sector and restores
 the tone after reset, and removing each card breaks its own observation.
 
+**ENG-19** *(CLAIMED 2026-12-20 by OpenCode on `feat/eng-19-8088-control-card`;
+landing only)* — Tier A 8088 control card fixture: extract the 8255 PPI, 8254
+PIT and 8259 PIC paths from drawn glue, run a guest that reads switches, toggles
+LEDs from a timer ISR, acknowledges the PIC and resumes, suppress toggles by
+masking or cutting IRQ, and record logical I/O and ALE-latched bus timing
+independently.
+
 **LAND-UI-LANES** *(DONE 2026-12-19, #919 at `78719c94`; cw-circuit-ui
 pinned it in #263)* — merge three engine branches that have no PR and are not on
 master, in ONE landing PR, so cw-circuit-ui can repin and land their UI
