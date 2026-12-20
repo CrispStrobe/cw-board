@@ -25,6 +25,7 @@ export { createM6809Adapter } from './m6809-adapter.js';
 export { createM6809DebugTarget } from './m6809-debug.js';
 export { Tms1600, TMS1600_RAM_SIZE, TMS1600_ROM_SIZE, TMS1600_RESET_ADDRESS } from './tms1600.js';
 export { extractCp1Machine } from './cp1-extract.js';
+export { extractI8085Machine, extractCdp1802Machine, extractM6809Machine } from './classic-cpu-extract.js';
 export { registerCp1Device, CP1_TERMINALS } from './devices/cp1.js';
 export { registerCardiacDevice, CARDIAC_TERMINALS, cardiacInputWord } from './devices/cardiac.js';
 export {

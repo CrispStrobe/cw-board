@@ -46,6 +46,7 @@ export class I8085Machine {
     this.bus = { ad: 0, aHigh: 0, ale: false, rdB: false, wrB: false, iom: false };
     this.latch = new Latch373();
     this.aleConnected = opts.aleConnected !== false;
+    this.hooks = { onIoWrite: opts.onIoWrite, onIoRead: opts.onIoRead };
     this.memWrites = [];
     this.ioWrites = [];
     this.busTrace = [];
@@ -119,10 +120,15 @@ export class I8085Machine {
     const p = this._busCycle('io', 'w', port & 0xff);
     this.ioOutputs[p] = value & 0xff;
     this.ioWrites.push({ port: p, intended: port & 0xff, value: value & 0xff, cycles: this.cycles });
+    this.hooks.onIoWrite?.(p, value & 0xff);
   }
 
   _ioRead(port) {
     const p = this._busCycle('io', 'r', port & 0xff);
+    if (this.hooks.onIoRead) {
+      const sampled = this.hooks.onIoRead(p);
+      if (sampled !== undefined && sampled !== null) this.ioInputs[p] = sampled & 0xff;
+    }
     return this.ioInputs[p];
   }
 
