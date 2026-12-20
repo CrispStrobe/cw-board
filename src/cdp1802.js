@@ -322,6 +322,7 @@ export class Cdp1802Machine {
   /** Execute one instruction and return the cycles charged. */
   step() {
     if (this.mode !== 'run') return 0;
+    this.hooks.beforeStep?.();
     if (this.waiting) return 1;
     const op = this._fetch8();
     if (op === 0x00) { this.waiting = true; this.cycles += 2; return 2; }
