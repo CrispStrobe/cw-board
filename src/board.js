@@ -2195,6 +2195,8 @@ export class BoardImpl {
             return Boolean(n) && n === f.terminalNets.get(t2);
           };
           const previousPort = f.part.kind === 'pcf8574' ? state.outputReg : undefined;
+          const previousExpanderDrives = f.part.kind === 'mcp23017'
+            ? Object.entries(state.drives) : undefined;
           const previousSdaDrive = state._i2c?.driveLow;
           const previousDout = f.part.kind === 'max7219' ? state.drives.dout : undefined;
           model.update(f.part, state, read, this.timeNs);
@@ -2212,6 +2214,12 @@ export class BoardImpl {
           // when its E output clocks a separate parallel HD44780.
           if (previousPort !== undefined && state.outputReg !== previousPort)
             needsSolve = true;
+          // MCP23017 writes can change GPIO drivers and pull-ups beyond
+          // the fast bus. Recompute those voltages before a GPIO read.
+          if (previousExpanderDrives?.some(([terminal, drive]) => {
+            const net = f.terminalNets.get(terminal);
+            return net !== undefined && !this._fastNets.has(net) && state.drives[terminal] !== drive;
+          })) needsSolve = true;
         }
       }
     }

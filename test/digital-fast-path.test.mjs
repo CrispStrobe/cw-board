@@ -187,6 +187,46 @@ describe('digital fast path', () => {
         assert.equal(board.getDeviceState('LCD').is4Bit, true);
     });
 
+    it('settles MCP23017 pull-ups before sampling GPIO over fast I²C', () => {
+        const {board, start, stop, wByte, scl, sda} = rig();
+        board.setNetlist([V, G,
+            {id: 'R1', kind: 'resistor', params: {ohms: 4700}, terminals: ['a', 'b']},
+            {id: 'R2', kind: 'resistor', params: {ohms: 4700}, terminals: ['a', 'b']},
+            {id: 'load', kind: 'resistor', params: {ohms: 1000000}, terminals: ['a', 'b']},
+            {id: 'U1', kind: 'mcp23017', params: {}, terminals: ['vcc', 'gnd', 'sda', 'scl', 'gpa0', 'gpa1']},
+            {id: 'MCU', kind: 'mcu', params: {}, terminals: ['P1.0', 'P1.1']}
+        ], [
+            net('nv', ['VCC', 'vcc'], ['R1', 'a'], ['R2', 'a'], ['U1', 'vcc']),
+            net('ng', ['GND', 'gnd'], ['U1', 'gnd'], ['load', 'b']),
+            net('nscl', ['MCU', 'P1.0'], ['R1', 'b'], ['U1', 'scl']),
+            net('nsda', ['MCU', 'P1.1'], ['R2', 'b'], ['U1', 'sda']),
+            net('input', ['U1', 'gpa1'], ['load', 'a'])
+        ]);
+        assert.ok(board._digitalFastInfo('p1.0'));
+        assert.ok(board._digitalFastInfo('p1.1'));
+        for (const [register, value] of [[0x14, 1], [0x0c, 2], [0x00, 0xfe]]) {
+            start();
+            for (const byte of [0x40, register, value]) assert.ok(wByte(byte));
+            stop();
+        }
+        start();
+        assert.ok(wByte(0x40));
+        assert.ok(wByte(0x12));
+        start();
+        assert.ok(wByte(0x41));
+        sda(true);
+        let value = 0;
+        for (let bit = 0; bit < 8; bit++) {
+            scl(true);
+            value = (value << 1) | board.readPin('P1.1');
+            scl(false);
+        }
+        scl(true); // master NACK
+        scl(false);
+        stop();
+        assert.equal(value, 3);
+    });
+
     it('an LED on the pin disqualifies the net — edges stay analog', () => {
         const r = rig([
             { id: 'D1', kind: 'led', params: {}, terminals: ['anode', 'cathode'] },
