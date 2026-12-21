@@ -55,6 +55,7 @@ setDeviceControl(partId: string, verb: string, value: number|string|Array): bool
 | relay | state | 0/1 | force energized (user intent; pending timer cleared) |
 | neopixel | neopixel | [i, r, g, b] | pixels[i] ← RGB |
 | | clearNeopixels | any | all pixels off |
+| max7219 | image | 64-char string of digits 0–9, row-major (the devices extension's `led8x8`) | digits[row] bit col ← digit > 0; no-decode, scan limit 7, display on, intensity ← brightest digit × 15/9 (one intensity for the whole chip). Any other string is refused (2026-12-20) |
 
 `speed` on `dc_motor` is not a speed override — that would fake the physics
 the model exists to teach — but the drive story that was missing: the board
@@ -87,5 +88,7 @@ for MCU-driven benches.
 3. servo: angle 90 → state.targetAngle 90.
 4. relay: state 1 → energized, com↔no closed.
 5. neopixel: [2,255,0,0] → pixels[2]=0xff0000; clearNeopixels zeroes.
+5b. max7219: image of the default heart → digits[0]=0b01100110, digits[1]=0xff,
+   shutdown false, intensity 5; all zeros clears; a 63-char or non-digit string is refused.
 6. Refusal: unknown verb returns false and getWarnings() names part+verb;
    'state' on an unregistered kind falls back to setControl.
