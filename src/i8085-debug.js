@@ -4,7 +4,7 @@ import { createI8085Adapter } from './i8085-adapter.js';
 import { createClassicCpuDebugTarget } from './classic-cpu-debug.js';
 
 export function createI8085DebugTarget(adapterOrOptions = {}, options = {}) {
-    const adapter = typeof adapterOrOptions?.machine?.step === 'function'
+    const adapter = typeof adapterOrOptions?.loadRom === 'function'
         ? adapterOrOptions
         : createI8085Adapter(adapterOrOptions);
     const machine = adapter.machine;

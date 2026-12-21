@@ -37,28 +37,20 @@ export function createCdp1802Adapter(options = {}) {
     });
     if (!(machine instanceof Cdp1802Machine)) throw new TypeError('CDP1802 adapter requires a Cdp1802Machine');
     const clockHz = options.clockHz ?? 1_000_000;
-    const entry = options.entry ?? 0;
-    let loaded = options.rom instanceof Uint8Array ? options.rom.slice() : null;
     const adapter = createClassicCpuAdapter({
         machine,
         clockHz,
-        loadRom(bytes, at = 0) {
-            loaded = bytes.slice();
+        romBase: options.romAt ?? 0,
+        loadRom(bytes, at) {
             machine.reset();
-            machine.mem.fill(0);
-            machine.mem.set(loaded.slice(0, machine.memoryBytes), at);
-            machine.start(entry);
+            machine.mem.set(bytes, at);
+            machine.start(options.entry ?? at);
             publishQ(machine.q);
         },
         reset() {
             machine.reset();
-            if (loaded) {
-                machine.mem.set(loaded.slice(0, machine.memoryBytes), 0);
-                machine.start(entry);
-            }
             publishQ(machine.q);
         },
-        sendSerial() { return false; },
     });
 
     const attachBoard = adapter.attachBoard.bind(adapter);
@@ -76,7 +68,7 @@ export function createCdp1802Adapter(options = {}) {
         cpuId = null;
     };
 
-    if (options.rom) adapter.loadRom(options.rom, options.romAt ?? 0);
+    if (options.rom) adapter.loadRom(options.rom);
     return adapter;
 }
 

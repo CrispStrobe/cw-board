@@ -292,6 +292,11 @@ complete.
   deposits advance R0 per accepted byte and reject writes in RUN, a deposited
   SEQ/REQ/BR program blinks Q, EF1 steers BN1 vs SEQ, and ready DMA input stores at R0
   while a stalled DMA transfer leaves memory and R0 unchanged.
+  The [RCA programming manual](https://bitsavers.trailing-edge.com/components/rca/cosmac/MPM-201A_User_Manual_for_the_CDP1802_COSMAC_Microprocessor_1976.pdf)
+  supplies independent expectations for the address-byte page boundary,
+  long branch byte order, subtraction and selector restoration, and INP/OUT.
+  The fixture checks instruction-level state and elapsed machine cycles.
+  A Circuit front panel and clock-edge replay remain open.
 
 - [x] **ENG-25 · P3 · Apple-1-style terminal.** Reuse the 6502 and add a
   6820/6821-compatible PIA subset.
@@ -918,3 +923,19 @@ circuit, guest and engine revisions, declared fidelity, clock and work limits, e
 values and actual results. Report skipped checks separately. Supply the verified commit
 for downstream integration. A host lesson needs its own edited-circuit run at that
 revision.
+
+### Classic CPU debugger qualification
+
+The 8085, CDP1802 and MC6809 targets accept binary program images through
+the shared factory and expose instruction stepping, pre-execution address
+breakpoints and passive memory reads. The 8085 starts at $0000. The CDP1802
+runs from its load address by default and stops at IDL. The MC6809 gets its
+reset address from the supplied image and exposes serial input and output
+when its board configuration contains an ACIA.
+
+Reset restores the most recently accepted image. The MC6809 binary slot
+uses the configured ROM region, including relocated regions. Debugger
+stepping advances an attached board's clock across resets. These tests
+cover the instruction-level model and the debugger/media contract.
+Circuit Editor still needs saved circuits and controls that expose the ELF
+switches and Q output, the 8085 bus, and the MC6809 trainer console.

@@ -11,38 +11,42 @@ export function createClassicCpuAdapter({
     loadRom,
     reset,
     sendSerial,
-    onSerial,
+    romBase = 0,
     memorySize = machine?.mem?.length ?? 0x10000,
 } = {}) {
     if (!machine) throw new TypeError('classic CPU adapter requires a machine');
     let board = null;
     let destroyed = false;
     let serialListener = null;
-    let lastImage = null;
-    let lastRomAt = 0;
+    let rom = null;
+    let boardOffset = 0n;
     const stats = { pinChangeCount: 0, advanceToCount: 0 };
     const clock = Number.isFinite(clockHz) && clockHz > 0 ? clockHz : 1_000_000;
     const timeNs = () => BigInt(Math.round((machine.cycles || 0) * 1e9 / clock));
-    const emitSerial = byte => {
+    const previousSerial = machine.hooks?.onSerial;
+    const forwardSerial = (byte) => {
+        previousSerial?.(byte);
         serialListener?.(byte & 0xff);
     };
-    // Hook the core once; callers that supplant a machine-construction hook
-    // still reach the adapter listener through this wrapper.
-    if (machine.hooks && 'onSerial' in machine.hooks) {
-        const previous = machine.hooks.onSerial;
-        machine.hooks.onSerial = (byte) => {
-            previous?.(byte);
-            emitSerial(byte);
-        };
-    }
-    if (onSerial) serialListener = onSerial;
+    if (sendSerial && machine.hooks) machine.hooks.onSerial = forwardSerial;
+    const alignBoardClock = () => {
+        boardOffset = board?.getTime ? board.getTime() - timeNs() : 0n;
+    };
+    const syncBoard = () => {
+        if (!board?.advanceTo) return;
+        board.advanceTo(boardOffset + timeNs());
+        stats.advanceToCount++;
+    };
+    const canStep = () => !machine.halted && !machine.fault && !machine.waiting
+        && (machine.mode === undefined || machine.mode === 'run');
 
     const adapter = {
         machine,
         clockHz: clock,
+        romBase,
         stats,
         get board() { return board; },
-        capabilities: Object.freeze({ serial: typeof sendSerial === 'function' }),
+        capabilities: Object.freeze({ serial: !!sendSerial }),
         unloggedBoardInputs: () => false,
         onSerial(cb) { serialListener = typeof cb === 'function' ? cb : null; },
         sendSerial(byte) {
@@ -53,58 +57,56 @@ export function createClassicCpuAdapter({
         syncInputs() {},
         attachBoard(nextBoard) {
             board = nextBoard || null;
-            board?.advanceTo?.(timeNs());
+            alignBoardClock();
+            syncBoard();
             return adapter;
         },
         detachBoard() { board = null; },
         step() {
             if (destroyed) return 0;
             const cycles = machine.step();
-            board?.advanceTo?.(timeNs());
+            syncBoard();
             return cycles;
         },
         reset() {
             if (destroyed) return;
-            if (reset) reset();
-            else machine.reset();
-            if (lastImage) {
-                const mem = machine.mem;
-                if (mem) mem.set(lastImage.slice(0, Math.max(0, mem.length - lastRomAt)), lastRomAt);
-            }
-            board?.advanceTo?.(timeNs());
+            if (rom) loadRom(rom.image, rom.at);
+            else reset();
+            alignBoardClock();
         },
-        loadRom(bytes, at = 0) {
+        loadRom(bytes, at = romBase) {
             if (destroyed) return;
-            const image = bytes instanceof Uint8Array ? bytes.slice() : new Uint8Array(bytes);
-            lastImage = image;
-            lastRomAt = at & 0xffff;
-            if (loadRom) loadRom(image, lastRomAt);
-            else if (machine.mem) machine.mem.set(image, lastRomAt);
-            board?.advanceTo?.(timeNs());
+            const image = new Uint8Array(bytes);
+            if (!image.length || !Number.isSafeInteger(at) || at < 0 || at + image.length > memorySize) {
+                throw new RangeError('ROM image must fit in machine memory');
+            }
+            loadRom(image, at);
+            rom = {image, at};
+            alignBoardClock();
         },
         advanceNs(deltaNs) {
             if (destroyed) return 0;
-            const target = Number(timeNs()) + Math.max(0, Number(deltaNs) || 0);
-            if (!(target > 0)) return 0;
-            const maxCycles = Math.max(1, Math.ceil((target - Number(timeNs())) * clock / 1e9));
+            const delta = Number(deltaNs);
+            if (!Number.isFinite(delta) || delta <= 0) return 0;
+            const maxCycles = Math.ceil(delta * clock / 1e9);
             let used = 0;
-            while (used < maxCycles) {
+            while (used < maxCycles && canStep()) {
                 const before = machine.cycles;
-                const n = machine.step();
-                used += Math.max(1, machine.cycles - before || n || 1);
-                if (machine.halted || machine.fault) break;
+                adapter.step();
+                const elapsed = machine.cycles - before;
+                if (elapsed <= 0) break;
+                used += elapsed;
             }
-            board?.advanceTo?.(timeNs());
             return used;
         },
         advanceTo(targetNs) {
-            const delta = Number(targetNs) - Number(timeNs());
-            return adapter.advanceNs(Math.max(0, delta));
+            return adapter.advanceNs(Number(targetNs) - Number(timeNs()));
         },
         destroy() {
             destroyed = true;
             board = null;
             serialListener = null;
+            if (machine.hooks?.onSerial === forwardSerial) machine.hooks.onSerial = previousSerial;
         },
         memorySize,
     };
@@ -141,7 +143,7 @@ export function createClassicCpuDebugTarget(adapter, options = {}) {
     function halt(cause, extra = {}) {
         running = false;
         remaining = null;
-        haltedPc = getPc();
+        haltedPc = cause === 'breakpoint' ? getPc() : null;
         const why = { pc: getPc(), tasks: [], tNs: timeNs(), skewNs: 0n, cause, ...extra };
         for (const listener of [...haltListeners]) listener(why);
     }
@@ -159,7 +161,7 @@ export function createClassicCpuDebugTarget(adapter, options = {}) {
         get machine() { return machine; },
         capabilities() {
             return {
-                steps: ['insn', 'block'],
+                steps: ['insn'],
                 breakpoints: ['code'],
                 timeFreezes: true,
                 runTo: [{ kind: 'address', space: 'code', addressMin: 0, addressMax: maxCodeAddress,
@@ -193,13 +195,20 @@ export function createClassicCpuDebugTarget(adapter, options = {}) {
             if (verb === 'pause' || verb === 'halt') { target.halt(); return true; }
             if (verb === 'run') { target.run(); return true; }
             if (verb === 'reset') { target.reset(); return true; }
-            if (verb === 'setPc') { setPc(Number(value)); return true; }
+            if (verb === 'setPc' && !running && Number.isSafeInteger(value) &&
+                value >= 0 && value <= maxCodeAddress) {
+                setPc(value);
+                skippedPc = haltedPc = null;
+                return true;
+            }
             return false;
         },
         loadProgram(image) {
             if (destroyed) return;
-            adapter.loadRom?.(image);
-            machine.reset();
+            adapter.loadRom(image);
+            running = false;
+            remaining = null;
+            skippedPc = haltedPc = null;
         },
         onHalt(listener) {
             if (typeof listener !== 'function') throw new TypeError('Halt listener must be a function');
@@ -221,7 +230,7 @@ export function createClassicCpuDebugTarget(adapter, options = {}) {
         },
         halt() {
             if (destroyed) return;
-            if (running) halt('user');
+            if (running) halt('pause');
         },
         reset() {
             if (destroyed) return { refused: 'debug target has been destroyed' };
@@ -232,14 +241,14 @@ export function createClassicCpuDebugTarget(adapter, options = {}) {
         },
         step(kind, count = 1) {
             if (destroyed) return { unsupported: 'debug target has been destroyed' };
-            if (!['insn', 'block', 'over', 'out'].includes(kind)) {
+            if (kind !== 'insn') {
                 return { unsupported: `unsupported step kind ${JSON.stringify(kind)}` };
             }
             if (!Number.isSafeInteger(count) || count < 1 || count > 1_000_000) {
                 return { unsupported: 'instruction count must be an integer in 1..1000000' };
             }
-            remaining = kind === 'insn' ? count : 1;
-            skippedPc = null;
+            remaining = count;
+            skippedPc = haltedPc === getPc() ? haltedPc : null;
             haltedPc = null;
             running = true;
             return undefined;
@@ -254,6 +263,8 @@ export function createClassicCpuDebugTarget(adapter, options = {}) {
             let guard = 0;
             while (running && guard++ < 2_000_000) {
                 if ((machine.cycles || 0) >= endCycles) return 'budget';
+                const beforeReason = terminalReason();
+                if (beforeReason) { halt(...beforeReason); return 'halted'; }
                 const pc = getPc();
                 if (skippedPc === null || pc !== skippedPc) {
                     for (const [id, address] of breakpoints) {
@@ -267,7 +278,7 @@ export function createClassicCpuDebugTarget(adapter, options = {}) {
                 }
                 try {
                     const before = machine.cycles || 0;
-                    machine.step();
+                    adapter.step();
                     if ((machine.cycles || 0) === before) {
                         halt('idle');
                         return 'halted';

@@ -196,7 +196,7 @@ export function applyMedia(target, entries, opts = {}) {
         if (!slot) { errors.push({ slot: slotId, error: `unknown slot for ${kind}` }); continue; }
         try {
             let bytes = raw instanceof Uint8Array ? raw : new Uint8Array(raw);
-            let at = slot.at ?? 0;
+            let at = adapter.romBase ?? slot.at ?? 0;
             if (isHexText(bytes) && slot.accept.some((e) => HEX_EXT.includes(e))) {
                 const parsed = parseIhex(new TextDecoder().decode(bytes));
                 bytes = parsed.bytes; at = parsed.origin;
