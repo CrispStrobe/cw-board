@@ -9,8 +9,13 @@ import {
 
 // Count the memory cycles which bypass the per-phase scheduler, so that a
 // parity result cannot pass merely because every batch fell back to it.
-let direct = 0;
-const runMemoryCycles = I80386DXPGA.prototype.runMemoryCycles;
+let direct = 0, idle = 0;
+const {haltedAt, runMemoryCycles} = I80386DXPGA.prototype;
+I80386DXPGA.prototype.haltedAt = function(interruptLevel) {
+    const halted = haltedAt.call(this, interruptLevel);
+    if (halted) idle++;
+    return halted;
+};
 I80386DXPGA.prototype.runMemoryCycles = function(limit, interruptLevel, store) {
     try { return runMemoryCycles.call(this, limit, interruptLevel, store); }
     finally { direct += store.completed; }
@@ -39,7 +44,7 @@ function memory(board) {
 function compare(options, {limit = 6000, stepped = 'compiled', budgets = BUDGETS, prepare = () => {}, before = () => {}} = {}) {
     const batched = boot('compiled', options), reference = boot(stepped, options);
     for (const board of [batched, reference]) prepare(board);
-    direct = 0;
+    direct = idle = 0;
     let checkpoints = 0, state = batched.snapshot();
     for (let turn = 0; state.phases < limit; turn++) {
         for (const board of [batched, reference]) before(board, turn);
@@ -59,7 +64,7 @@ function compare(options, {limit = 6000, stepped = 'compiled', budgets = BUDGETS
         if (state.phases === start) break;
     }
     assert.deepEqual(memory(batched), memory(reference));
-    return {state, checkpoints, direct, batched, reference};
+    return {state, checkpoints, direct, idle, batched, reference};
 }
 
 for (const stepped of ['compiled', 'reference']) {
@@ -108,6 +113,7 @@ test('polled timer output and COM1 interrupts keep their phases', () => {
     });
     assert.ok(echoed.state.cpu.interruptCount > 0);
     assert.ok(echoed.direct > 20);
+    assert.ok(echoed.idle > 0);
 });
 
 test('reads see bytes stored behind an unchanged address, in every bank and on the text page', () => {
@@ -239,4 +245,45 @@ test('a held or DMA-requesting board returns to phase scheduling between batches
     }});
     assert.equal(state.cpu.interruptCount, 1);
     assert.ok(direct > 20);
+});
+
+test('a halted CPU wakes on the same phase after skipping to each timer edge', () => {
+    // Counter 0 in mode 3 interrupts periodically while the loop halts.
+    const source = divisor => `
+        mov ax,0
+        mov ds,ax
+        mov ss,ax
+        mov sp,08000h
+        mov ax,0200h
+        mov [020h],ax
+        mov ax,0f000h
+        mov [022h],ax
+        mov al,013h
+        out 20h,al
+        mov al,8
+        out 21h,al
+        mov al,1
+        out 21h,al
+        mov al,0feh
+        out 21h,al
+        mov al,036h
+        out 43h,al
+        mov al,${divisor & 255}
+        out 40h,al
+        mov al,${divisor >> 8}
+        out 40h,al
+        sti
+    idle:
+        hlt
+        jmp idle
+    `;
+    for (const divisor of [60, 61, 300]) for (const budgets of [[1000], [2], [3, 4, 5, 77, 4096]]) {
+        const rom = program(source(divisor));
+        rom.set([0xb0, 0x20, 0xe6, 0x20, 0xe6, 0x80, 0xcf], 0x200); // EOI, count at the POST latch, IRET
+        const stepped = budgets[0] === 1000 ? 'reference' : 'compiled';
+        const {state, idle} = compare({pic: true, pit: true, interrupts: true, rom}, {limit: 9000, budgets, stepped});
+        assert.ok(state.cpu.interruptCount > 1);
+        assert.equal(state.postWrites, state.cpu.interruptCount - (state.cpu.status === 'halted' ? 0 : 1));
+        assert.equal(idle > 0, budgets[0] !== 2);
+    }
 });

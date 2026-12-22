@@ -1114,8 +1114,12 @@ export class I80386DXBootCPU {
     #bus;
     #cpu;
     #status = 'reset-required';
-    #visibleState;
+    // Reused for every retired instruction; snapshot() copies it.
+    #visibleState = {cs: 0, eip: 0, csBase: 0, eax: 0, edx: 0, eflags: 0, retired: 0, sp: 0};
     #bytes = [];
+    #visibleSoftwareInterrupts = 0;
+    #visibleInterrupts = 0;
+    #visibleVector = null;
     #nextDecodeLength = 0;
     #instructionAddress = 0;
     #fetchIndex = 0;
@@ -1241,7 +1245,11 @@ export class I80386DXBootCPU {
     }
 
     snapshot() {
-        return {...this.#visibleState, status: this.#status,
+        const {sp, ...state} = this.#visibleState;
+        return {...state,
+            ...(this.#visibleSoftwareInterrupts ? {softwareInterruptCount: this.#visibleSoftwareInterrupts} : {}),
+            ...(this.#interrupts || this.#hasNMI ? {sp, interruptCount: this.#visibleInterrupts, lastVector: this.#visibleVector} : {}),
+            status: this.#status,
             ...(this.#hasNMI ? {nmiPending: this.nmiPending} : {})};
     }
 
@@ -1311,7 +1319,8 @@ export class I80386DXBootCPU {
                     last.width = 1;
                     last.value = value;
                     store.completed++;
-                    this.#acceptByte(value);
+                    if (index + 1 < this.#nextDecodeLength) this.#bytes.push(value);
+                    else this.#acceptByte(value);
                     continue;
                 }
                 if (frame && !frame.transfers?.length) return;
@@ -1815,12 +1824,18 @@ export class I80386DXBootCPU {
 
     #publish() {
         const cpu = this.#cpu;
-        this.#visibleState = {
-            cs: cpu.cs, eip: cpu.eip, csBase: cpu.segmentCaches[SEG_CS].base,
-            eax: cpu.eax, edx: cpu.edx, eflags: cpu.eflags, retired: cpu.cycles,
-            ...(this.#softwareInterruptCount ? {softwareInterruptCount: this.#softwareInterruptCount} : {}),
-            ...(this.#interrupts || this.#hasNMI ? {sp: cpu.sp, interruptCount: this.#interruptCount, lastVector: this.#lastVector} : {})
-        };
+        const state = this.#visibleState;
+        state.cs = cpu.cs;
+        state.eip = cpu.eip;
+        state.csBase = cpu.segmentCaches[SEG_CS].base;
+        state.eax = cpu.eax;
+        state.edx = cpu.edx;
+        state.eflags = cpu.eflags;
+        state.retired = cpu.cycles;
+        state.sp = cpu.sp;
+        this.#visibleSoftwareInterrupts = this.#softwareInterruptCount;
+        this.#visibleInterrupts = this.#interruptCount;
+        this.#visibleVector = this.#lastVector;
         if (cpu.halted) this.#status = 'halted';
     }
 

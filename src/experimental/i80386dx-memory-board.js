@@ -1587,18 +1587,23 @@ export function createI80386DXMemoryBoard({
         const lanes = (prefix, count) => Array.from({length: count}, (_, index) => memories.get(`${prefix}${index}`));
         const ram = lanes('ram', ramChips), romChips = lanes('rom', ENABLE.length);
         const text = serialTeletype ? lanes('text', ENABLE.length) : null;
+        // Each lane's array, by bank. A restored chip may replace its array.
+        const cells = {ram: ram.map(() => null), rom: romChips.map(() => null), text: text?.map(() => null)};
         const models = [...new Map(chips.map(chip => [chip.model, chip])).values()];
         // The selected bank's four byte lanes and the word offset within them.
-        let bank = null, first = 0, offset = 0;
+        let bank = null, data = null, first = 0, offset = 0;
         const select = (address, write) => {
             first = 0;
             offset = (address & 0xffff) >>> 2;
             if (address < sramBytes) {
                 bank = ram;
+                data = cells.ram;
                 first = (address >>> 17) * ENABLE.length;
                 offset = (address & (SRAM_BANK_BYTES - 1)) >>> 2;
-            } else if (text && address >= WIRED_TEXT_BASE && address < WIRED_TEXT_BASE + WIRED_TEXT_PAGE_BYTES) bank = text;
-            else if (!write && (address >= 0xffff0000 || (romLowAlias && address >= 0xf0000 && address < 0x100000))) bank = romChips;
+            } else if (text && address >= WIRED_TEXT_BASE && address < WIRED_TEXT_BASE + WIRED_TEXT_PAGE_BYTES) {
+                bank = text;
+                data = cells.text;
+            } else if (!write && (address >= 0xffff0000 || (romLowAlias && address >= 0xf0000 && address < 0x100000))) data = cells.rom;
             else return false;
             return true;
         };
@@ -1606,21 +1611,29 @@ export function createI80386DXMemoryBoard({
             completed: 0,
             wrote: false,
             last: {kind: null, address: 0, width: 0, value: 0},
+            begin() {
+                this.completed = 0;
+                this.wrote = false;
+                for (let i = 0; i < ram.length; i++) cells.ram[i] = ram[i].state.mem;
+                for (let i = 0; i < ENABLE.length; i++) {
+                    cells.rom[i] = romChips[i].state.mem;
+                    if (text) cells.text[i] = text[i].state.mem;
+                }
+            },
             get available() { return models.every(chip => chip.usesRegisteredModel); },
             read(address, width) {
                 if (!select(address, false)) return -1;
                 let lane = first + (address & 3);
-                let value = bank[lane].state.mem[offset];
-                for (let shift = 8; shift < width * 8; shift += 8) value |= bank[++lane].state.mem[offset] << shift;
+                let value = data[lane][offset];
+                for (let shift = 8; shift < width * 8; shift += 8) value |= data[++lane][offset] << shift;
                 return value >>> 0;
             },
             write(address, width, value) {
                 if (!select(address, true)) return false;
                 const lane = first + (address & 3);
                 for (let i = 0; i < width; i++) {
-                    const chip = bank[lane + i];
-                    chip.state.mem[offset] = value >>> (i * 8);
-                    chip.writes++;
+                    data[lane + i][offset] = value >>> (i * 8);
+                    bank[lane + i].writes++;
                 }
                 this.wrote = true;
                 return true;
@@ -1667,8 +1680,7 @@ export function createI80386DXMemoryBoard({
             return elapsed;
         }
         const {last} = directMemory;
-        directMemory.completed = 0;
-        directMemory.wrote = false;
+        directMemory.begin();
         let failure = null;
         try {
             cpu.runMemoryCycles(Math.floor(quiet / MEMORY_CYCLE_PHASES), interruptLevel, directMemory);
