@@ -43,6 +43,23 @@ function level(read, pin) {
     return value;
 }
 
+// The CPU samples these signals every phase or bus cycle. Name them here
+// so that only the remaining pins need a lookup in the reader table.
+function phaseSignalReader(readers) {
+    const {reset, ready_n: ready, hold, intr, nmi, bs16_n: busSize} = readers;
+    return signal => {
+        switch (signal) {
+            case 'reset': return reset();
+            case 'ready_n': return ready();
+            case 'hold': return hold();
+            case 'intr': return intr();
+            case 'nmi': return nmi();
+            case 'bs16_n': return busSize();
+            default: return readers[signal]();
+        }
+    };
+}
+
 /** Physical terminal adapter for the explicitly phase-stepped boot CPU. */
 export class I80386DXPGA {
     #cpu;
@@ -66,7 +83,7 @@ export class I80386DXPGA {
         this.#watchPackageInputs = binding.watch([...VCC, ...VSS, i80386DXPackagePin('clk2'), ...idlePins]);
         this.#boundRead = binding.require;
         const readers = bindPin && Object.fromEntries([...SIGNAL_PIN].map(([signal, pin]) => [signal, bindPin(pin)]));
-        this.#boundSignalRead = readers && (signal => readers[signal]());
+        this.#boundSignalRead = readers && phaseSignalReader(readers);
         this.#packageInputsValid = false;
     }
 

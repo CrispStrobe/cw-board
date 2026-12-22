@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {createI80386DXMemoryBoard} from '../src/experimental/i80386dx-memory-board.js';
+import {createI80386DXMemoryBoard, createI80386DXTimerInterruptROM} from '../src/experimental/i80386dx-memory-board.js';
 import {CompiledDigitalCircuit} from '../src/experimental/compiled-digital-circuit.js';
 import {I80386DXPGA, I80386DX_PGA132, I80386DX_PGA_IDLE_INPUTS, i80386DXPackagePin} from '../src/experimental/i80386dx-pga.js';
 
@@ -176,3 +176,47 @@ for (const [phase, signal, level, error] of [
         assert.equal(supplyChecks, 2, 'a changed package input triggers validation');
     });
 }
+
+test('both solvers sample each CPU input through its physical pin after rewiring', () => {
+    const run = (netBackend, editWires, levels = () => ({})) => {
+        const outcome = {receipts: [], error: null};
+        try {
+            const board = createI80386DXMemoryBoard({
+                enabled: true, cpuPackage: 'pga132', netBackend, pic: true, pit: true, interrupts: true,
+                nmi: true, hold: true, rom: createI80386DXTimerInterruptROM(), editWires
+            });
+            board.stepPhase({reset: true});
+            for (let phase = 0; phase < 1600; phase++) {
+                const receipt = board.stepPhase(levels(phase));
+                if (receipt) outcome.receipts.push([phase, receipt]);
+            }
+            outcome.state = board.snapshot();
+        } catch (error) {
+            outcome.error = error.message;
+        }
+        return outcome;
+    };
+    const compare = (...args) => {
+        const compiled = run('compiled', ...args);
+        assert.deepEqual(compiled, run('reference', ...args));
+        return compiled;
+    };
+    const stock = compare(wires => wires);
+    assert.equal(stock.error, null);
+    assert.ok(stock.state.cpu.interruptCount > 0);
+    for (const signal of ['reset', 'ready_n', 'bs16_n', 'hold', 'nmi', 'intr']) {
+        const pin = i80386DXPackagePin(signal);
+        const open = compare(wires => wires.filter(wire => !(wire.to === 'cpu' && wire.toTerminal === pin)));
+        assert.match(open.error, new RegExp(`FLOATING: cpu\\.${pin.toLowerCase()}`), signal);
+    }
+    // Crossing the two switches at the socket exchanges their effects.
+    const [hold, nmi] = ['hold', 'nmi'].map(i80386DXPackagePin);
+    const crossed = wires => wires.map(wire => wire.to !== 'cpu' || ![hold, nmi].includes(wire.toTerminal) ? wire :
+        {...wire, toTerminal: wire.toTerminal === hold ? nmi : hold});
+    const pulse = name => phase => ({[name]: phase >= 200 && phase < 260});
+    const held = compare(wires => wires, pulse('holdLevel'));
+    const interrupted = compare(wires => wires, pulse('nmiLevel'));
+    assert.notDeepEqual(held.receipts, interrupted.receipts);
+    assert.deepEqual(compare(crossed, pulse('nmiLevel')).receipts, held.receipts);
+    assert.deepEqual(compare(crossed, pulse('holdLevel')).receipts, interrupted.receipts);
+});
