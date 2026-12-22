@@ -2217,8 +2217,41 @@ process. Restoring that checkpoint took about 0.4 s of CPU on both
 revisions and is excluded. The candidate used less CPU in every pair.
 Snapshots, serial output, SRAM bytes and write counts, and the floppy
 image matched, and both cold boots saved identical prompt checkpoints.
-The stock floppy was not run to its prompt on this host.
-[December 22 receipt](receipts/2026-12-22-wired-scheduler-allocation.json)
+[Scheduler receipt](receipts/2026-12-22-wired-scheduler-allocation.json)
+
+The PGA package reads its six per-phase CPU inputs through named readers
+(`f3fb57a1`) instead of looking each one up in the full pin table. The
+board reads the five INTA status pins at the bus controller through one
+bound vector and runs the acknowledge decoder only when all five are low
+(`21a14346`). Edited wiring still decides both results: tests open, swap
+and tie these pins and compare both solvers.
+
+Longer runs on an otherwise idle four-CPU cloud worker give the total
+since `710be2b5`. Times are median host CPU.
+
+| Workload | Phases | Rounds | `710be2b5` | `09934a85` | `f3fb57a1` | Total saving |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Stock floppy, reset to `A:\>` | 388,004,864 | 2 | 904.8 s | 751.7 s | 710.9 s | 21.4% |
+| Shell-only floppy, reset to `A:\>` | 73,020,416 | 3 | 186.6 s | 151.6 s | 144.3 s | 22.7% |
+| Stock prompt, `DIR /B` | 4,902,912 | 6 | 15.14 s | 12.59 s | 12.18 s | 19.5% |
+| Stock prompt, `VER` | 636,928 | 6 | 3.06 s | 2.64 s | 2.61 s | 14.6% |
+| Stock prompt, `COPY FDCONFIG.SYS NUL` | 5,379,072 | 6 | 16.06 s | 13.41 s | 12.99 s | 19.2% |
+
+The stock boot answers the language menu and declines the installer over
+COM1. It took 899 to 901 s elapsed before these changes and 704 to 711 s
+after `f3fb57a1`. The named readers account for 4.6–5.9% on the cold
+boots and are neutral in a 3,000,000-phase window.
+
+The INTA check was measured in a separate session against `f3fb57a1`.
+It saved a median 1.0% over four shell-only cold boots (124.7 to 123.5 s),
+2.1% over twelve 3,000,000-phase stock windows and 3.2% over eight
+`DIR /B` runs, and used less CPU in each of those pairs. `VER` was within
+noise. This revision has not run the stock floppy to its prompt.
+
+Every compared snapshot, serial stream, SRAM image and write count, and
+floppy image matched. Prompt checkpoints were compared in the first round
+of the three-revision cold boots and in every INTA round.
+[CPU input receipt](receipts/2026-12-22-wired-cpu-input-sampling.json)
 
 Larger batches can run until the next
 observable READY#, interrupt, DMA, or debugger boundary. The

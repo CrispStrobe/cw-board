@@ -22,18 +22,25 @@ after DMA register writes and resets. Start with
 and [`latched-memory-components.js`](src/experimental/latched-memory-components.js).
 Relevant commits include `4543bd03e`, `ed73a196d` and `48aceb8dc`.
 The solver queues now use fixed storage (`b179fc0b5`) and sampled memory
-banks commit in place (`09934a854`).
+banks commit in place (`09934a854`). The PGA package names its per-phase input
+readers (`f3fb57a1`), and the board rules out INTA from bound controller pins
+before decoding (`21a14346`).
 
-**Evidence.** Interleaved full-board pairs against `710be2b5` showed median
-CPU savings of 16.5% in a stock startup window, 13.4% for `DIR /B` and 21.8%
-for `COPY`, with matching wired state. See the
-[December 22 receipt](docs/receipts/2026-12-22-wired-scheduler-allocation.json).
+**Evidence.** The stock FreeDOS floppy reaches `A:\>` in 388,004,864 phases.
+Two interleaved rounds took a median 904.8 s of host CPU on `710be2b5` and
+710.9 s on `f3fb57a1`, 21.4% less, with identical first-round prompt
+checkpoints. Commands from that prompt used 14.6–19.5% less. The INTA check
+adds about 1% on a shell-only cold boot and 3% on `DIR /B`. See the
+[scheduler](docs/receipts/2026-12-22-wired-scheduler-allocation.json) and
+[CPU input](docs/receipts/2026-12-22-wired-cpu-input-sampling.json) receipts.
 
-**Next.** Time the stock boot to its prompt when the host has capacity. In the
-latest `DIR /B` profile `stepPhase` held 11% of self time, memory settlement
-8% and passive settlement 6%. The largest remaining allocation sites are
-`stepPhase` and the signal readers that the PGA package creates in
-`beginPhase` and `endPhase`. Take one of these at a time. Preserve the existing generic path
+**Next.** A 25,000,000-phase stock profile on `f3fb57a1` put 15% of self time in
+`stepPhase`, 11% in passive settlement, 10% in memory settlement and 8% in the
+board's bus and pin output writers. Garbage collection was 4%, so allocation is a limited
+target. An earlier note blamed signal readers created in `beginPhase` and
+`endPhase`; the board already passes prebuilt readers there. The output
+writers are the next bounded candidate. Take one change at a time, and use
+cold boots to judge gains below about 3%. Preserve the existing generic path
 when wires gain a consumer, change driver, float or contend. Add a regression
 with edited wiring and compare the candidate against the reference solver.
 The lane is done when interleaved full-board runs confirm a repeatable CPU-time
