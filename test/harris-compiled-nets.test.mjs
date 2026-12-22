@@ -782,6 +782,86 @@ for (const sharedControls of [false, true]) test(
     }
 });
 
+test('in-place bank commits match staged previews through random cycles, faults and shared wiring', () => {
+    const outputs = Array.from({length: 8}, (_, i) => `d${i}`);
+    const make = staged => {
+        const banks = ['first', 'second', 'rom'].map((id, index) => new DigitalBusMemoryAdapter({
+            enabled: true, id, kind: id === 'rom' ? '28c256' : '62256', writeJournal: true, readOnly: id === 'rom',
+            model: getDevice(id === 'rom' ? '28c256' : '62256'), contents: Uint8Array.of(index, 0x40 + index, 0xa5, 0xff)
+        }));
+        let previews = 0;
+        for (const bank of banks) {
+            const preview = bank.preview;
+            // An own preview, even an equivalent one, selects the staged path.
+            if (staged) bank.preview = (...args) => {
+                previews++;
+                return preview.apply(bank, args);
+            };
+        }
+        const pins = banks[0].part().pins.filter(pin => pin !== 'csb');
+        const source = [...pins, 'sel_first', 'sel_second', 'sel_rom', 'second_a0'];
+        const net = new CompiledDigitalCircuit({
+            enabled: true, parts: [...banks.map(bank => bank.part()), {id: 'source', pins: source, outputs: source}],
+            wires: banks.flatMap(bank => bank.part().pins.map(pin => ({from: 'source', to: bank.id, toTerminal: pin,
+                fromTerminal: pin === bank.select ? `sel_${bank.id}` : bank.id === 'second' && pin === 'a0' ? 'second_a0' : pin})))
+        });
+        const settle = createMaskedBusMemorySettlement(net, banks);
+        net.drive('source', Object.fromEntries(source.map(pin => [pin, Number(/^(vcc|oeb|web|sel_)/.test(pin))])));
+        settle();
+        return {banks, net, settle, previews: () => previews};
+    };
+    const direct = make(false), staged = make(true);
+    let seed = 0x386;
+    const random = limit => (seed = Math.imul(seed, 1103515245) + 12345 >>> 0, (seed >>> 16) % limit);
+    const observe = ({banks, net, settle}, values) => {
+        let fault = null;
+        net.drive('source', values);
+        try { settle(); } catch (error) { fault = [error.code, error.message]; }
+        return {fault, nets: net.snapshot, banks: banks.map(bank => {
+            const {bytes, ...state} = bank.inspect();
+            return {...state, out: bank.state._out, address: bank.state.addr, armed: bank.state._armed, bytes: [...bytes.subarray(0, 8)]};
+        })};
+    };
+    let faults = 0;
+    for (let step = 0; step < 4000; step++) {
+        const command = random(4), values = {oeb: Number(command !== 1), web: Number(command !== 2)};
+        if (random(3) === 0) for (const id of ['first', 'second', 'rom']) values[`sel_${id}`] = random(12) ? Number(random(3) > 0) : 'Z';
+        if (random(2)) Object.assign(values, {a0: random(2), a1: random(2), second_a0: random(2)});
+        values.vcc = random(60) ? 1 : 'Z';
+        const byte = random(256), release = command === 1 || random(20) === 0;
+        for (const [bit, pin] of outputs.entries()) values[pin] = release ? 'Z' : (byte >>> bit) & 1;
+        const result = observe(direct, values);
+        assert.deepEqual(result, observe(staged, values), `step ${step}`);
+        if (result.fault) faults++;
+    }
+    assert.ok(faults > 50 && faults < 2000);
+    assert.ok(staged.previews() > 0);
+    assert.ok(direct.banks.slice(0, 2).every(bank => bank.writes > 50));
+    assert.equal(direct.banks[2].writes, 0);
+});
+
+test('replacing a packed preview together with its shareable marker disables in-place commits', () => {
+    const registered = getDevice('62256');
+    let previews = 0;
+    const model = {...registered};
+    model.previewDigital = model.shareableDigitalPreview = (...args) => {
+        previews++;
+        return registered.previewDigital(...args);
+    };
+    const bank = new DigitalBusMemoryAdapter({enabled: true, id: 'ram', kind: '62256', model, writeJournal: true});
+    const pins = bank.part().pins;
+    const net = new CompiledDigitalCircuit({
+        enabled: true, parts: [bank.part(), {id: 'source', pins, outputs: pins}],
+        wires: pins.map(pin => ({from: 'source', fromTerminal: pin, to: 'ram', toTerminal: pin}))
+    });
+    const settle = createMaskedBusMemorySettlement(net, [bank]);
+    net.drive('source', Object.fromEntries(pins.map(pin => [pin, Number(['vcc', 'csb', 'oeb', 'web', 'd0'].includes(pin))])));
+    settle();
+    net.drive('source', {csb: 0, web: 0});
+    settle();
+    assert.ok(previews > 0);
+});
+
 test('grouped high masks track only published binary-high levels', () => {
     const circuit = new CompiledDigitalCircuit({
         enabled: true,

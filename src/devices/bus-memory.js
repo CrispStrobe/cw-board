@@ -240,6 +240,13 @@ function parallelMemory(selPin, terminals, fill, eeprom) {
     // On the packed path drives and the pending write are replaced as a
     // whole, so a staging adapter may retain the prior references.
     model.shareableDigitalPreview = model.previewDigital;
+    // A settlement which has sampled every peer bank can commit the same
+    // transition in place instead of previewing it on a copied state.
+    model.advanceDigital = (part, state, cycle, address, byte) => {
+        advance(part, state, 5, cycle, address, byte, null, true);
+    };
+    // Replacing previewDigital also invalidates the in-place opt-in.
+    model.inPlaceDigitalPreview = model.previewDigital;
     return model;
 }
 

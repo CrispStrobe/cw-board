@@ -163,22 +163,43 @@ export class DigitalBusMemoryAdapter {
             return this.state._cycle!=='idle' && bus();
         },didUpdate:changed=>{again=changed;}};
     }
-    preview(read, binding) {
+    // OE#, WE#, then the effective chip select, least significant bit first.
+    #sampleControls(read, binding) {
         const word = binding?.readControlWord?.();
-        let oe, we, sel;
-        if (word != null && (word & 3) === 1) {
-            oe = (word >>> 2) & 1;
-            we = (word >>> 3) & 1;
-            sel = (oe & we) | (word >>> 4);
-        } else {
-            // Ordered pin checks preserve the first fault and ignore select
-            // when both bus commands are inactive.
-            const readControl = binding?.readControl ?? read;
-            if (requireLevel(readControl, 'vcc') !== 1 || requireLevel(readControl, 'gnd') !== 0) throw new CircuitFault('MEMORY_POWER', this.id);
-            oe = requireLevel(readControl, 'oeb');
-            we = requireLevel(readControl, 'web');
-            sel = oe === 1 && we === 1 ? 1 : requireLevel(readControl, this.select);
-        }
+        if (word != null && (word & 3) === 1) return (word >>> 2) | ((word & (word >>> 1) & 4));
+        // Ordered pin checks preserve the first fault and ignore select
+        // when both bus commands are inactive.
+        const readControl = binding?.readControl ?? read;
+        if (requireLevel(readControl, 'vcc') !== 1 || requireLevel(readControl, 'gnd') !== 0) throw new CircuitFault('MEMORY_POWER', this.id);
+        const oe = requireLevel(readControl, 'oeb');
+        const we = requireLevel(readControl, 'web');
+        const sel = oe === 1 && we === 1 ? 1 : requireLevel(readControl, this.select);
+        return oe | (we << 1) | (sel << 2);
+    }
+    // Only the registered model's own packed transition may skip the copied
+    // preview state. A replaced preview or update keeps the staged path.
+    canAdvance(binding) {
+        const {model} = this;
+        return this.preview === DigitalBusMemoryAdapter.prototype.preview && this.writeJournal &&
+            model.transactionalUpdate === model.update && model.inPlaceDigitalPreview === model.previewDigital &&
+            typeof model.advanceDigital === 'function' && Boolean(binding.readAddress && binding.readData && binding.driveData);
+    }
+    sampleCycle(binding) {
+        const controls = this.#sampleControls(binding.require, binding);
+        return controls & 4 ? 'idle' : (controls & 2) === 0 ? 'write' : 'read';
+    }
+    /** Commit sampled inputs. Returns whether the bank needs another sample. */
+    advance(cycle, address, byte) {
+        const {state} = this;
+        const turnaround = state._cycle !== cycle;
+        if (turnaround && state._cycle === 'write' && state._armed && state._pending &&
+            !(this.kind === '28c256' && this.device.params.readOnly)) this.writes++;
+        this.model.advanceDigital(this.device, state, cycle, address, byte);
+        return turnaround && cycle !== 'idle';
+    }
+    preview(read, binding) {
+        const controls = this.#sampleControls(read, binding);
+        const oe = controls & 1, we = (controls >>> 1) & 1, sel = controls >>> 2;
         const active = sel === 0;
         if(!active&&this.state._cycle==='idle')return IDLE_MEMORY_PREVIEW;
         const cycle = !active ? 'idle' : we === 0 ? 'write' : oe === 0 ? 'read' : 'idle';
@@ -307,7 +328,11 @@ export function createMaskedBusMemorySettlement(circuit, memories, {exclusiveDat
         models.set(bank.model, (models.get(bank.model) ?? 0) | (1 << i));
     }
     const modelMasks = [...models];
-    const previews = new Array(memories.length);
+    const previews = new Array(memories.length).fill(null);
+    // Inputs sampled for banks which can commit without a copied state.
+    const cycles = new Array(memories.length).fill('idle');
+    const addresses = new Uint16Array(memories.length);
+    const bytes = new Uint8Array(memories.length);
     const all = (2 ** memories.length - 1) | 0;
     let active = 0, idle = 0, writing = 0, again = all;
     return () => {
@@ -342,8 +367,15 @@ export function createMaskedBusMemorySettlement(circuit, memories, {exclusiveDat
             again = pending;
             for (let bits = pending; bits; bits &= bits - 1) {
                 const i = 31 - Math.clz32(bits & -bits);
-                const binding = bindings[i];
-                previews[i] = memories[i].preview(binding.require, binding);
+                const binding = bindings[i], bank = memories[i];
+                if (!bank.canAdvance(binding)) {
+                    previews[i] = bank.preview(binding.require, binding);
+                    continue;
+                }
+                previews[i] = null;
+                const cycle = cycles[i] = bank.sampleCycle(binding);
+                addresses[i] = cycle === 'idle' ? 0 : binding.readAddress();
+                bytes[i] = cycle === 'write' ? binding.readData() : 0;
             }
             again = 0;
             const wasWriting = writing;
@@ -352,10 +384,15 @@ export function createMaskedBusMemorySettlement(circuit, memories, {exclusiveDat
                 const bit = bits & -bits, i = 31 - Math.clz32(bit);
                 const preview = previews[i];
                 previews[i] = null;
-                const binding = bindings[i];
-                preview.commit();
-                if (preview.needsSample ?? preview.changed) again |= bit;
-                const cycle = memories[i].state._cycle;
+                const binding = bindings[i], bank = memories[i];
+                if (preview) {
+                    preview.commit();
+                    if (preview.needsSample ?? preview.changed) again |= bit;
+                } else if (cycles[i] !== 'idle' || bank.state._cycle !== 'idle') {
+                    if (bank.advance(cycles[i], addresses[i], bytes[i])) again |= bit;
+                    needsSettle = binding.driveData(bank.state._out) || needsSettle;
+                }
+                const cycle = bank.state._cycle;
                 if (cycle === 'idle') {
                     active &= ~bit;
                     idle |= bit;
@@ -365,6 +402,7 @@ export function createMaskedBusMemorySettlement(circuit, memories, {exclusiveDat
                 }
                 if (cycle === 'write') writing |= bit;
                 else writing &= ~bit;
+                if (!preview) continue;
                 if (preview.output !== undefined) {
                     needsSettle = binding.driveData(preview.output) || needsSettle;
                 } else if (preview.drives) {

@@ -85,8 +85,8 @@ test('both solvers agree on split writes and reads when reselecting the five SRA
         out 80h,al
     `).join('\n');
     rom.set(assembleRaw(`${writes}\n${reads}\nhlt`, 0x100), 0x100);
-    const execute = netBackend => {
-        const board = createI80386DXMemoryBoard({enabled: true, netBackend, rom, sramBytes: conventionalBytes});
+    const execute = (netBackend, editWires) => {
+        const board = createI80386DXMemoryBoard({enabled: true, netBackend, rom, sramBytes: conventionalBytes, editWires});
         board.stepPhase({reset: true});
         const dataCycles = [];
         const output = [];
@@ -102,7 +102,21 @@ test('both solvers agree on split writes and reads when reselecting the five SRA
         assert.deepEqual(output, [4, 0, 3, 1, 2, 4]);
         return {dataCycles, state: board.snapshot()};
     };
-    assert.deepEqual(execute('compiled'), execute('reference'));
+    const stock = execute('compiled');
+    assert.deepEqual(stock, execute('reference'));
+    // Swap two physical data pins on one chip. Its writes and reads cross
+    // the same swap, so software agrees while the stored byte does not.
+    const swapped = wires => wires.map(wire => {
+        for (const [part, terminal] of [['from', 'fromTerminal'], ['to', 'toTerminal']]) {
+            if (wire[part] === 'ram3' && /^d[01]$/.test(wire[terminal])) {
+                return {...wire, [terminal]: wire[terminal] === 'd0' ? 'd1' : 'd0'};
+            }
+        }
+        return wire;
+    });
+    const edited = execute('compiled', swapped);
+    assert.deepEqual(edited, execute('reference', swapped));
+    assert.deepEqual(edited.dataCycles, stock.dataCycles);
 });
 
 test('compiled: the video aperture at A0000h has no SRAM write target', () => {
