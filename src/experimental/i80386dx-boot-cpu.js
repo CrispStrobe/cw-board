@@ -1096,8 +1096,32 @@ for (const [opcode, width] of [[0x86, 1], [0x87, 2]]) {
 
 const formsByOpcode = new Array(ZERO_OPCODE_TAG + 256);
 const opcodeNeedsSecondByte = new Uint8Array(256);
+const REGISTER_INDEX = {ax: 0, cx: 1, dx: 2, bx: 3, sp: 4, bp: 5, si: 6, di: 7};
+
+// Every decoded form has the same fields, so the fetch path reads one shape.
+function decodedForm(form) {
+    const {bpDisplacement, baseRegister = bpDisplacement ? 'bp' : null, indexRegister} = form;
+    return {
+        length: form.length, kind: form.kind ?? null, width: form.width ?? 0,
+        base: baseRegister ? REGISTER_INDEX[baseRegister] : -1,
+        index: indexRegister ? REGISTER_INDEX[indexRegister] : -1,
+        displacementBytes: bpDisplacement ?? form.indexDisplacement ?? 0,
+        immediateBytes: form.immediateBytes ?? 0,
+        segment: bpDisplacement !== undefined ? SEG_SS : SEG_DS,
+        writeBack: form.writeBack === true, locked: form.locked === true,
+        allowsOverride: Boolean(form.kind || form.allowSegmentOverride),
+        // Forms with only a register or an ordinary memory operand.
+        ordinary: !['softwareInt', 'returnWords', 'inputPort', 'moveString', 'compareString', 'loadString',
+            'scanString', 'storeString', 'stack', 'farCall'].some(field => form[field]),
+        softwareInt: form.softwareInt ?? false, returnWords: form.returnWords ?? 0, inputPort: form.inputPort ?? null,
+        repeat: form.repeat ?? false, moveString: form.moveString ?? 0, compareString: form.compareString ?? 0,
+        loadString: form.loadString ?? 0, scanString: form.scanString ?? 0, storeString: form.storeString ?? 0,
+        stack: form.stack ?? null, stackWidth: form.stackWidth ?? 2, farCall: form.farCall ?? false
+    };
+}
+
 for (const [opcode, form] of FORMS) {
-    formsByOpcode[opcode] = form;
+    formsByOpcode[opcode] = decodedForm(form);
     if (opcode >= 0x100) opcodeNeedsSecondByte[(opcode >>> 8) & 0xff] = 1;
 }
 opcodeNeedsSecondByte[0x66] = opcodeNeedsSecondByte[0xf2] = opcodeNeedsSecondByte[0xf3] = 1;
@@ -1110,13 +1134,29 @@ function stackWordTransfers(kind, address, value = 0) {
     ];
 }
 
+const createOperand = () => ({
+    kind: null, width: 0, address: 0, completed: 0, accessed: 0, bytes: [0, 0, 0, 0], locked: false, farCallFrame: false
+});
+
+const createFrame = (stage, transfers = null) => ({
+    stage, vector: 0, nmi: false, software: false, stackAddress: 0, size: 0,
+    transfers, readAddresses: [], reads: [], accessed: 0, writes: []
+});
+
 export class I80386DXBootCPU {
     #bus;
     #cpu;
     #status = 'reset-required';
     // Reused for every retired instruction; snapshot() copies it.
     #visibleState = {cs: 0, eip: 0, csBase: 0, eax: 0, edx: 0, eflags: 0, retired: 0, sp: 0};
-    #bytes = [];
+    // One instruction's fetched bytes, and its form once the length is known.
+    #bytes = new Uint8Array(16);
+    #byteCount = 0;
+    #form = null;
+    #override = -1;
+    // An instruction has at most two operands in flight.
+    #operands = [createOperand(), createOperand(), createOperand(), createOperand()];
+    #nextOperand = 0;
     #visibleSoftwareInterrupts = 0;
     #visibleInterrupts = 0;
     #visibleVector = null;
@@ -1304,35 +1344,55 @@ export class I80386DXBootCPU {
         try {
             while (store.completed < limit && this.#status === 'running') {
                 const frame = this.#frame;
-                if (!frame && !this.#memory && !this.#pendingOutput && !this.#pendingInput) {
-                    const index = this.#bytes.length;
+                const memory = this.#memory;
+                if (!frame && !memory) {
+                    if (this.#pendingOutput || this.#pendingInput) return;
+                    let index = this.#byteCount;
                     if (index === 0 && interruptLevel === 1 && this.#interrupts &&
                         (cpu.eflags & 0x200) && !cpu._interruptShadow) return;
                     const cache = cpu.segmentCaches[SEG_CS];
-                    const offset = cpu.eip + index;
-                    if (offset > cache.limit) return;
-                    const address = (cache.base + offset) >>> 0;
-                    const value = store.read(address, 1);
-                    if (value < 0) return;
+                    const offset = cpu.eip;
+                    // Fetch up to the next byte that the decoder has to see.
+                    const stop = Math.min(Math.max(this.#nextDecodeLength, index + 1), index + limit - store.completed);
+                    const first = index;
+                    let address = 0, value = 0;
+                    while (index < stop && offset + index <= cache.limit) {
+                        const next = (cache.base + offset + index) >>> 0;
+                        const byte = store.read(next, 1);
+                        if (byte < 0) break;
+                        address = next;
+                        value = byte;
+                        this.#bytes[index++] = byte;
+                    }
+                    if (index === first) return;
+                    this.#byteCount = index;
+                    store.completed += index - first;
                     last.kind = 'code-read';
                     last.address = address;
                     last.width = 1;
                     last.value = value;
-                    store.completed++;
-                    if (index + 1 < this.#nextDecodeLength) this.#bytes.push(value);
-                    else this.#acceptByte(value);
+                    if (index >= this.#nextDecodeLength) this.#decode();
                     continue;
                 }
-                if (frame && !frame.transfers?.length) return;
-                const {kind, address, width, value, locked} = frame ? frame.transfers[0] : this.#nextTransfer();
-                if (locked) return;
+                let kind, address, width, value = 0;
+                if (frame) {
+                    if (!frame.transfers?.length) return;
+                    ({kind, address, width, value} = frame.transfers[0]);
+                } else {
+                    if (memory.locked) return;
+                    kind = memory.kind;
+                    const offset = this.#operandOffset(memory);
+                    address = memory.address + offset;
+                    width = this.#operandWidth(memory, offset);
+                    if (kind === 'memory-write') value = this.#operandValue(memory, offset, width);
+                }
                 if (kind === 'memory-read') {
                     last.value = store.read(address, width);
                     if (last.value < 0) return;
-                } else if (kind === 'memory-write') {
+                } else {
                     if (!store.write(address, width, value)) return;
                     last.value = value;
-                } else return;
+                }
                 last.kind = kind;
                 last.address = address;
                 last.width = width;
@@ -1382,9 +1442,9 @@ export class I80386DXBootCPU {
     #nativeCodeTailCount(remaining) {
         if (this.#nativePending || !this.#nativeRegion.fetchCodeTail) return 0;
         // A transfer can need an alignment phase before its four bus phases.
-        const count = Math.min(this.#nextDecodeLength - this.#bytes.length, Math.floor(remaining / 5));
+        const count = Math.min(this.#nextDecodeLength - this.#byteCount, Math.floor(remaining / 5));
         if (count < 2) return 0;
-        const offset = this.#cpu.eip + this.#bytes.length;
+        const offset = this.#cpu.eip + this.#byteCount;
         const {base, limit} = this.#cpu.segmentCaches[SEG_CS];
         if (offset + count - 1 > limit || ((base + offset) >>> 0) > 0xffffffff - count + 1) return 0;
         return count;
@@ -1405,7 +1465,7 @@ export class I80386DXBootCPU {
                 if (tail) {
                     let batch;
                     try {
-                        batch = this.#nativeRegion.fetchCodeTail(this.#codeAddress(this.#bytes.length), tail, trace);
+                        batch = this.#nativeRegion.fetchCodeTail(this.#codeAddress(this.#byteCount), tail, trace);
                     } catch (error) {
                         this.#nativePhases += error.phases ?? 0;
                         for (const transfer of error.completedTransfers ?? []) this.#acceptReceipt(transfer);
@@ -1459,7 +1519,7 @@ export class I80386DXBootCPU {
 
     #atInstructionBoundary() {
         return (this.#status === 'running' || this.#status === 'halted') &&
-            !this.#frame && !this.#bytes.length && !this.#memory && !this.#pendingOutput && !this.#pendingInput;
+            !this.#frame && !this.#byteCount && !this.#memory && !this.#pendingOutput && !this.#pendingInput;
     }
 
     #acceptInterrupt(read) {
@@ -1468,7 +1528,7 @@ export class I80386DXBootCPU {
             this.#nmiPending = false;
             this.#startInterruptEntry(2, true);
         } else if (this.#interrupts && (cpu.eflags & 0x200) && !cpu._interruptShadow && read('intr') === 1) {
-            this.#frame = {stage: 'inta'};
+            this.#frame = createFrame('inta');
             this.#bus.submitInterruptAcknowledge();
         }
     }
@@ -1492,29 +1552,35 @@ export class I80386DXBootCPU {
         if (offset + 5 > stack.limit) {
             throw new CircuitFault('UNSUPPORTED_BOOT_STACK', 'interrupt frame exceeds the SS limit');
         }
-        this.#frame = {stage: 'entry', vector, nmi, software, stackAddress: (stack.base + offset) >>> 0,
-            transfers: [{kind: 'memory-read', address, width: 4}], reads: [], accessed: 0, writes: []};
+        const frame = createFrame('entry', [{kind: 'memory-read', address, width: 4, value: 0}]);
+        frame.vector = vector;
+        frame.nmi = nmi;
+        frame.software = software;
+        frame.stackAddress = (stack.base + offset) >>> 0;
+        this.#frame = frame;
     }
 
     #startStackReturn(words) {
         const stack = this.#realModeStack();
-        const offsets = Array.from({length: words}, (_, word) => (this.#cpu.sp + word * 2) & 0xffff);
-        const transfers = offsets.flatMap(offset => {
+        const transfers = [];
+        for (let word = 0; word < words; word++) {
+            const offset = (this.#cpu.sp + word * 2) & 0xffff;
             if (offset + 1 > stack.limit) {
                 throw new CircuitFault('UNSUPPORTED_BOOT_STACK', 'saved return word exceeds the SS limit');
             }
-            return stackWordTransfers('memory-read', (stack.base + offset) >>> 0);
-        });
-        this.#frame = {stage: 'return', reads: [], accessed: 0, transfers, size: words * 2};
+            transfers.push(...stackWordTransfers('memory-read', (stack.base + offset) >>> 0));
+        }
+        this.#frame = createFrame('return', transfers);
+        this.#frame.size = words * 2;
     }
 
     #readFrameByte(address) {
         const frame = this.#frame;
-        const byte = frame.reads[frame.accessed++];
-        if (!byte || byte.address !== address) {
+        const index = frame.accessed++;
+        if (index >= frame.reads.length || frame.readAddresses[index] !== address) {
             throw new CircuitFault('BOOT_FRAME_MISMATCH', 'unexpected IVT or stack read');
         }
-        return byte.value;
+        return frame.reads[index];
     }
 
     #acceptFrameTransfer(result) {
@@ -1525,12 +1591,13 @@ export class I80386DXBootCPU {
         }
         if (kind === 'memory-read') {
             for (let i = 0; i < width; i++) {
-                frame.reads.push({address: address + i, value: (result.value >>> (8 * i)) & 255});
+                frame.readAddresses.push(address + i);
+                frame.reads.push((result.value >>> (8 * i)) & 255);
             }
         }
         if (frame.transfers.length) return;
         if (frame.stage === 'entry') {
-            if (frame.software && isDOSInterrupt(frame.vector) && frame.reads.every(({value}) => value === 0)) {
+            if (frame.software && isDOSInterrupt(frame.vector) && frame.reads.every(value => value === 0)) {
                 throw new CircuitFault('UNINITIALIZED_BOOT_VECTOR',
                     `INT ${frame.vector.toString(16)}h requires a guest-installed handler`);
             }
@@ -1571,43 +1638,71 @@ export class I80386DXBootCPU {
         if (this.#pendingOutput) return this.#pendingOutput;
         if (this.#pendingInput) return {kind: 'io-read', address: this.#pendingInput.address, width: 1};
         const memory = this.#memory;
-        if (!memory) return {kind: 'code-read', address: this.#codeAddress(this.#bytes.length), width: 1};
+        if (!memory) return {kind: 'code-read', address: this.#codeAddress(this.#byteCount), width: 1};
 
-        // A far call places the saved CS on the bus before the saved IP.
-        const offset = memory.farCallFrame ? (memory.completed + 2) % 4 : memory.completed;
-        const bytesLeft = memory.farCallFrame ? 2 - (offset & 1) : memory.width - offset;
+        const offset = this.#operandOffset(memory);
         const address = memory.address + offset;
-        const width = Math.min(bytesLeft, 4 - (address & 3));
+        const width = this.#operandWidth(memory, offset);
         if (memory.kind === 'memory-read') return {kind: memory.kind, address, width, locked: memory.locked};
+        return {kind: memory.kind, address, width, value: this.#operandValue(memory, offset, width), locked: memory.locked};
+    }
+
+    // A far call places the saved CS on the bus before the saved IP.
+    #operandOffset(memory) {
+        return memory.farCallFrame ? (memory.completed + 2) % 4 : memory.completed;
+    }
+
+    #operandWidth(memory, offset) {
+        const bytesLeft = memory.farCallFrame ? 2 - (offset & 1) : memory.width - offset;
+        return Math.min(bytesLeft, 4 - ((memory.address + offset) & 3));
+    }
+
+    #operandValue(memory, offset, width) {
         let value = 0;
         for (let i = 0; i < width; i++) value |= memory.bytes[offset + i] << (8 * i);
-        return {kind: memory.kind, address, width, value: value >>> 0, locked: memory.locked};
+        return value >>> 0;
     }
 
     #acceptByte(value) {
-        this.#bytes.push(value);
-        if (this.#bytes.length < this.#nextDecodeLength) return;
+        this.#bytes[this.#byteCount++] = value;
+        if (this.#byteCount >= this.#nextDecodeLength) this.#decode();
+    }
+
+    #decode() {
+        const bytes = this.#bytes;
+        if (this.#nextDecodeLength === 0) {
+            const override = SEGMENT_OVERRIDES[bytes[0]];
+            const opcodeIndex = override < 0 ? 0 : 1;
+            if (this.#byteCount <= opcodeIndex) return;
+            let opcode = bytes[opcodeIndex];
+            if (opcodeNeedsSecondByte[opcode]) {
+                if (this.#byteCount === opcodeIndex + 1) return;
+                opcode = (opcode << 8) | bytes[opcodeIndex + 1];
+            }
+            const form = formsByOpcode[bytes[opcodeIndex] === 0 ? ZERO_OPCODE_TAG | opcode : opcode];
+            if (!form || (override >= 0 && !form.allowsOverride)) {
+                const prefix = override < 0 ? '' : ` with ${['ES', 'CS', 'SS'][override]} override`;
+                throw new CircuitFault('UNSUPPORTED_BOOT_OPCODE',
+                    `opcode 0x${opcode.toString(16).padStart(2, '0')}${prefix}`);
+            }
+            this.#form = form;
+            this.#override = override;
+            // The known length is independent of the operand bytes. Fetch each
+            // byte through the bus, then continue only when all have arrived.
+            if (this.#byteCount < opcodeIndex + form.length) {
+                this.#nextDecodeLength = opcodeIndex + form.length;
+                return;
+            }
+        }
         this.#nextDecodeLength = 0;
-        const segment = SEGMENT_OVERRIDES[this.#bytes[0]];
-        const override = segment < 0 ? null : segment;
-        const opcodeIndex = override === null ? 0 : 1;
-        if (this.#bytes.length <= opcodeIndex) return;
-        let opcode = this.#bytes[opcodeIndex];
-        if (opcodeNeedsSecondByte[opcode]) {
-            if (this.#bytes.length === opcodeIndex + 1) return;
-            opcode = (opcode << 8) | this.#bytes[opcodeIndex + 1];
-        }
-        const form = formsByOpcode[this.#bytes[opcodeIndex] === 0 ? ZERO_OPCODE_TAG | opcode : opcode];
-        if (!form || (override !== null && !form.kind && !form.allowSegmentOverride)) {
-            const prefix = override === null ? '' : ` with ${['ES', 'CS', 'SS'][override]} override`;
-            throw new CircuitFault('UNSUPPORTED_BOOT_OPCODE',
-                `opcode 0x${opcode.toString(16).padStart(2, '0')}${prefix}`);
-        }
-        const instructionLength = opcodeIndex + form.length;
-        // The known length is independent of the operand bytes. Fetch each
-        // byte through the bus, then decode again only when it has arrived.
-        if (this.#bytes.length < instructionLength) {
-            this.#nextDecodeLength = instructionLength;
+        const form = this.#form;
+        if (form.ordinary) {
+            if (form.kind !== null) {
+                this.#memory = this.#resolveOperand(form, form.kind);
+                if (form.writeBack) this.#writeOperand = this.#resolveOperand(form, 'memory-write');
+                if (form.kind === 'memory-read') return;
+            }
+            this.#execute();
             return;
         }
 
@@ -1688,17 +1783,17 @@ export class I80386DXBootCPU {
         if (form.stack) {
             this.#realModeStack();
             const push = form.stack === 'push';
-            const width = form.stackWidth ?? 2;
+            const width = form.stackWidth;
             const offset = push ? (this.#cpu.sp - width) & 0xffff : this.#cpu.sp;
             this.#memory = this.#memoryOperand(push ? 'memory-write' : 'memory-read', SEG_SS, offset, width);
             if (push && form.kind === 'memory-read') {
                 this.#writeOperand = this.#memory;
-                this.#memory = this.#resolveOperand(form, override, opcodeIndex, instructionLength, 'memory-read');
+                this.#memory = this.#resolveOperand(form, 'memory-read');
                 return;
             }
             if (!push) {
                 if (form.kind === 'memory-write') {
-                    this.#writeOperand = this.#resolveOperand(form, override, opcodeIndex, instructionLength, 'memory-write');
+                    this.#writeOperand = this.#resolveOperand(form, 'memory-write');
                 }
                 return;
             }
@@ -1712,31 +1807,44 @@ export class I80386DXBootCPU {
         }
 
         if (form.kind) {
-            this.#memory = this.#resolveOperand(form, override, opcodeIndex, instructionLength, form.kind);
-            if (form.writeBack) this.#writeOperand = this.#resolveOperand(form, override, opcodeIndex, instructionLength, 'memory-write');
+            this.#memory = this.#resolveOperand(form, form.kind);
+            if (form.writeBack) this.#writeOperand = this.#resolveOperand(form, 'memory-write');
             if (form.kind === 'memory-read') return;
         }
         this.#execute();
     }
 
-    #resolveOperand(form, override, opcodeIndex, instructionLength, kind) {
-        const {bpDisplacement, baseRegister = bpDisplacement ? 'bp' : null, indexRegister} = form;
-        const displacementBytes = bpDisplacement ?? form.indexDisplacement ?? 0;
-        const displacementIndex = opcodeIndex + 2;
-        const addressEnd = instructionLength - (form.immediateBytes ?? 0);
-        let offset = this.#bytes[addressEnd - 2] | (this.#bytes[addressEnd - 1] << 8);
-        if (baseRegister || indexRegister) {
+    #resolveOperand(form, kind) {
+        const bytes = this.#bytes;
+        let offset;
+        if (form.base >= 0 || form.index >= 0) {
+            const displacementIndex = this.#override < 0 ? 2 : 3;
             let displacement = 0;
-            if (displacementBytes === 1) displacement = this.#bytes[displacementIndex] << 24 >> 24;
-            else if (displacementBytes === 2) {
-                displacement = this.#bytes[displacementIndex] | (this.#bytes[displacementIndex + 1] << 8);
+            if (form.displacementBytes === 1) displacement = bytes[displacementIndex] << 24 >> 24;
+            else if (form.displacementBytes === 2) {
+                displacement = bytes[displacementIndex] | (bytes[displacementIndex + 1] << 8);
             }
-            const base = baseRegister ? this.#cpu[baseRegister] : 0;
-            const index = indexRegister ? this.#cpu[indexRegister] : 0;
-            offset = (base + index + displacement) & 0xffff;
+            offset = (this.#registerWord(form.base) + this.#registerWord(form.index) + displacement) & 0xffff;
+        } else {
+            const addressEnd = this.#byteCount - form.immediateBytes;
+            offset = bytes[addressEnd - 2] | (bytes[addressEnd - 1] << 8);
         }
-        const segment = override ?? (bpDisplacement !== undefined ? SEG_SS : SEG_DS);
-        return this.#memoryOperand(kind, segment, offset, form.width, form.locked);
+        return this.#memoryOperand(kind, this.#override < 0 ? form.segment : this.#override, offset, form.width, form.locked);
+    }
+
+    #registerWord(index) {
+        const cpu = this.#cpu;
+        switch (index) {
+            case 0: return cpu.eax & 0xffff;
+            case 1: return cpu.ecx & 0xffff;
+            case 2: return cpu.edx & 0xffff;
+            case 3: return cpu.ebx & 0xffff;
+            case 4: return cpu.esp & 0xffff;
+            case 5: return cpu.ebp & 0xffff;
+            case 6: return cpu.esi & 0xffff;
+            case 7: return cpu.edi & 0xffff;
+            default: return 0;
+        }
     }
 
     #memoryOperand(kind, segment, offset, width, locked = false) {
@@ -1744,13 +1852,21 @@ export class I80386DXBootCPU {
         if (offset + width - 1 > cache.limit) {
             throw new CircuitFault('DATA_LIMIT', 'operand exceeds the real-mode segment limit');
         }
-        return {kind, width, address: (cache.base + offset) >>> 0, completed: 0, accessed: 0, bytes: [], locked};
+        const operand = this.#operands[this.#nextOperand];
+        this.#nextOperand = (this.#nextOperand + 1) & 3;
+        operand.kind = kind;
+        operand.width = width;
+        operand.address = (cache.base + offset) >>> 0;
+        operand.completed = operand.accessed = 0;
+        operand.locked = locked;
+        operand.farCallFrame = false;
+        return operand;
     }
 
     #acceptMemory({kind, width, value}) {
         const memory = this.#memory;
         if (kind === 'memory-read') {
-            for (let i = 0; i < width; i++) memory.bytes.push((value >>> (i * 8)) & 255);
+            for (let i = 0; i < width; i++) memory.bytes[memory.completed + i] = (value >>> (i * 8)) & 255;
         }
         memory.completed += width;
         if (memory.completed !== memory.width) return;
@@ -1778,7 +1894,7 @@ export class I80386DXBootCPU {
         this.#instructionAddress = this.#codeAddress(0);
         this.#fetchIndex = 0;
         this.#cpu.step();
-        if (this.#fetchIndex !== this.#bytes.length) {
+        if (this.#fetchIndex !== this.#byteCount) {
             throw new CircuitFault('BOOT_FETCH_MISMATCH', 'core did not consume the wired instruction');
         }
         if (this.#memory && this.#memory.accessed !== this.#memory.width) {
@@ -1806,7 +1922,7 @@ export class I80386DXBootCPU {
             }
             this.#frame = null;
         }
-        this.#bytes = [];
+        this.#byteCount = 0;
         if (this.#frame?.stage === 'entry') return true;
         if (this.#pendingOutput || this.#memory?.kind === 'memory-write') return;
         this.#memory = null;
@@ -1815,7 +1931,7 @@ export class I80386DXBootCPU {
 
     #takeByte(address) {
         const index = this.#fetchIndex;
-        if (index >= this.#bytes.length || address !== ((this.#instructionAddress + index) >>> 0)) {
+        if (index >= this.#byteCount || address !== ((this.#instructionAddress + index) >>> 0)) {
             throw new CircuitFault('BOOT_FETCH_MISMATCH', 'core requested a byte outside the wired instruction');
         }
         this.#fetchIndex++;
@@ -1843,7 +1959,7 @@ export class I80386DXBootCPU {
         if (this.#status === 'reset') return;
         this.#cpu.hardwareReset();
         this.#status = 'reset';
-        this.#bytes = [];
+        this.#byteCount = 0;
         this.#nextDecodeLength = 0;
         this.#pendingOutput = null;
         this.#pendingInput = null;
