@@ -994,6 +994,11 @@ export function createI80386DXMemoryBoard({
     let releaseReady = true;
     const driveWriteEnable = bindOutput('control', 'ram_we_n');
     let writeEnableInitialized = false;
+    // Every other cycle has a high or unresolved level on one of these pins
+    // at the controller, which rules out INTA before the full decode.
+    const readINTAControls = interrupts && compiled ?
+        circuit.bind('control').tryVectorReader(['ads_n', 'lock_n', 'm_io', 'd_c', 'w_r']) : null;
+    const readControl = pin => circuit.read('control', pin);
     const driveINTA = interrupts ? bindOutput('control', 'inta_n') : null;
     const driveTimerClock = timer ? bindOutput('pit_clock', 'clk') : null;
     let drivenTimerClock;
@@ -1443,7 +1448,8 @@ export function createI80386DXMemoryBoard({
                     intaBeat = null;
                     wiredVector = null;
                 } else if (!dmaActive && busPhase === 1) {
-                    intaBeat = decodeI80386DXInterruptAcknowledge(pin => circuit.read('control', pin));
+                    intaBeat = readINTAControls && readINTAControls() !== 0 ? null :
+                        decodeI80386DXInterruptAcknowledge(readControl);
                 }
                 if (driveINTA(Number(intaBeat === null))) circuit.settle();
                 if (intaBeat === 2 && circuit.require('pic', 'inta_n') === 0) {

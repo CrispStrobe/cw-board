@@ -167,3 +167,40 @@ for (const backend of ['reference', 'compiled']) {
         assert.equal(result.postByte, 0x86);
     });
 }
+
+test('both solvers decode INTA from the levels wired to the bus controller', () => {
+    const run = (netBackend, editWires) => {
+        const board = boot(netBackend, {editWires});
+        const receipts = [];
+        let error = null;
+        try {
+            for (let phase = 0; phase < 640; phase++) {
+                const receipt = board.stepPhase();
+                if (receipt) receipts.push([phase, receipt]);
+            }
+        } catch (fault) {
+            error = fault.message;
+        }
+        return {receipts, error, state: board.snapshot()};
+    };
+    const compare = editWires => {
+        const compiled = run('compiled', editWires);
+        assert.deepEqual(compiled, run('reference', editWires));
+        return compiled;
+    };
+    const rewire = (pins, source) => wires => wires.flatMap(wire =>
+        wire.to !== 'control' || !pins.includes(wire.toTerminal) ? [wire] :
+            source ? [{...wire, from: 'inputs', fromTerminal: source}] : []);
+    const stock = compare(wires => wires);
+    assert.equal(stock.error, null);
+    assert.ok(stock.receipts.some(([, {kind}]) => kind === 'interrupt-acknowledge'));
+    for (const pin of ['m_io', 'd_c', 'lock_n']) {
+        for (const source of [null, 'vcc']) {
+            const missed = compare(rewire([pin], source));
+            assert.notEqual(missed.error, null, `${pin} at ${source}`);
+            assert.ok(!missed.receipts.some(([, {kind}]) => kind === 'interrupt-acknowledge'));
+        }
+    }
+    // With both pins grounded, the first code fetch looks like INTA.
+    assert.match(compare(rewire(['m_io', 'lock_n'], 'gnd')).error, /INVALID_INTA_ADDRESS/);
+});
