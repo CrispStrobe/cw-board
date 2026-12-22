@@ -119,6 +119,12 @@ export class I80386DXPGA {
         return this.#cpu.snapshot();
     }
 
+    runMemoryCycles(limit, interruptLevel, store) {
+        return this.#cpu.runMemoryCycles(limit, interruptLevel, store);
+    }
+
+    closeCompletedCycle(request, vector) { return this.#cpu.closeCompletedCycle(request, vector); }
+
     beginPhase(read, packed = false, vector) {
         this.#checkPins(read);
         const drive = this.#cpu.beginPhase(this.#signalReader(read), packed, vector);

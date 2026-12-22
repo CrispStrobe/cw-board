@@ -1282,6 +1282,63 @@ export class I80386DXBootCPU {
         }
     }
 
+    /**
+     * Retire up to `limit` ordinary memory cycles against a directly mapped
+     * store. The store counts each cycle before its receipt is accepted, so
+     * a fault leaves the failing cycle as its last one. This returns before
+     * any request that needs the board's phase scheduler: I/O, LOCK#, an
+     * interrupt acknowledge, an unmapped address or a failing code fetch.
+     */
+    runMemoryCycles(limit, interruptLevel, store) {
+        if (!this.#bus.canSubmit || this.#bus.locked || this.#nmiPending) return;
+        const cpu = this.#cpu;
+        const last = store.last;
+        try {
+            while (store.completed < limit && this.#status === 'running') {
+                const frame = this.#frame;
+                if (!frame && !this.#memory && !this.#pendingOutput && !this.#pendingInput) {
+                    const index = this.#bytes.length;
+                    if (index === 0 && interruptLevel === 1 && this.#interrupts &&
+                        (cpu.eflags & 0x200) && !cpu._interruptShadow) return;
+                    const cache = cpu.segmentCaches[SEG_CS];
+                    const offset = cpu.eip + index;
+                    if (offset > cache.limit) return;
+                    const address = (cache.base + offset) >>> 0;
+                    const value = store.read(address, 1);
+                    if (value < 0) return;
+                    last.kind = 'code-read';
+                    last.address = address;
+                    last.width = 1;
+                    last.value = value;
+                    store.completed++;
+                    this.#acceptByte(value);
+                    continue;
+                }
+                if (frame && !frame.transfers?.length) return;
+                const {kind, address, width, value, locked} = frame ? frame.transfers[0] : this.#nextTransfer();
+                if (locked) return;
+                if (kind === 'memory-read') {
+                    last.value = store.read(address, width);
+                    if (last.value < 0) return;
+                } else if (kind === 'memory-write') {
+                    if (!store.write(address, width, value)) return;
+                    last.value = value;
+                } else return;
+                last.kind = kind;
+                last.address = address;
+                last.width = width;
+                store.completed++;
+                if (frame) this.#acceptFrameTransfer(last);
+                else this.#acceptMemory(last);
+            }
+        } catch (error) {
+            this.#status = 'faulted';
+            throw error;
+        }
+    }
+
+    closeCompletedCycle(request, vector) { return this.#bus.closeCompletedCycle(request, vector); }
+
     #acceptReceipt(result) {
         if (result.kind === 'interrupt-acknowledge') {
             if (result.beat === 2) this.#startInterruptEntry(result.value);

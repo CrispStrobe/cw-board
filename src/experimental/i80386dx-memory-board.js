@@ -8,7 +8,7 @@ import {NativeI80386DXUART} from './wired-kernel/i80386dx-uart.js';
 import {FDC_PORT_BASE, chsToLba, imageSize} from '../upd765.js';
 import {CompiledDigitalCircuit} from './compiled-digital-circuit.js';
 import {CircuitFault, DigitalCircuit, bitDrives, bitPins, readBits} from './digital-circuit.js';
-import {decodeI80386DXInterruptAcknowledge, I80386DXBus, I80386DX_CONTROL_PINS} from './i80386dx-bus.js';
+import {decodeI80386DXInterruptAcknowledge, I80386DXBus, I80386DX_CONTROL_PINS, I80386DX_IDLE_CONTROL} from './i80386dx-bus.js';
 import {NativeI80386DXBus} from './wired-kernel/i80386dx-bus.js';
 import {create386DXMemoryDecoder} from './wired-kernel/evaluator-contract.js';
 import {createNativeMemoryCircuit} from './wired-kernel/memory-circuit.js';
@@ -55,6 +55,7 @@ const PIC_BASE = 0x20;
 const PIC_IRQ = bitPins('ir', 8);
 const PIT_BASE = 0x40;
 const PIT_CLOCK_HALF_PERIOD = 4;
+const MEMORY_CYCLE_PHASES = 4;
 const IO_SELECT_PINS = [...ADDRESS, ...ENABLE, 'm_io'];
 const BYTE_IO_PINS = [...IO_SELECT_PINS, 'w_r', ...DATA];
 const BYTE_ENABLE_LANES = [0b1110, 0b1101, 0b1011, 0b0111];
@@ -796,6 +797,7 @@ export function createI80386DXMemoryBoard({
         id,
         terminals: pins.filter(pin => !pga || id !== 'cpu' || I80386DX_PGA132[pin] !== null)
     }));
+    const stockWires = JSON.stringify(pinWires);
     const authoredWires = editWires(pinWires, describeParts());
     if (!Array.isArray(authoredWires)) throw new TypeError('editWires must return an array');
     const editedWires = authoredWires.map(({from, fromTerminal, to, toTerminal}) =>
@@ -1571,6 +1573,144 @@ export function createI80386DXMemoryBoard({
         }
     }
 
+    // On the unedited board the decoder, controller and memory banks give an
+    // unwaited memory cycle a fixed result: four phases, one word, no device
+    // access. Batches carry out such cycles directly and publish the closing
+    // levels of the last one. Any wiring change keeps every phase on the nets.
+    const stockTopology = compiled && JSON.stringify(editedWires) === stockWires;
+    const directMemory = stockTopology && !nmi && (!hold || dma) && nativeBusModule === undefined &&
+        nativePITModule === undefined && nativeUARTModule === undefined ? createDirectMemory() : null;
+    const readCPUHold = directMemory && hold ? bindInput('cpu', cpuTerminal('hold')) : null;
+    const readCPUInterrupt = directMemory && interrupts ? bindInput('cpu', cpuTerminal('intr')) : null;
+
+    function createDirectMemory() {
+        const lanes = (prefix, count) => Array.from({length: count}, (_, index) => memories.get(`${prefix}${index}`));
+        const ram = lanes('ram', ramChips), romChips = lanes('rom', ENABLE.length);
+        const text = serialTeletype ? lanes('text', ENABLE.length) : null;
+        const models = [...new Map(chips.map(chip => [chip.model, chip])).values()];
+        // The selected bank's four byte lanes and the word offset within them.
+        let bank = null, first = 0, offset = 0;
+        const select = (address, write) => {
+            first = 0;
+            offset = (address & 0xffff) >>> 2;
+            if (address < sramBytes) {
+                bank = ram;
+                first = (address >>> 17) * ENABLE.length;
+                offset = (address & (SRAM_BANK_BYTES - 1)) >>> 2;
+            } else if (text && address >= WIRED_TEXT_BASE && address < WIRED_TEXT_BASE + WIRED_TEXT_PAGE_BYTES) bank = text;
+            else if (!write && (address >= 0xffff0000 || (romLowAlias && address >= 0xf0000 && address < 0x100000))) bank = romChips;
+            else return false;
+            return true;
+        };
+        return {
+            completed: 0,
+            wrote: false,
+            last: {kind: null, address: 0, width: 0, value: 0},
+            get available() { return models.every(chip => chip.usesRegisteredModel); },
+            read(address, width) {
+                if (!select(address, false)) return -1;
+                let lane = first + (address & 3);
+                let value = bank[lane].state.mem[offset];
+                for (let shift = 8; shift < width * 8; shift += 8) value |= bank[++lane].state.mem[offset] << shift;
+                return value >>> 0;
+            },
+            write(address, width, value) {
+                if (!select(address, true)) return false;
+                const lane = first + (address & 3);
+                for (let i = 0; i < width; i++) {
+                    const chip = bank[lane + i];
+                    chip.state.mem[offset] = value >>> (i * 8);
+                    chip.writes++;
+                }
+                this.wrote = true;
+                return true;
+            }
+        };
+    }
+
+    // Nothing but the CPU can act before the next timer edge. Levels which
+    // the previous phase left to be driven or sampled need a full phase.
+    function memoryCyclesOnly() {
+        if (fault || drivenReset !== false || busPhase || busHeld || dmaJob || intaBeat !== null ||
+            !writeEnableInitialized || peripheralOutputsDirty || dataDriversToRelease.size) return false;
+        if (dma && (releaseDMAPins || burstChannel !== null || readCPUHold() !== 0)) return false;
+        if (isaDMA) {
+            if (requestsChanged()) resampleDMARequests = true;
+            if (resampleDMARequests || isaTransferGranted || isaBusYield || isaDMA.core.hrq ||
+                lastHandshakeStream !== undefined || pollIdleHandshakes) return false;
+        }
+        if (cascade && (cascade.pendingWord || cascadeLines.dreq4 || cascadeLines.hold)) return false;
+        if (timer && (sampledPITGate !== 1 || pitClock !== Number(timerPhases >= PIT_CLOCK_HALF_PERIOD))) return false;
+        if (controller) {
+            if (picInputsChanged()) sampleAfterPICReset = true;
+            if (sampleAfterPICReset || picOutputDirty) return false;
+        }
+        return directMemory.available;
+    }
+
+    /** Complete whole memory cycles within the budget; returns their phases. */
+    function runMemoryCycles(budget) {
+        if (budget < MEMORY_CYCLE_PHASES || !memoryCyclesOnly()) return 0;
+        const timerPeriod = 2 * PIT_CLOCK_HALF_PERIOD;
+        // Stop short of the tick that moves OUT0.
+        const quiet = timer ? Math.min(budget, timer.counters[0].ticksToEdge() * timerPeriod - 1 - timerPhases) : budget;
+        const {last} = directMemory;
+        directMemory.completed = 0;
+        directMemory.wrote = false;
+        let failure = null;
+        try {
+            cpu.runMemoryCycles(Math.floor(quiet / MEMORY_CYCLE_PHASES), readCPUInterrupt ? readCPUInterrupt() : 0, directMemory);
+        } catch (error) {
+            failure = error;
+            fault = {code: error.code ?? 'ERROR', message: error.message};
+        }
+        const elapsed = directMemory.completed * MEMORY_CYCLE_PHASES;
+        if (elapsed) publishMemoryCycles(elapsed, last);
+        if (failure) throw failure;
+        return elapsed;
+    }
+
+    function publishMemoryCycles(elapsed, last) {
+        if (timer) {
+            const total = timerPhases + elapsed, period = 2 * PIT_CLOCK_HALF_PERIOD;
+            const ticks = Math.floor(total / period);
+            if (ticks) timer.counters[0].advance(ticks);
+            pitTicks += ticks;
+            timerPhases = total % period;
+            pitClock = Number(timerPhases >= PIT_CLOCK_HALF_PERIOD);
+            driveTimerClock(pitClock);
+            drivenTimerClock = pitClock;
+        }
+        if (directMemory.wrote) {
+            // A bank still selected from an earlier read latched its output.
+            // Deselect it, since the byte behind an unchanged address may differ.
+            driveAddress(0, 0x3fffffff);
+            driveData(0, 0xffffffff);
+            driveCPUControl(I80386DX_IDLE_CONTROL, 0);
+            settleMemory();
+        }
+        const {address, data, controlValue, controlZ} = cpu.closeCompletedCycle(last, cpuVector);
+        driveAddress(address, 0);
+        driveData(data ?? 0, data === null ? 0xffffffff : 0);
+        driveCPUControl(controlValue, controlZ);
+        driveReady(0);
+        releaseReady = true;
+        settleMemory();
+        posting = false;
+        writingRam = last.kind === 'memory-write';
+        // A receipt the CPU rejects leaves its closing phase uncounted.
+        phases += fault ? elapsed - 1 : elapsed;
+        busPhase = fault ? MEMORY_CYCLE_PHASES : 0;
+    }
+
+    function runBatch(budget) {
+        for (let i = 0; i < budget && !canStopAtHalt();) {
+            const elapsed = directMemory ? runMemoryCycles(budget - i) : 0;
+            if (!elapsed) stepPhase();
+            i += elapsed || 1;
+        }
+    }
+
     function inspectStream(channel) {
         const {model, handshake} = streams.get(channel);
         return {...model.inspect(), handshake: {...handshake}};
@@ -1831,7 +1971,7 @@ export function createI80386DXMemoryBoard({
         },
         runPhases(budget) {
             checkBudget(budget);
-            for (let i = 0; i < budget && !canStopAtHalt(); i++) stepPhase();
+            runBatch(budget);
             return snapshot();
         },
         runWhileSerialQuiet(budget, samplePhases) {
@@ -1840,7 +1980,7 @@ export function createI80386DXMemoryBoard({
             const start = phases;
             do {
                 const batch = Math.min(samplePhases, budget - (phases - start));
-                for (let i = 0; i < batch && !canStopAtHalt(); i++) stepPhase();
+                runBatch(batch);
             } while (phases - start < budget && !serialOutput.length && !canStopAtHalt());
             return snapshot();
         },

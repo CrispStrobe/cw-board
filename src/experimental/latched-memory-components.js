@@ -179,10 +179,13 @@ export class DigitalBusMemoryAdapter {
     // Only the registered model's own packed transition may skip the copied
     // preview state. A replaced preview or update keeps the staged path.
     canAdvance(binding) {
+        return this.usesRegisteredModel && Boolean(binding.readAddress && binding.readData && binding.driveData);
+    }
+    get usesRegisteredModel() {
         const {model} = this;
         return this.preview === DigitalBusMemoryAdapter.prototype.preview && this.writeJournal &&
             model.transactionalUpdate === model.update && model.inPlaceDigitalPreview === model.previewDigital &&
-            typeof model.advanceDigital === 'function' && Boolean(binding.readAddress && binding.readData && binding.driveData);
+            typeof model.advanceDigital === 'function';
     }
     sampleCycle(binding) {
         const controls = this.#sampleControls(binding.require, binding);

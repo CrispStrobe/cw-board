@@ -7,6 +7,8 @@ const INPUTS = ['reset', 'ready_n', 'bs16_n'];
 export const I80386DX_CONTROL_PINS = Object.freeze([...ENABLE, 'ads_n', 'w_r', 'm_io', 'd_c', 'lock_n', 'hlda']);
 const CONTROL_BITS = Object.fromEntries(I80386DX_CONTROL_PINS.map((pin, index) => [pin, 1 << index]));
 const BYTE_ENABLE_MASK = (1 << ENABLE.length) - 1;
+/** Control levels of an unlocked bus with no open cycle. */
+export const I80386DX_IDLE_CONTROL = BYTE_ENABLE_MASK | CONTROL_BITS.ads_n | CONTROL_BITS.lock_n;
 const OUTPUTS = [...ADDRESS, ...DATA, ...I80386DX_CONTROL_PINS];
 const HELD_CONTROL = Object.freeze(Object.fromEntries(I80386DX_CONTROL_PINS.map(pin =>
     [pin, pin === 'hlda' ? 1 : 'Z'])));
@@ -139,6 +141,20 @@ export class I80386DXBus {
         const control = (write ? CONTROL_BITS.w_r : 0) |
             (memory ? CONTROL_BITS.m_io : 0) | (data ? CONTROL_BITS.d_c : 0);
         this.#startCycle(kind, address, width, value, control);
+    }
+
+    /**
+     * Take the state and the closing levels of an acknowledged cycle whose
+     * transfer the caller has already carried out without wait states.
+     */
+    closeCompletedCycle(request, vector) {
+        this.submit(request);
+        const {address, data, controlValue} = this.#cycle;
+        this.#cycle = null;
+        this.#state = 'idle';
+        this.#writeHold = data;
+        return writeBusVector(vector, address >>> 2, data,
+            controlValue | CONTROL_BITS.ads_n | CONTROL_BITS.lock_n, 0);
     }
 
     submitInterruptAcknowledge() {

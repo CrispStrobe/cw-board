@@ -1,0 +1,242 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {assembleRaw} from '../src/i8086-asm.js';
+import {I80386DXPGA} from '../src/experimental/i80386dx-pga.js';
+import {
+    createI80386DXBootROM, createI80386DXCOM1InterruptROM, createI80386DXFloppyDemoImage, createI80386DXFloppyROM,
+    createI80386DXMemoryBoard, createI80386DXTimerInterruptROM, createI80386DXTimerPollROM
+} from '../src/experimental/i80386dx-memory-board.js';
+
+// Count the memory cycles which bypass the per-phase scheduler, so that a
+// parity result cannot pass merely because every batch fell back to it.
+let direct = 0;
+const runMemoryCycles = I80386DXPGA.prototype.runMemoryCycles;
+I80386DXPGA.prototype.runMemoryCycles = function(limit, interruptLevel, store) {
+    try { return runMemoryCycles.call(this, limit, interruptLevel, store); }
+    finally { direct += store.completed; }
+};
+
+const BUDGETS = [1, 3, 4, 5, 7, 8, 9, 13, 31, 32, 33, 97, 250];
+
+function boot(netBackend, options) {
+    const board = createI80386DXMemoryBoard({enabled: true, cpuPackage: 'pga132', netBackend, ...options});
+    board.stepPhase({reset: true});
+    return board;
+}
+
+function program(source) {
+    const rom = createI80386DXBootROM();
+    rom.set(assembleRaw(source, 0x100), 0x100);
+    return rom;
+}
+
+function memory(board) {
+    return board.describeTopology().parts.filter(({id}) => /^(ram|rom|text)\d+$/.test(id))
+        .map(({id}) => [id, board.inspectMemory(id)]);
+}
+
+/** Run batches of uneven length beside a board stepped phase by phase. */
+function compare(options, {limit = 6000, stepped = 'compiled', budgets = BUDGETS, prepare = () => {}, before = () => {}} = {}) {
+    const batched = boot('compiled', options), reference = boot(stepped, options);
+    for (const board of [batched, reference]) prepare(board);
+    direct = 0;
+    let checkpoints = 0, state = batched.snapshot();
+    for (let turn = 0; state.phases < limit; turn++) {
+        for (const board of [batched, reference]) before(board, turn);
+        const start = batched.snapshot().phases;
+        const budget = budgets[turn % budgets.length];
+        state = batched.runPhases(budget);
+        assert.ok(state.phases - start <= budget);
+        while (reference.snapshot().phases < state.phases) reference.stepPhase();
+        assert.deepEqual(state, reference.snapshot());
+        assert.equal(batched.canCheckpoint(), reference.canCheckpoint());
+        assert.deepEqual(batched.drainSerial(), reference.drainSerial());
+        if (stepped === 'compiled' && batched.canCheckpoint()) {
+            // This includes the drivers of every net and the bank latches.
+            assert.deepEqual(batched.saveCheckpoint(), reference.saveCheckpoint());
+            checkpoints++;
+        }
+        if (state.phases === start) break;
+    }
+    assert.deepEqual(memory(batched), memory(reference));
+    return {state, checkpoints, direct, batched, reference};
+}
+
+for (const stepped of ['compiled', 'reference']) {
+    test(`direct memory cycles match ${stepped} phases through floppy DMA, IRQ6 and timer ticks`, () => {
+        const {state, direct} = compare({
+            floppy: true, atDMA: true, pic: true, pit: true, com1: true,
+            rom: createI80386DXFloppyROM({count: 4, pic: true}), ...createI80386DXFloppyDemoImage()
+        }, {stepped});
+        assert.equal(state.cpu.status, 'halted');
+        assert.equal(state.isa8237.transferred, 4);
+        assert.ok(state.pit.ticks > 0);
+        assert.ok(direct > 100, String(direct));
+    });
+
+    test(`direct memory cycles stop for INTA and resume in the handler beside ${stepped} phases`, () => {
+        const {state, direct} = compare({
+            pic: true, pit: true, interrupts: true, rom: createI80386DXTimerInterruptROM()
+        }, {stepped, limit: 1500});
+        assert.equal(state.cpu.interruptCount, 1);
+        assert.equal(state.postByte, 0x86);
+        assert.ok(direct > 20, String(direct));
+    });
+}
+
+test('a timer edge inside running code interrupts on the same phase at every batch length', () => {
+    const rom = createI80386DXTimerInterruptROM();
+    const halt = rom.indexOf(0xf4, 0x100);
+    assert.ok(halt > 0x100 && halt < 0x200);
+    // Spin instead of halting, so the edge arrives in the middle of a run.
+    rom.set([0x90, 0xeb, 0xfd], halt);
+    for (const budget of [1, 4, 6, 63, 64, 65, 1000]) {
+        const {state, direct} = compare({pic: true, pit: true, interrupts: true, rom}, {limit: 1500, budgets: [budget]});
+        assert.equal(state.cpu.interruptCount, 1);
+        // Shorter batches can stay out of step with the four-phase cycles.
+        if (budget < 4) assert.equal(direct, 0);
+        if (budget > 6) assert.ok(direct > 0);
+    }
+});
+
+test('polled timer output and COM1 interrupts keep their phases', () => {
+    const polled = compare({pic: true, pit: true, rom: createI80386DXTimerPollROM()}, {limit: 3000});
+    assert.ok(polled.direct > 20);
+    const echoed = compare({com1: true, pic: true, interrupts: true, rom: createI80386DXCOM1InterruptROM()}, {
+        limit: 3000,
+        before: (board, turn) => { if (turn === 12) assert.equal(board.serialIn(0x41), true); }
+    });
+    assert.ok(echoed.state.cpu.interruptCount > 0);
+    assert.ok(echoed.direct > 20);
+});
+
+test('reads see bytes stored behind an unchanged address, in every bank and on the text page', () => {
+    const access = (segment, offset) => `
+        mov ax,${segment}
+        mov ds,ax
+        mov al,[${offset}]
+        mov ax,05aa5h
+        mov [${offset}],ax
+        mov bx,[${offset}]
+        mov ax,bx
+        mov [${offset}],ah
+        mov al,[${offset}]
+        out 80h,al
+        mov al,[${offset}]
+    `;
+    const source = targets => `${targets.map(([segment, offset]) => access(segment, offset)).join('\n')}\ncli\nhlt`;
+    let compared = 0;
+    const short = [5, 7, 9, 10, 13, 17, 22, 35, 90].map(budget => ({limit: 9000, budgets: [budget]}));
+    const narrow = [[0, 0x601], [0, 0x603], [0, 0xfffc]];
+    const banks = [0, 0x2000, 0x4000, 0x6000, 0x8000].flatMap(segment => [[segment, 0x601], [segment, 0x603]]);
+    const textTargets = [...banks, [0xb800, 0], [0xb800, 0xffe]];
+    // Only the floppy BIOS board has the text page, and it supplies the ROM.
+    const floppyImage = new Uint8Array(1024);
+    floppyImage.set(assembleRaw(source(textTargets), 0x7c00));
+    floppyImage.set([0x55, 0xaa], 0x1fe);
+    for (const [options, targets, runs] of [
+        [{sramBytes: 0x10000, rom: program(source(narrow))}, narrow, short],
+        [{sramBytes: 0xa0000, rom: program(source(banks))}, banks, short],
+        [{sramBytes: 0xa0000, floppy: true, atDMA: true, floppyBIOS: true, com1: true, pic: true, interrupts: true,
+            floppyImage, floppyGeometry: {cylinders: 1, heads: 1, sectors: 2, bytesPerSector: 512}},
+        textTargets, [{limit: 60000, budgets: [97, 250, 401]}]]
+    ]) for (const run of runs) {
+        const {state, checkpoints, direct} = compare(options, run);
+        assert.equal(state.cpu.status, 'halted');
+        assert.ok(state.postWrites >= targets.length);
+        assert.equal(state.postByte, 0x5a);
+        compared += checkpoints;
+        assert.ok(direct > 40);
+    }
+    assert.ok(compared > 20, `${compared} checkpoints`);
+});
+
+test('code running from SRAM sees its own stores', () => {
+    const {state} = compare({rom: program(`
+        mov ax,0
+        mov ds,ax
+        mov al,0b0h
+        mov [0600h],al
+        mov al,033h
+        mov [0601h],al
+        mov ax,080e6h
+        mov [0602h],ax
+        mov al,0f4h
+        mov [0604h],al
+        mov al,077h
+        mov [0601h],al
+        jmp 0:0600h
+    `)}, {limit: 3000});
+    assert.equal(state.cpu.status, 'halted');
+    assert.equal(state.postByte, 0x77);
+});
+
+test('edited wiring never bypasses the nets', () => {
+    const rom = program(`
+        mov ax,0
+        mov ds,ax
+        mov al,1
+        mov [0603h],al
+        mov al,[0603h]
+        out 80h,al
+        hlt
+    `);
+    // Swap two data pins on one SRAM. The program reads its value back,
+    // but the byte in the chip shows whether the wires carried it.
+    const swapped = wires => wires.map(link => link.to === 'ram3' && /^d[01]$/.test(link.toTerminal) ?
+        {...link, toTerminal: link.toTerminal === 'd0' ? 'd1' : 'd0'} : link);
+    for (const [editWires, byte, bypassed] of [[wires => wires, 1, true], [swapped, 2, false]]) {
+        const {state, direct, batched} = compare({rom, editWires}, {limit: 1000, stepped: 'reference'});
+        assert.equal(state.postByte, 1);
+        assert.equal(batched.inspectMemory('ram3').bytes[0x603 >>> 2], byte);
+        assert.equal(direct > 0, bypassed);
+    }
+    // Edits made in place on the supplied wires count as edits too.
+    const {direct, batched} = compare({rom, editWires: wires => {
+        for (const link of wires) if (link.to === 'ram3' && /^d[01]$/.test(link.toTerminal)) {
+            link.toTerminal = link.toTerminal === 'd0' ? 'd1' : 'd0';
+        }
+        return wires;
+    }}, {limit: 1000, stepped: 'reference'});
+    assert.equal(batched.inspectMemory('ram3').bytes[0x603 >>> 2], 2);
+    assert.equal(direct, 0);
+});
+
+test('a batch reports the same fault on the same phase', () => {
+    const outside = 'mov ax,0a000h\nmov ds,ax\n';
+    for (const [name, source] of [
+        ['unsupported opcode', 'mov al,1\ndb 0fh,0ffh\nhlt'],
+        ['uninitialized vector', 'mov ax,0\nmov ss,ax\nmov sp,0700h\nint 21h\nhlt'],
+        ['unmapped write', `${outside}mov [0],ax\nhlt`],
+        ['floating read', `${outside}mov al,[0]\nhlt`],
+        ['operand limit', 'mov ax,0\nmov ds,ax\nmov ax,[0ffffh]\nhlt']
+    ]) {
+        const options = {rom: program(source), pit: true, pic: true};
+        const catchFault = run => {
+            try { run(); } catch (error) { return {code: error.code, message: error.message}; }
+            assert.fail(name);
+        };
+        const stepped = boot('reference', options);
+        const expected = catchFault(() => { for (let i = 0; i < 1500; i++) stepped.stepPhase(); });
+        for (const budget of [5, 1500]) {
+            const batched = boot('compiled', options);
+            direct = 0;
+            assert.deepEqual(catchFault(() => { for (let i = 0; i < 1500; i += budget) batched.runPhases(budget); }), expected, name);
+            assert.ok(direct > 0);
+            assert.deepEqual(batched.snapshot(), stepped.snapshot(), name);
+            assert.deepEqual(memory(batched), memory(stepped), name);
+            assert.throws(() => batched.runPhases(1), {code: 'BOARD_FAULTED'});
+        }
+    }
+});
+
+test('a held or DMA-requesting board returns to phase scheduling between batches', () => {
+    const {state, direct} = compare({
+        dma: true, pit: true, pic: true, interrupts: true, rom: createI80386DXTimerInterruptROM()
+    }, {limit: 1500, before: (board, turn) => {
+        if (turn % 5 === 2) board.requestDMA({kind: turn % 2 ? 'memory-write' : 'memory-read', address: 0x503, width: 4, value: turn});
+        if (turn % 7 === 3) for (let i = 0; i < 3; i++) board.stepPhase({holdLevel: true, holdReady: true});
+    }});
+    assert.equal(state.cpu.interruptCount, 1);
+    assert.ok(direct > 20);
+});
