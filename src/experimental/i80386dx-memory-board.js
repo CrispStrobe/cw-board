@@ -1587,25 +1587,17 @@ export function createI80386DXMemoryBoard({
         const lanes = (prefix, count) => Array.from({length: count}, (_, index) => memories.get(`${prefix}${index}`));
         const ram = lanes('ram', ramChips), romChips = lanes('rom', ENABLE.length);
         const text = serialTeletype ? lanes('text', ENABLE.length) : null;
-        // Each lane's array, by bank. A restored chip may replace its array.
-        const cells = {ram: ram.map(() => null), rom: romChips.map(() => null), text: text?.map(() => null)};
+        // Each byte lane's array. A restored chip may replace its array.
+        const ramCells = ram.map(() => null), romCells = romChips.map(() => null), textCells = ENABLE.map(() => null);
         const models = [...new Map(chips.map(chip => [chip.model, chip])).values()];
-        // The selected bank's four byte lanes and the word offset within them.
-        let bank = null, data = null, first = 0, offset = 0;
-        const select = (address, write) => {
-            first = 0;
-            offset = (address & 0xffff) >>> 2;
-            if (address < sramBytes) {
-                bank = ram;
-                data = cells.ram;
-                first = (address >>> 17) * ENABLE.length;
-                offset = (address & (SRAM_BANK_BYTES - 1)) >>> 2;
-            } else if (text && address >= WIRED_TEXT_BASE && address < WIRED_TEXT_BASE + WIRED_TEXT_PAGE_BYTES) {
-                bank = text;
-                data = cells.text;
-            } else if (!write && (address >= 0xffff0000 || (romLowAlias && address >= 0xf0000 && address < 0x100000))) data = cells.rom;
-            else return false;
-            return true;
+        const isROM = address => address >= 0xffff0000 || (romLowAlias && address >= 0xf0000 && address < 0x100000);
+        const isText = address => text !== null && address >= WIRED_TEXT_BASE &&
+            address < WIRED_TEXT_BASE + WIRED_TEXT_PAGE_BYTES;
+        const ramLane = address => (address >>> 17) * ENABLE.length + (address & 3);
+        const gather = (data, lane, offset, width) => {
+            let value = data[lane][offset];
+            for (let shift = 8; shift < width * 8; shift += 8) value |= data[++lane][offset] << shift;
+            return value >>> 0;
         };
         return {
             completed: 0,
@@ -1614,27 +1606,32 @@ export function createI80386DXMemoryBoard({
             begin() {
                 this.completed = 0;
                 this.wrote = false;
-                for (let i = 0; i < ram.length; i++) cells.ram[i] = ram[i].state.mem;
+                for (let i = 0; i < ram.length; i++) ramCells[i] = ram[i].state.mem;
                 for (let i = 0; i < ENABLE.length; i++) {
-                    cells.rom[i] = romChips[i].state.mem;
-                    if (text) cells.text[i] = text[i].state.mem;
+                    romCells[i] = romChips[i].state.mem;
+                    if (text) textCells[i] = text[i].state.mem;
                 }
             },
             get available() { return models.every(chip => chip.usesRegisteredModel); },
             read(address, width) {
-                if (!select(address, false)) return -1;
-                let lane = first + (address & 3);
-                let value = data[lane][offset];
-                for (let shift = 8; shift < width * 8; shift += 8) value |= data[++lane][offset] << shift;
-                return value >>> 0;
+                if (address < sramBytes) return gather(ramCells, ramLane(address), (address & (SRAM_BANK_BYTES - 1)) >>> 2, width);
+                if (isROM(address)) return gather(romCells, address & 3, (address & 0xffff) >>> 2, width);
+                if (isText(address)) return gather(textCells, address & 3, (address & 0xffff) >>> 2, width);
+                return -1;
             },
             // Polling COM1's line status changes nothing without an overrun.
             pollPort(address) {
                 return address === COM1_BASE + 5 && uart && !uart.overrun ? uart.peek(5) : -1;
             },
             write(address, width, value) {
-                if (!select(address, true)) return false;
-                const lane = first + (address & 3);
+                let bank = ram, data = ramCells, lane = address & 3, offset = (address & 0xffff) >>> 2;
+                if (address < sramBytes) {
+                    lane = ramLane(address);
+                    offset = (address & (SRAM_BANK_BYTES - 1)) >>> 2;
+                } else if (isText(address)) {
+                    bank = text;
+                    data = textCells;
+                } else return false;
                 for (let i = 0; i < width; i++) {
                     data[lane + i][offset] = value >>> (i * 8);
                     bank[lane + i].writes++;
