@@ -2253,6 +2253,44 @@ floppy image matched. Prompt checkpoints were compared in the first round
 of the three-revision cold boots and in every INTA round.
 [CPU input receipt](receipts/2026-12-22-wired-cpu-input-sampling.json)
 
+### Direct memory cycles
+
+On stock wiring without NMI, a compiled board whose memories all use their
+registered models completes ordinary work without settling each phase in between:
+
+- Unwaited ROM, SRAM and text-page cycles run as whole four-phase cycles.
+  The CPU model still requests every transfer in order. After the last
+  one, the board drives that cycle's closing levels onto the nets once.
+- Reads of COM1's line status are answered in the same batch unless an
+  overrun is pending, since such a read then changes nothing.
+- Settled halted phases are skipped in one step.
+
+A batch stops before the next PIT OUT0 edge. Pending DMA, HOLD, PIC or PIT
+work, LOCK#, interrupt acknowledge, other I/O and unmapped addresses use
+the phase scheduler. Edited, floating or contended wiring always does.
+`stepPhase` still settles every phase, so use it to inspect the nets inside
+a cycle. The CPU model also decodes each instruction once from a
+uniform table of forms and reuses its operand buffers.
+
+Two sessions on idle four-CPU cloud workers measured this. The times are
+median host CPU, and each session is its own comparison.
+
+| Workload | Phases | `d2469a15` | `48661986` | Saving | `48661986` | `19514420` | Saving |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Stock floppy, reset to `A:\>` | 388,004,864 | 633.6 s | 85.7 s | 86.5% | 83.6 s | 61.4 s | 26.6% |
+| Shell-only floppy, reset to `A:\>` | 73,020,416 | 130.9 s | 21.2 s | 83.7% | 20.5 s | 16.2 s | 21.6% |
+| Stock prompt, `DIR /B` | 4,902,912 | 11.09 s | 3.76 s | 66.4% | 3.56 s | 3.26 s | 8.5% |
+| Stock prompt, `VER` | 636,928 | 2.40 s | 0.83 s | 65.6% | 0.79 s | 0.74 s | 7.2% |
+| Stock prompt, `COPY FDCONFIG.SYS NUL` | 5,379,072 | 11.77 s | 3.91 s | 66.3% | 3.71 s | 3.45 s | 7.1% |
+
+The stock boot took 625 to 637 s elapsed on `d2469a15` and 58.2 to 58.3 s
+on `19514420`. The stock boots ran twice per revision in each session. Phase
+counts and digests of the snapshot, serial output, SRAM bytes and write
+counts, and floppy image matched in every run. Cold boots compared the
+decoded prompt checkpoint. Do not compare raw checkpoint files across
+revisions: equal numbers can be serialized with different tags.
+[Direct cycle receipt](receipts/2026-12-22-wired-direct-cycles.json)
+
 Larger batches can run until the next
 observable READY#, interrupt, DMA, or debugger boundary. The
 functional PC route can retain CPU, RAM, and devices in a single
@@ -2316,8 +2354,9 @@ batch. While those levels are supplied, a halted CPU keeps sampling
 them. The breakpoint is a `{cs, eip}` pair at an instruction boundary.
 Use `stepPhase` to change inputs or inspect signals at every phase.
 
-Both methods still evaluate every physical phase they advance. The
-regression test compares the compiled batch's completed bus receipts,
+Both methods count every physical phase they advance. On stock wiring
+`runPhases` and `runWhileSerialQuiet` also complete memory cycles directly,
+as described under [direct memory cycles](#direct-memory-cycles). The regression test compares the compiled batch's completed bus receipts,
 PIC/DMA state, and RAM against a reference board stepped one phase at a
 time.
 

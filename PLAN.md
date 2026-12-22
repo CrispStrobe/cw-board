@@ -34,12 +34,19 @@ adds about 1% on a shell-only cold boot and 3% on `DIR /B`. See the
 [scheduler](docs/receipts/2026-12-22-wired-scheduler-allocation.json) and
 [CPU input](docs/receipts/2026-12-22-wired-cpu-input-sampling.json) receipts.
 
-**Next.** A 25,000,000-phase stock profile on `f3fb57a1` put 15% of self time in
-`stepPhase`, 11% in passive settlement, 10% in memory settlement and 8% in the
-board's bus and pin output writers. Garbage collection was 4%, so allocation is a limited
-target. An earlier note blamed signal readers created in `beginPhase` and
-`endPhase`; the board already passes prebuilt readers there. The output
-writers are the next bounded candidate. Take one change at a time, and use
+On stock wiring the board now completes unwaited memory cycles, COM1
+line-status polls and settled halted phases in direct batches (`48661986` to
+`19514420`). The stock cold boot fell from a median 633.6 s to 85.7 s in one
+session and from 83.6 s to 61.4 s in the next, with matching digests. See the
+[direct cycle receipt](docs/receipts/2026-12-22-wired-direct-cycles.json).
+
+**Next.** A 90,000,000-phase stock profile on `19514420` puts most remaining
+time in the CPU model: 17% in garbage collection, 12% in the core's
+instruction dispatch, 15% in the adapter's cycle loop and 7% in its decoder.
+Half of the sampled allocation comes from address decoding in
+[`i80386.js`](src/experimental/i80386.js), so that is the next target. Fetching
+the rest of an instruction through one store call gained nothing and was
+dropped. Take one change at a time, and use
 cold boots to judge gains below about 3%. Preserve the existing generic path
 when wires gain a consumer, change driver, float or contend. Add a regression
 with edited wiring and compare the candidate against the reference solver.
