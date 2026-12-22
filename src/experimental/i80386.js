@@ -30,6 +30,9 @@ const SEG_ES = 0,
   SEG_GS = 5;
 const REG_NAMES = ["eax", "ecx", "edx", "ebx", "esp", "ebp", "esi", "edi"];
 
+// The access options of an ordinary write, shared so that no write allocates.
+const WRITE_ACCESS = Object.freeze({ write: true });
+
 // A disabled CPU has no session and allocates no per-instruction journal data.
 // The controller supplies a candidate range; only the decoded CPU instruction
 // and committed frame below can create an observation.
@@ -1829,6 +1832,7 @@ export class ExperimentalI80386 {
   _translateStrict386(linear, options) {
     if (this.cr4 !== 0)
       throw new UnsupportedI80386("CR4/PSE state is outside strict 80386");
+    if (!(this.cr0 & 0x80000000)) return linear >>> 0;
     return ExperimentalI80386.prototype._translate.call(this, linear, options);
   }
   _translate(linear, options) {
@@ -1907,6 +1911,7 @@ export class ExperimentalI80386 {
     return ((pte & 0xfffff000) | (linear & 0xfff)) >>> 0;
   }
   _readLinear(a, size, options) {
+    if (size === 1) return this.read(this._translate(a >>> 0, options)) & 255;
     // A scalar wholly inside one page has one translation and identical
     // physical byte order. The bus read32 fast path only coalesces RAM;
     // devices fall back to ordered byte reads in the bus implementation.
@@ -1931,12 +1936,22 @@ export class ExperimentalI80386 {
     return value >>> 0;
   }
   _writeLinear(a, size, v, options) {
-    const access = { ...options, write: true };
+    const access = options ? { ...options, write: true } : WRITE_ACCESS;
+    if (size === 1) {
+      const physical = this._translate(a >>> 0, access);
+      this.write(physical, v & 255);
+      return;
+    }
     // Address translation cannot change between bytes until the first bus
     // write. Preserve the bytewise bus writes, but avoid repeated page walks
     // and a temporary array when the entire value stays in one page.
     if ((size === 2 || size === 4) && ((a & 0xfff) + size <= 0x1000)) {
       const physical = this._translate(a >>> 0, access);
+      if (size === 2) {
+        this.write(physical >>> 0, v & 255);
+        this.write((physical + 1) >>> 0, (v >>> 8) & 255);
+        return;
+      }
       for (let i = 0; i < size; i++)
         this.write((physical + i) >>> 0, (v >>> (8 * i)) & 255);
       return;
@@ -2308,17 +2323,16 @@ export class ExperimentalI80386 {
         off = this._fetchN(2);
         seg = SEG_DS;
       } else {
-        const bases = [
-          [this.bx + this.si, SEG_DS],
-          [this.bx + this.di, SEG_DS],
-          [this.bp + this.si, SEG_SS],
-          [this.bp + this.di, SEG_SS],
-          [this.si, SEG_DS],
-          [this.di, SEG_DS],
-          [this.bp, SEG_SS],
-          [this.bx, SEG_DS],
-        ];
-        [off, seg] = bases[rm];
+        switch (rm) {
+          case 0: off = this.bx + this.si; break;
+          case 1: off = this.bx + this.di; break;
+          case 2: off = this.bp + this.si; seg = SEG_SS; break;
+          case 3: off = this.bp + this.di; seg = SEG_SS; break;
+          case 4: off = this.si; break;
+          case 5: off = this.di; break;
+          case 6: off = this.bp; seg = SEG_SS; break;
+          default: off = this.bx;
+        }
       }
       if (mod === 1) off += (this._fetch8() << 24) >> 24;
       if (mod === 2) off += this._fetchN(2);
@@ -2354,7 +2368,7 @@ export class ExperimentalI80386 {
     const bytes = width >>> 3,
       linear = this._linear(ea.seg, ea.off, bytes);
     for (let i = 0; i < bytes; i++)
-      this._translate((linear + i) >>> 0, { write: true });
+      this._translate((linear + i) >>> 0, WRITE_ACCESS);
   }
   _setLogic(v, width) {
     const mask = maskFor(width),
@@ -2623,29 +2637,19 @@ export class ExperimentalI80386 {
   }
   _condition(code) {
     const f = this.eflags;
-    const z = !!(f & ZF),
-      s = !!(f & SF),
-      o = !!(f & OF),
-      c = !!(f & CF),
-      p = !!(f & PF);
-    return [
-      o,
-      !o,
-      c,
-      !c,
-      z,
-      !z,
-      c || z,
-      !c && !z,
-      s,
-      !s,
-      p,
-      !p,
-      s !== o,
-      s === o,
-      z || s !== o,
-      !z && s === o,
-    ][code];
+    let met;
+    switch (code >>> 1) {
+      case 0: met = (f & OF) !== 0; break;
+      case 1: met = (f & CF) !== 0; break;
+      case 2: met = (f & ZF) !== 0; break;
+      case 3: met = (f & (CF | ZF)) !== 0; break;
+      case 4: met = (f & SF) !== 0; break;
+      case 5: met = (f & PF) !== 0; break;
+      case 6: met = !(f & SF) !== !(f & OF); break;
+      default: met = (f & ZF) !== 0 || !(f & SF) !== !(f & OF);
+    }
+    // Odd condition codes are the complement of the even code before them.
+    return code & 1 ? !met : met;
   }
 
   _checkIo(port, width) {
@@ -3755,9 +3759,9 @@ export class ExperimentalI80386 {
         ? (old - bytes * values.length) >>> 0
         : (old - bytes * values.length) & 0xffff;
     const address = this._linear(SEG_SS, next, bytes * values.length);
-    const physical = Array.from({ length: bytes * values.length }, (_, i) =>
-      this._translate((address + i) >>> 0, { write: true }),
-    );
+    const physical = new Array(bytes * values.length);
+    for (let i = 0; i < physical.length; i++)
+      physical[i] = this._translate((address + i) >>> 0, WRITE_ACCESS);
     return { bytes, stack32, next, physical, values };
   }
 
