@@ -1746,23 +1746,50 @@ export class ExperimentalI80386 {
       ((this[n] & 0xffff0000) | (value & 0xffff)) >>> 0;
   }
   _reg8(index) {
-    return index < 4
-      ? this[REG_NAMES[index]] & 255
-      : (this[REG_NAMES[index - 4]] >>> 8) & 255;
+    switch (index) {
+      case 0: return this.eax & 255;
+      case 1: return this.ecx & 255;
+      case 2: return this.edx & 255;
+      case 3: return this.ebx & 255;
+      case 4: return (this.eax >>> 8) & 255;
+      case 5: return (this.ecx >>> 8) & 255;
+      case 6: return (this.edx >>> 8) & 255;
+      default: return (this.ebx >>> 8) & 255;
+    }
   }
   _setReg8(index, value) {
-    const n = REG_NAMES[index & 3];
-    this[n] =
-      (index < 4
-        ? (this[n] & 0xffffff00) | (value & 255)
-        : (this[n] & 0xffff00ff) | ((value & 255) << 8)) >>> 0;
+    const low = value & 255;
+    switch (index) {
+      case 0: this.eax = ((this.eax & 0xffffff00) | low) >>> 0; return;
+      case 1: this.ecx = ((this.ecx & 0xffffff00) | low) >>> 0; return;
+      case 2: this.edx = ((this.edx & 0xffffff00) | low) >>> 0; return;
+      case 3: this.ebx = ((this.ebx & 0xffffff00) | low) >>> 0; return;
+      case 4: this.eax = ((this.eax & 0xffff00ff) | (low << 8)) >>> 0; return;
+      case 5: this.ecx = ((this.ecx & 0xffff00ff) | (low << 8)) >>> 0; return;
+      case 6: this.edx = ((this.edx & 0xffff00ff) | (low << 8)) >>> 0; return;
+      default: this.ebx = ((this.ebx & 0xffff00ff) | (low << 8)) >>> 0;
+    }
   }
   _segValue(id) {
-    return [this.es, this.cs, this.ss, this.ds, this.fs, this.gs][id] & 0xffff;
+    switch (id) {
+      case SEG_ES: return this.es & 0xffff;
+      case SEG_CS: return this.cs & 0xffff;
+      case SEG_SS: return this.ss & 0xffff;
+      case SEG_DS: return this.ds & 0xffff;
+      case SEG_FS: return this.fs & 0xffff;
+      default: return this.gs & 0xffff;
+    }
   }
   _setSegValue(id, v) {
-    const n = ["es", "cs", "ss", "ds", "fs", "gs"][id];
-    this[n] = v & 0xffff;
+    const selector = v & 0xffff;
+    switch (id) {
+      case SEG_ES: this.es = selector; return;
+      case SEG_CS: this.cs = selector; return;
+      case SEG_SS: this.ss = selector; return;
+      case SEG_DS: this.ds = selector; return;
+      case SEG_FS: this.fs = selector; return;
+      default: this.gs = selector;
+    }
   }
   _virtualSegmentCache(id, selector) {
     return {
