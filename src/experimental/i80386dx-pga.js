@@ -123,6 +123,8 @@ export class I80386DXPGA {
         return this.#cpu.runMemoryCycles(limit, interruptLevel, store);
     }
 
+    haltedAt(interruptLevel) { return this.#cpu.haltedAt(interruptLevel); }
+
     closeCompletedCycle(request, vector) { return this.#cpu.closeCompletedCycle(request, vector); }
 
     beginPhase(read, packed = false, vector) {

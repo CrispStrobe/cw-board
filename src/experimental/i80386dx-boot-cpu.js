@@ -1337,6 +1337,12 @@ export class I80386DXBootCPU {
         }
     }
 
+    /** Whether HLT keeps an already released bus idle at this INTR level. */
+    haltedAt(interruptLevel) {
+        return this.#status === 'halted' && this.#bus.quiescent && !this.#frame && !this.nmiPending &&
+            !(this.#interrupts && interruptLevel === 1 && (this.#cpu.eflags & 0x200));
+    }
+
     closeCompletedCycle(request, vector) { return this.#bus.closeCompletedCycle(request, vector); }
 
     #acceptReceipt(result) {

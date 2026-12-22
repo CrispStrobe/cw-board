@@ -1648,18 +1648,30 @@ export function createI80386DXMemoryBoard({
         return directMemory.available;
     }
 
-    /** Complete whole memory cycles within the budget; returns their phases. */
-    function runMemoryCycles(budget) {
+    /** Complete idle clocks or whole memory cycles within the budget; returns their phases. */
+    function runQuietPhases(budget) {
         if (budget < MEMORY_CYCLE_PHASES || !memoryCyclesOnly()) return 0;
         const timerPeriod = 2 * PIT_CLOCK_HALF_PERIOD;
         // Stop short of the tick that moves OUT0.
         const quiet = timer ? Math.min(budget, timer.counters[0].ticksToEdge() * timerPeriod - 1 - timerPhases) : budget;
+        const interruptLevel = readCPUInterrupt ? readCPUInterrupt() : 0;
+        if (cpu.haltedAt(interruptLevel)) {
+            // The previous phase must already have released every CPU output.
+            if (releaseReady || cpuVector.address !== null || cpuVector.data !== null || cpuVector.controlZ !== 0 ||
+                cpuVector.controlValue !== I80386DX_IDLE_CONTROL) return 0;
+            const elapsed = quiet - quiet % 2;
+            if (elapsed <= 0) return 0;
+            advanceTimer(elapsed);
+            settleMemory();
+            phases += elapsed;
+            return elapsed;
+        }
         const {last} = directMemory;
         directMemory.completed = 0;
         directMemory.wrote = false;
         let failure = null;
         try {
-            cpu.runMemoryCycles(Math.floor(quiet / MEMORY_CYCLE_PHASES), readCPUInterrupt ? readCPUInterrupt() : 0, directMemory);
+            cpu.runMemoryCycles(Math.floor(quiet / MEMORY_CYCLE_PHASES), interruptLevel, directMemory);
         } catch (error) {
             failure = error;
             fault = {code: error.code ?? 'ERROR', message: error.message};
@@ -1670,17 +1682,20 @@ export function createI80386DXMemoryBoard({
         return elapsed;
     }
 
+    function advanceTimer(elapsed) {
+        if (!timer) return;
+        const total = timerPhases + elapsed, period = 2 * PIT_CLOCK_HALF_PERIOD;
+        const ticks = Math.floor(total / period);
+        if (ticks) timer.counters[0].advance(ticks);
+        pitTicks += ticks;
+        timerPhases = total % period;
+        pitClock = Number(timerPhases >= PIT_CLOCK_HALF_PERIOD);
+        driveTimerClock(pitClock);
+        drivenTimerClock = pitClock;
+    }
+
     function publishMemoryCycles(elapsed, last) {
-        if (timer) {
-            const total = timerPhases + elapsed, period = 2 * PIT_CLOCK_HALF_PERIOD;
-            const ticks = Math.floor(total / period);
-            if (ticks) timer.counters[0].advance(ticks);
-            pitTicks += ticks;
-            timerPhases = total % period;
-            pitClock = Number(timerPhases >= PIT_CLOCK_HALF_PERIOD);
-            driveTimerClock(pitClock);
-            drivenTimerClock = pitClock;
-        }
+        advanceTimer(elapsed);
         if (directMemory.wrote) {
             // A bank still selected from an earlier read latched its output.
             // Deselect it, since the byte behind an unchanged address may differ.
@@ -1705,7 +1720,7 @@ export function createI80386DXMemoryBoard({
 
     function runBatch(budget) {
         for (let i = 0; i < budget && !canStopAtHalt();) {
-            const elapsed = directMemory ? runMemoryCycles(budget - i) : 0;
+            const elapsed = directMemory ? runQuietPhases(budget - i) : 0;
             if (!elapsed) stepPhase();
             i += elapsed || 1;
         }

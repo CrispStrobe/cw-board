@@ -93,6 +93,11 @@ export class I80386DXBus {
         return this.#state === 'idle' && this.#phase === 1 && !this.#open;
     }
 
+    /** An idle bus that only alternates its two clock phases. */
+    get quiescent() {
+        return this.canSubmit && !this.#locked && this.#writeHold === null && this.#interruptBeat === 0;
+    }
+
     saveState() {
         if (this.#open) throw new CircuitFault('CHECKPOINT_BUSY', 'finish the open bus phase');
         return structuredClone({
