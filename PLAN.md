@@ -1,5 +1,91 @@
 # cw-board — handover
 
+## Wired 386DX emulator performance
+
+These lanes implement ENG-22 in the [breadboard roadmap](docs/BREADBOARD-ROADMAP.md).
+The populated PGA132 board boots FreeDOS through the wired ROM, SRAM, COM1,
+PIT, PIC, DMA and floppy. Keep the physical signals, device ordering and faults
+observable. The [boot guide](docs/I80386DX-BOOT-CPU.md) describes the board,
+the benchmark commands and the existing results.
+
+### W386-P1 · Compiled board scheduling · Continue first
+
+**Implemented.** The compiled solver schedules memory decoders and banks from
+changes on their physical input nets. Banks reuse identical resolved address
+samples and publish only changed driven bits. The solver maintains a mask of
+deselected banks as their select nets settle. The board coalesces READY# release
+and PIT clock settlement when the wiring proves there are no other observers
+at that boundary. Idle DMA reuses settled request levels and still samples
+after DMA register writes and resets. Start with
+[`i80386dx-memory-board.js`](src/experimental/i80386dx-memory-board.js),
+[`compiled-digital-circuit.js`](src/experimental/compiled-digital-circuit.js)
+and [`latched-memory-components.js`](src/experimental/latched-memory-components.js).
+Relevant commits include `4543bd03e`, `ed73a196d` and `48aceb8dc`.
+
+**Next.** Profile a bounded window of the stock FreeDOS cold boot and a
+checkpoint replay of `DIR /B`. Take one measured hotspot in settlement,
+device sampling or transfer completion. Preserve the existing generic path
+when wires gain a consumer, change driver, float or contend. Add a regression
+with edited wiring and compare the candidate against the reference solver.
+The lane is done when interleaved full-board runs confirm a repeatable CPU-time
+gain with matching wired behavior.
+
+### W386-P2 · Native ROM/SRAM region · Targeted follow-up
+
+**Implemented.** A topology-checked Wasm region clocks real bus cycles for ROM,
+SRAM and optional COM1/PIT. Once the CPU knows an instruction's remaining
+length, it can submit its fetch tail in one call. Each fetch still has its own
+physical phases. PIT edges may suspend a transfer and COM1 output yields to
+the host. The JavaScript bridge passes scalar arguments directly and encodes
+commands and reads receipts in Wasm memory, avoiding a temporary array on each
+submission and a typed-array view per batch receipt. Invalid batch requests
+are rejected before driving the bus. See
+[`memory-circuit.js`](src/experimental/wired-kernel/memory-circuit.js),
+[`i80386dx-boot-cpu.js`](src/experimental/i80386dx-boot-cpu.js) and
+[`i80386dx-native-memory-region.test.mjs`](test/i80386dx-native-memory-region.test.mjs).
+
+**Evidence.** For `121f259c4`, five paired runs per workload on the 640 KiB
+PGA board showed median paired host CPU savings of 1.9% in an aligned SRAM
+loop and 2.5% in an unaligned operand and software-interrupt loop. CPU state,
+phase counts and all 20 SRAM banks matched. The fixed PGA input check shortcut
+and batching of already decoded split operands and software-interrupt frames
+were also tried. The timings did not establish a repeatable gain, so those two
+changes were dropped. Revisit only when a new profile identifies a hotspot.
+
+**Next.** Benchmark a candidate at the Wasm boundary only if a profile
+attributes meaningful time to it. Require exact event fences, receipt order,
+READY waits and committed prefixes on faults. Treat the results as ROM/SRAM
+region measurements. Full FreeDOS uses the JavaScript PIC and DMA scheduler.
+
+### W386-P3 · Native device scheduling · Separate milestones
+
+Start with a trace comparison at one device boundary. Establish PIC/PIT
+interrupt delivery and INTA first, then DMA grant and release, then floppy
+DRQ/EOP and terminal count. For each milestone, compare the accelerated
+candidate with phase stepping on the same board. Record bus ownership, READY,
+interrupt edges and order, transfer receipts, final device state, and fault
+behavior after disconnecting or rerouting a participating wire. Preserve the
+JavaScript scheduler as the fallback. Claim full native FreeDOS boot only
+after the integrated board reaches `A:\>` from reset and completes the same
+DOS commands with matching traces and state. Allow this lane to proceed
+independently of P1 once the baseline is reproducible.
+
+### W386-P4 · Boot and command qualification · Shared gate
+
+- Use [`bench-i80386dx-freedos.mjs`](scripts/bench-i80386dx-freedos.mjs).
+  Measure stock and shell-only cold starts separately from checkpoint loading.
+  For quick iteration, use a short reset window and a fixed saved-prompt
+  replay. Test `VER`, `DIR /B`, and `COPY FDCONFIG.SYS NUL` through COM1.
+- Capture the base and candidate revisions, image and checkpoint identities,
+  backend, phase counts, host CPU and wall time, and serial output. Compare the
+  terminal output, snapshots, and SRAM contents or hashes. Where device
+  timing changes, also compare ordered bus and device events.
+- Use at least three interleaved pairs on one host. Run a longer cold boot
+  when load permits and the change is likely to pay off. Record the spread
+  and keep experimental changes only when parity and a repeatable gain hold.
+  Prior full-run phase anchors were 388,004,864 stock and 73,020,416 shell-only
+  with the documented inputs. See the [benchmark receipt](docs/receipts/2026-12-20-wired-freedos-prompt.json).
+
 ## Breadboard computers and instruments
 
 Use the [engine tasks and definitions of done](docs/BREADBOARD-ROADMAP.md).
