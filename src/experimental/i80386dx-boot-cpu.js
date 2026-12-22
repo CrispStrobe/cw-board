@@ -1334,8 +1334,9 @@ export class I80386DXBootCPU {
      * Retire up to `limit` ordinary memory cycles against a directly mapped
      * store. The store counts each cycle before its receipt is accepted, so
      * a fault leaves the failing cycle as its last one. This returns before
-     * any request that needs the board's phase scheduler: I/O, LOCK#, an
-     * interrupt acknowledge, an unmapped address or a failing code fetch.
+     * any request that needs the board's phase scheduler: LOCK#, an interrupt
+     * acknowledge, an unmapped address, a failing code fetch or any I/O other
+     * than a port poll which the store can answer.
      */
     runMemoryCycles(limit, interruptLevel, store) {
         if (!this.#bus.canSubmit || this.#bus.locked || this.#nmiPending) return;
@@ -1346,7 +1347,20 @@ export class I80386DXBootCPU {
                 const frame = this.#frame;
                 const memory = this.#memory;
                 if (!frame && !memory) {
-                    if (this.#pendingOutput || this.#pendingInput) return;
+                    if (this.#pendingOutput) return;
+                    const input = this.#pendingInput;
+                    if (input) {
+                        const value = store.pollPort(input.address);
+                        if (value < 0) return;
+                        last.kind = 'io-read';
+                        last.address = input.address;
+                        last.width = 1;
+                        last.value = value;
+                        store.completed++;
+                        input.value = value;
+                        this.#execute();
+                        continue;
+                    }
                     let index = this.#byteCount;
                     if (index === 0 && interruptLevel === 1 && this.#interrupts &&
                         (cpu.eflags & 0x200) && !cpu._interruptShadow) return;

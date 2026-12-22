@@ -9,7 +9,7 @@ import {
 
 // Count the memory cycles which bypass the per-phase scheduler, so that a
 // parity result cannot pass merely because every batch fell back to it.
-let direct = 0, idle = 0;
+let direct = 0, idle = 0, polls = 0;
 const {haltedAt, runMemoryCycles} = I80386DXPGA.prototype;
 I80386DXPGA.prototype.haltedAt = function(interruptLevel) {
     const halted = haltedAt.call(this, interruptLevel);
@@ -18,7 +18,10 @@ I80386DXPGA.prototype.haltedAt = function(interruptLevel) {
 };
 I80386DXPGA.prototype.runMemoryCycles = function(limit, interruptLevel, store) {
     try { return runMemoryCycles.call(this, limit, interruptLevel, store); }
-    finally { direct += store.completed; }
+    finally {
+        direct += store.completed;
+        if (store.completed && store.last.kind === 'io-read') polls++;
+    }
 };
 
 const BUDGETS = [1, 3, 4, 5, 7, 8, 9, 13, 31, 32, 33, 97, 250];
@@ -44,7 +47,7 @@ function memory(board) {
 function compare(options, {limit = 6000, stepped = 'compiled', budgets = BUDGETS, prepare = () => {}, before = () => {}} = {}) {
     const batched = boot('compiled', options), reference = boot(stepped, options);
     for (const board of [batched, reference]) prepare(board);
-    direct = idle = 0;
+    direct = idle = polls = 0;
     let checkpoints = 0, state = batched.snapshot();
     for (let turn = 0; state.phases < limit; turn++) {
         for (const board of [batched, reference]) before(board, turn);
@@ -64,7 +67,7 @@ function compare(options, {limit = 6000, stepped = 'compiled', budgets = BUDGETS
         if (state.phases === start) break;
     }
     assert.deepEqual(memory(batched), memory(reference));
-    return {state, checkpoints, direct, idle, batched, reference};
+    return {state, checkpoints, direct, idle, polls, batched, reference};
 }
 
 for (const stepped of ['compiled', 'reference']) {
@@ -114,6 +117,60 @@ test('polled timer output and COM1 interrupts keep their phases', () => {
     assert.ok(echoed.state.cpu.interruptCount > 0);
     assert.ok(echoed.direct > 20);
     assert.ok(echoed.idle > 0);
+});
+
+test('line-status polls join a batch until a read has an effect', () => {
+    const source = `
+        mov ax,0
+        mov ds,ax
+        mov dx,03fbh
+        mov al,3
+        out dx,al
+        mov dx,03fdh
+        mov cx,40
+    empty:
+        in al,dx
+        mov [0600h],al
+        dec cx
+        jnz empty
+    wait:
+        in al,dx
+        test al,1
+        jz wait
+        out 80h,al
+        in al,dx
+        out 80h,al
+        mov dx,03f8h
+        in al,dx
+        out 80h,al
+        out dx,al
+        mov dx,03fdh
+        in al,dx
+        out 80h,al
+        cli
+        hlt
+    `;
+    let ended = 0;
+    for (const stepped of ['compiled', 'reference']) for (const budgets of [[4], [5, 7, 13], [22, 35, 90], [1000]]) {
+        const sent = new Set();
+        const {state, checkpoints, polls} = compare({com1: true, pic: true, pit: true, rom: program(source)}, {
+            limit: 9000, budgets, stepped,
+            // The second byte overruns the single holding register.
+            before: board => {
+                if (board.snapshot().phases < 3500 || sent.has(board)) return;
+                assert.equal(board.serialIn(0x41), true);
+                board.serialIn(0x42);
+                sent.add(board);
+            }
+        });
+        assert.equal(state.cpu.status, 'halted');
+        assert.equal(state.postWrites, 4);
+        assert.equal(state.postByte, 0x60);
+        if (stepped === 'compiled') assert.ok(checkpoints > 0);
+        ended += polls;
+    }
+    // Batches which end on a poll leave the port's data drivers to release.
+    assert.ok(ended > 10, `${ended} polls`);
 });
 
 test('reads see bytes stored behind an unchanged address, in every bank and on the text page', () => {
