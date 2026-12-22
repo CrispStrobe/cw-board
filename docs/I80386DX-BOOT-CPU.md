@@ -2190,6 +2190,36 @@ was 7.65 s on `78c6724c` and 6.49 s with the packed DMA and
 decoder changes. Each pair produced identical reports after excluding
 timing, including 1,319 floppy DMA bytes.
 
+The compiled solver keeps its dirty-net, evaluator and publication
+queues in fixed arrays. The masked memory settlement samples every
+pending bank before it commits any of them, so the registered packed
+models commit in place without a copied preview state. A replaced
+model or preview keeps the staged path, and a fault in any bank still
+leaves its peers unwritten. Sampled allocation on the stock floppy fell
+from 814 to 295 bytes per phase.
+
+Interleaved runs compared `710be2b5` with `09934a854` on a shared
+four-CPU Xeon host, using the PGA board with 640 KiB of SRAM and the
+JavaScript devices. The table gives median host CPU time and the median
+saving within a pair.
+
+| Workload | Phases | Pairs | Before | After | Saving |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Stock floppy from reset | 1,500,000 | 2 | 8.23 s | 6.33 s | 23.1% |
+| Stock floppy after phase 5,000,001 | 3,000,000 | 3 | 7.88 s | 6.45 s | 16.5% |
+| Shell-only floppy, reset to `A:\>` | 73,020,416 | 1 | 229.8 s | 181.0 s | 21.2% |
+| `VER` | 548,864 | 3 | 3.18 s | 2.82 s | 9.9% |
+| `DIR /B` | 1,143,808 | 5 | 5.09 s | 4.53 s | 13.4% |
+| `COPY FDCONFIG.SYS NUL` | 1,890,304 | 3 | 7.84 s | 6.31 s | 21.8% |
+
+The commands ran from the shell-only prompt checkpoint, each in a new
+process. Restoring that checkpoint took about 0.4 s of CPU on both
+revisions and is excluded. The candidate used less CPU in every pair.
+Snapshots, serial output, SRAM bytes and write counts, and the floppy
+image matched, and both cold boots saved identical prompt checkpoints.
+The stock floppy was not run to its prompt on this host.
+[December 22 receipt](receipts/2026-12-22-wired-scheduler-allocation.json)
+
 Larger batches can run until the next
 observable READY#, interrupt, DMA, or debugger boundary. The
 functional PC route can retain CPU, RAM, and devices in a single

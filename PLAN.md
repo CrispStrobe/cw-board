@@ -21,10 +21,19 @@ after DMA register writes and resets. Start with
 [`compiled-digital-circuit.js`](src/experimental/compiled-digital-circuit.js)
 and [`latched-memory-components.js`](src/experimental/latched-memory-components.js).
 Relevant commits include `4543bd03e`, `ed73a196d` and `48aceb8dc`.
+The solver queues now use fixed storage (`b179fc0b5`) and sampled memory
+banks commit in place (`09934a854`).
 
-**Next.** Profile a bounded window of the stock FreeDOS cold boot and a
-checkpoint replay of `DIR /B`. Take one measured hotspot in settlement,
-device sampling or transfer completion. Preserve the existing generic path
+**Evidence.** Interleaved full-board pairs against `710be2b5` showed median
+CPU savings of 16.5% in a stock startup window, 13.4% for `DIR /B` and 21.8%
+for `COPY`, with matching wired state. See the
+[December 22 receipt](docs/receipts/2026-12-22-wired-scheduler-allocation.json).
+
+**Next.** Time the stock boot to its prompt when the host has capacity. In the
+latest `DIR /B` profile `stepPhase` held 11% of self time, memory settlement
+8% and passive settlement 6%. The largest remaining allocation sites are
+`stepPhase` and the signal readers that the PGA package creates in
+`beginPhase` and `endPhase`. Take one of these at a time. Preserve the existing generic path
 when wires gain a consumer, change driver, float or contend. Add a regression
 with edited wiring and compare the candidate against the reference solver.
 The lane is done when interleaved full-board runs confirm a repeatable CPU-time
