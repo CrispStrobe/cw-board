@@ -41,7 +41,11 @@ export class CompiledDigitalCircuit {
     #drivers; #previousDrivers; #driverEpoch; #publishEpoch=1;
     #netCounts; #scanNet;
     #netCodes; #publishedCodes;
-    #dirty=[]; #pendingEvaluators=[]; #snapshotDirty=[];
+    // Pending bits admit each net or evaluator once, so fixed queues cannot
+    // overflow. Clearing an array would drop its storage on every settle.
+    #dirty; #dirtyCount=0;
+    #pendingEvaluators; #pendingEvaluatorCount=0;
+    #snapshotDirty; #snapshotDirtyCount=0;
     #netPending; #dirtyEvaluatorInput=0;
     #evaluators; #netEvaluators; #scheduled; #watchers;
     #sharedWatchers=new Map(); #watchRevision=0;
@@ -64,6 +68,8 @@ export class CompiledDigitalCircuit {
         this.#drivers=new Uint8Array(this.#driverNames.length);this.#drivers.fill(UNDRIVEN);
         this.#netCounts=new Uint32Array(this.#roots.length);
         this.#netPending=new Uint8Array(this.#roots.length);
+        this.#dirty=new Uint32Array(this.#roots.length);
+        this.#snapshotDirty=new Uint32Array(this.#roots.length);
         this.#driverEpoch=new Uint32Array(this.#driverNames.length);
         this.#previousDrivers=new Uint8Array(this.#driverNames.length);
         for(let d=0;d<this.#driverNames.length;d++) {
@@ -133,6 +139,7 @@ export class CompiledDigitalCircuit {
         this.#netEvaluators=this.#roots.map(()=>[]);
         this.#watchers=new Array(this.#roots.length);
         this.#scheduled=new Uint8Array(this.#evaluators.length);
+        this.#pendingEvaluators=new Uint32Array(this.#evaluators.length);
         for(let i=0;i<this.#evaluators.length;i++)for(const net of this.#evaluators[i].roots) {
             this.#netEvaluators[net].push(i);
             this.#netPending[net]|=EVALUATOR_INPUT;
@@ -161,7 +168,7 @@ export class CompiledDigitalCircuit {
             const pending=this.#netPending[net];
             if(!(pending&RESOLVE_PENDING)) {
                 this.#netPending[net]=pending|RESOLVE_PENDING;
-                this.#dirty.push(net);
+                this.#dirty[this.#dirtyCount++]=net;
                 this.#dirtyEvaluatorInput|=pending&EVALUATOR_INPUT;
             }
         }
@@ -171,7 +178,7 @@ export class CompiledDigitalCircuit {
         // Subsequent phases remain scheduled by the declared input nets.
         if(!entry.scopedInputs||this.#scheduled[entry.index])return;
         this.#scheduled[entry.index]=1;
-        this.#pendingEvaluators.push(entry.index);
+        this.#pendingEvaluators[this.#pendingEvaluatorCount++]=entry.index;
     }
     #drive(part,bindings,values) {
         const wordEvaluator=this.#wordEvaluators.get(part);
@@ -249,7 +256,9 @@ export class CompiledDigitalCircuit {
         return unknown?2:low?0:high?1:3;
     }
     #resolveDirty() {
-        for(const n of this.#dirty) {
+        const dirty=this.#dirty,count=this.#dirtyCount;
+        for(let i=0;i<count;i++) {
+            const n=dirty[i];
             const code=this.#resolveCode(n);
             const pending=this.#netPending[n];
             // Evaluators see the logic level. Watchers also see changes in
@@ -258,14 +267,14 @@ export class CompiledDigitalCircuit {
                 for(const evaluator of this.#netEvaluators[n]) {
                     if(this.#scheduled[evaluator])continue;
                     this.#scheduled[evaluator]=1;
-                    this.#pendingEvaluators.push(evaluator);
+                    this.#pendingEvaluators[this.#pendingEvaluatorCount++]=evaluator;
                 }
             }
             this.#netCodes[n]=code;
-            if(!(pending&PUBLISH_PENDING))this.#snapshotDirty.push(n);
+            if(!(pending&PUBLISH_PENDING))this.#snapshotDirty[this.#snapshotDirtyCount++]=n;
             this.#netPending[n]=(pending&EVALUATOR_INPUT)|PUBLISH_PENDING;
         }
-        this.#dirty.length=0;
+        this.#dirtyCount=0;
         this.#dirtyEvaluatorInput=0;
     }
     #state(n,published) {
@@ -308,49 +317,53 @@ export class CompiledDigitalCircuit {
     }
     #publish() {
         const revision=++this.#watchRevision;
-        for(const n of this.#snapshotDirty) {
+        const dirty=this.#snapshotDirty,count=this.#snapshotDirtyCount;
+        for(let i=0;i<count;i++) {
+            const n=dirty[i];
             this.#publishNet(n,this.#netCodes[n],revision);
             this.#netPending[n]&=~PUBLISH_PENDING;
         }
         this.#commitDrivers();
-        this.#snapshotDirty.length=0;
+        this.#snapshotDirtyCount=0;
     }
     #settlePassive() {
         // With no evaluator to run, the current driver levels are already
         // final. Resolve and publish each changed wire in the same pass.
         const revision=++this.#watchRevision;
-        for(const n of this.#dirty) {
+        const dirty=this.#dirty,count=this.#dirtyCount;
+        for(let i=0;i<count;i++) {
+            const n=dirty[i];
             const code=this.#resolveCode(n);
             this.#netCodes[n]=code;
             this.#netPending[n]=0;
             this.#publishNet(n,code,revision);
         }
-        this.#dirty.length=0;
+        this.#dirtyCount=0;
         this.#commitDrivers();
     }
     settle() {
         if(this.resolve!==CompiledDigitalCircuit.prototype.resolve)throw new CircuitFault('UNSUPPORTED_COMPILED_OVERRIDE','select reference backend for custom resolution');
-        if(!this.#dirty.length&&!this.#pendingEvaluators.length&&!this.#snapshotDirty.length)return 0;
+        if(!this.#dirtyCount&&!this.#pendingEvaluatorCount&&!this.#snapshotDirtyCount)return 0;
         for(let delta=0;delta<this.maxDeltas;delta++) {
-            if(!this.#dirtyEvaluatorInput&&!this.#pendingEvaluators.length&&!this.#snapshotDirty.length) {
+            if(!this.#dirtyEvaluatorInput&&!this.#pendingEvaluatorCount&&!this.#snapshotDirtyCount) {
                 this.#settlePassive();
                 return delta;
             }
             this.#resolveDirty();
             // Some drives change only wires sampled by the board. Publish
             // those without allocating an evaluator batch.
-            if(!this.#pendingEvaluators.length) {
+            if(!this.#pendingEvaluatorCount) {
                 this.#publish();
                 return delta;
             }
             // A single word evaluator has distinct output drivers. It can
             // validate and apply directly without staging a second batch.
-            if(this.#pendingEvaluators.length===1) {
+            if(this.#pendingEvaluatorCount===1) {
                 const index=this.#pendingEvaluators[0];
                 const entry=this.#evaluators[index];
                 const {evaluate,outputDrivers,outputLimit}=entry;
                 if(outputDrivers) {
-                    this.#pendingEvaluators.length=0;
+                    this.#pendingEvaluatorCount=0;
                     this.#scheduled[index]=0;
                     const word=evaluate();
                     if(!Number.isInteger(word)||word<0||word>=outputLimit)
@@ -378,11 +391,12 @@ export class CompiledDigitalCircuit {
                     return delta;
                 }
             }
-            const staged=[],before=new Map(),scheduled=this.#pendingEvaluators;
-            this.#pendingEvaluators=[];
+            const staged=[],before=new Map();
+            const scheduled=this.#pendingEvaluators.slice(0,this.#pendingEvaluatorCount);
+            this.#pendingEvaluatorCount=0;
             // Resolving changed nets already deduplicates their evaluators.
             // Keep original part order so evaluation and fault order agree.
-            if(scheduled.length>1)scheduled.sort((a,b)=>a-b);
+            if(scheduled.length>1)scheduled.sort();
             // Clear before invoking user evaluators, including throwing ones.
             for(const i of scheduled)this.#scheduled[i]=0;
             for(const i of scheduled) {
