@@ -4,7 +4,7 @@ import { createCdp1802Adapter } from './cdp1802-adapter.js';
 import { createClassicCpuDebugTarget } from './classic-cpu-debug.js';
 
 export function createCdp1802DebugTarget(adapterOrOptions = {}, options = {}) {
-    const adapter = typeof adapterOrOptions?.machine?.step === 'function'
+    const adapter = typeof adapterOrOptions?.loadRom === 'function'
         ? adapterOrOptions
         : createCdp1802Adapter(adapterOrOptions);
     const machine = adapter.machine;

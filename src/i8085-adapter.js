@@ -39,6 +39,7 @@ export function createI8085Adapter(options = {}) {
     const adapter = createClassicCpuAdapter({
         machine,
         clockHz,
+        romBase: options.romAt ?? 0,
         loadRom(bytes, at = 0) {
             machine.mem.set(bytes, at & 0xffff);
             machine.reset();
@@ -46,7 +47,6 @@ export function createI8085Adapter(options = {}) {
         reset() {
             machine.reset();
         },
-        sendSerial() { return false; },
     });
 
     const attachBoard = adapter.attachBoard.bind(adapter);
@@ -65,7 +65,7 @@ export function createI8085Adapter(options = {}) {
         inId = null;
     };
 
-    if (options.rom) adapter.loadRom(options.rom, options.romAt ?? 0);
+    if (options.rom) adapter.loadRom(options.rom);
     return adapter;
 }
 

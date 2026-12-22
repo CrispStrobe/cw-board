@@ -11,9 +11,10 @@ import { registerHD44780 } from '../src/devices/hd44780.js';
 import { registerServo } from '../src/devices/servo.js';
 import { registerRelay } from '../src/devices/relay.js';
 import { registerDisplayDevices } from '../src/devices/display.js';
+import { registerRtcDisplay } from '../src/devices/rtc-display.js';
 import { unregisterDevice } from '../src/devices.js';
 
-const KINDS = ['ssd1306', 'hd44780', 'char_lcd', 'servo', 'relay', 'neopixel', 'bargraph'];
+const KINDS = ['ssd1306', 'hd44780', 'char_lcd', 'servo', 'relay', 'neopixel', 'bargraph', 'max7219', 'ds3231'];
 
 function setup() {
   registerSSD1306();
@@ -21,6 +22,7 @@ function setup() {
   registerServo();
   registerRelay();
   registerDisplayDevices();
+  registerRtcDisplay();
 }
 function teardown() {
   for (const k of KINDS) { try { unregisterDevice(k); } catch {} }
@@ -125,6 +127,47 @@ describe('setDeviceControl: actuators', () => {
       'index beyond the strip is refused, not wrapped');
     assert.equal(board.setDeviceControl('D1', 'clearNeopixels', 1), true);
     assert.equal(board.getDeviceState('D1').pixels[2], 0);
+  });
+});
+
+describe('setDeviceControl: max7219 image', () => {
+  beforeEach(setup);
+  afterEach(teardown);
+
+  const MAX = ['vcc', 'gnd', 'din', 'clk', 'cs', 'dout'];
+  // The devices extension's default heart, row-major, one digit per LED.
+  const HEART = '03300330' + '33333333' + '33333333' + '33333333' +
+    '03333330' + '00333300' + '00033000' + '00000000';
+
+  it('show image writes rows as the registers a sketch would, and turns the display on', () => {
+    const board = bench('max7219', MAX);
+    assert.equal(board.getDeviceState('D1').shutdown, true, 'power-on state: shut down');
+    assert.equal(board.setDeviceControl('D1', 'image', HEART), true);
+    const ds = board.getDeviceState('D1');
+    // Row 0 "03300330": columns 1, 2, 5, 6 lit; bit c is column c.
+    assert.equal(ds.digits[0], 0b01100110);
+    assert.equal(ds.digits[1], 0xff);
+    assert.equal(ds.digits[4], 0b01111110);
+    assert.equal(ds.digits[6], 0b00011000);
+    assert.equal(ds.digits[7], 0);
+    assert.equal(ds.shutdown, false);
+    assert.equal(ds.displayTest, false);
+    assert.equal(ds.decodeMode, 0);
+    assert.equal(ds.scanLimit, 7);
+    assert.equal(ds.intensity, 5, 'brightest digit 3 of 9 -> intensity 5 of 15');
+  });
+
+  it('a blank image clears every row; a malformed one is refused and changes nothing', () => {
+    const board = bench('max7219', MAX);
+    board.setDeviceControl('D1', 'image', HEART);
+    assert.equal(board.setDeviceControl('D1', 'image', '0'.repeat(64)), true);
+    assert.deepEqual([...board.getDeviceState('D1').digits], new Array(8).fill(0));
+    board.setDeviceControl('D1', 'image', HEART);
+    for (const bad of ['', '1'.repeat(63), 'x'.repeat(64), '1'.repeat(65)]) {
+      assert.equal(board.setDeviceControl('D1', 'image', bad), false, `refused: ${JSON.stringify(bad)}`);
+    }
+    assert.equal(board.getDeviceState('D1').digits[1], 0xff, 'the last good image stays');
+    assert.equal(board.setDeviceControl('D1', 'print', 'HI'), false, 'other verbs are refused');
   });
 });
 
