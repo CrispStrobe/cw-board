@@ -1526,6 +1526,7 @@ export function createI80386DXMemoryBoard({
                 if (intaBeat === 2) wiredVector = null;
                 intaBeat = null;
                 busPhase = 0;
+                if (completed.kind === 'memory-write') directMemory?.noteWrite(completed.address, completed.width);
             }
             if (deviceAccess) {
                 const {register, device: {core, peek, preview}} = deviceAccess;
@@ -1604,10 +1605,15 @@ export function createI80386DXMemoryBoard({
             for (let shift = 8; shift < width * 8; shift += 8) value |= data[++lane][offset] << shift;
             return value >>> 0;
         };
-        // A direct write gives its 16-byte line a new stamp. Every bank counts its
-        // writes, so any other write shows, and the next batch renews them all.
+        // A write gives its 16-byte line a new stamp. Every bank counts its writes,
+        // so one from outside the board shows, and the next batch renews them all.
         const stamps = new Int32Array(STAMP_LINES);
         let stamp = 0, knownWrites = -1;
+        const stampWrite = address => {
+            stamps[stampOf(address)] = ++stamp;
+            // An instruction may start in the line before.
+            stamps[stampOf(address - 8)] = stamp;
+        };
         return {
             ramBytes: sramBytes,
             decoded: createDecodedInstructions(),
@@ -1641,6 +1647,11 @@ export function createI80386DXMemoryBoard({
                 }
                 if (replaced || writes !== knownWrites) stamps.fill(++stamp);
                 knownWrites = writes;
+            },
+            // The nets have carried this write to the banks.
+            noteWrite(address, width) {
+                stampWrite(address);
+                knownWrites += width;
             },
             get available() { return models.every(chip => chip.usesRegisteredModel); },
             read(address, width) {
@@ -1714,9 +1725,7 @@ export function createI80386DXMemoryBoard({
                 if (address < sramBytes) {
                     lane = ramLane(address);
                     offset = (address & (SRAM_BANK_BYTES - 1)) >>> 2;
-                    stamps[stampOf(address)] = ++stamp;
-                    // An instruction may start in the line before.
-                    stamps[stampOf(address - 8)] = stamp;
+                    stampWrite(address);
                 } else if (isText(address)) {
                     bank = text;
                     data = textCells;
