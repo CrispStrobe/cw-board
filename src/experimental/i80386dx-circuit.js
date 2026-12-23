@@ -12,6 +12,7 @@ const FIXTURE_KIND = 'i80386dx_fixture';
 const RAM_KIND = '62256';
 const ROM_KIND = '28c256';
 const BREADBOARD_KIND = 'breadboard';
+const SUPPLY_KINDS = new Set(['vcc', 'gnd']);
 const COLUMNS = {full: 63, half: 30, mini: 17};
 const CHIP_DATA = bitPins('d', 8);
 
@@ -126,7 +127,11 @@ function assignRoles({parts, netOf}) {
     for (const part of parts) {
         const {id, kind, params} = part;
         if (kind === CPU_KIND) assign(part, 'cpu');
-        else if (![FIXTURE_KIND, RAM_KIND, ROM_KIND].includes(kind)) {
+        else if (SUPPLY_KINDS.has(kind)) {
+            // A supply symbol is one more pin of the supply on the inputs part.
+            if (kind === 'vcc' && (params?.volts ?? 5) !== 5) refuse('DRAWN_PART', `"${id}" is not a 5 V supply`);
+            ids.set(id, 'inputs');
+        } else if (![FIXTURE_KIND, RAM_KIND, ROM_KIND].includes(kind)) {
             refuse('DRAWN_PART', `the 386DX board has no model for "${id}" (${kind})`);
         } else if (params?.role !== undefined && !isRole(kind, params.role)) {
             refuse('DRAWN_PART', `"${id}" cannot have the role "${params.role}"`);
@@ -195,6 +200,7 @@ export function createI80386DXCircuitBoard(document, options = {}) {
     const drawing = drawnNets(document);
     const {ids, roles} = assignRoles(drawing);
     const derived = boardOptions(drawing, roles);
+    const supplies = new Map(drawing.parts.filter(({kind}) => SUPPLY_KINDS.has(kind)).map(({id, kind}) => [id, kind]));
 
     function drawnWires(_stock, manifest) {
         const terminals = new Map(manifest.map(({id, terminals: names}) =>
@@ -207,8 +213,9 @@ export function createI80386DXCircuitBoard(document, options = {}) {
         }
         return drawing.nets.flatMap(net => {
             const ends = net.map(({part, terminal}) => {
-                const role = ids.get(part);
-                return [role, terminals.get(role).get(terminal) ?? refuse('DRAWN_WIRE', `"${part}" has no pin "${terminal}" to wire`)];
+                const role = ids.get(part), kind = supplies.get(part);
+                const pin = kind && kind !== terminal ? undefined : terminals.get(role).get(terminal);
+                return [role, pin ?? refuse('DRAWN_WIRE', `"${part}" has no pin "${terminal}" to wire`)];
             });
             return ends.slice(1).map(([to, toTerminal], index) =>
                 ({from: ends[index][0], fromTerminal: ends[index][1], to, toTerminal}));

@@ -35,6 +35,9 @@ import {I80386DXPGA, I80386DX_PGA132, I80386DX_PGA_IDLE_INPUTS, i80386DXPackageP
 import {joinNets, recoverMemoryMap} from './i80386dx-wiring.js';
 import {createMaskedBusMemorySettlement, DigitalBusMemoryAdapter, settleBusMemories} from './latched-memory-components.js';
 
+// Hosts look optional features up on this module.
+export {createI80386DXCircuitBoard} from './i80386dx-circuit.js';
+
 const ADDRESS = bitPins('a', 32).slice(2);
 const CHIP_ADDRESS = bitPins('a', 14);
 const DATA = bitPins('d', 32);

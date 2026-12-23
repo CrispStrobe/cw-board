@@ -18,6 +18,9 @@ checkpoint, `floppyBIOS` and the solver. The compiled solver is the default.
 `options` returns the hardware derived from the parts. `ids` maps each drawn
 part to its part of the board model, which is the name `inspectMemory` takes.
 
+The memory-board module exports the builder as well. Hosts look it up there, so
+they keep working with an engine which does not have it.
+
 ## What the document holds
 
 | Part | `kind` | How it is recognised |
@@ -26,6 +29,7 @@ part to its part of the board model, which is the name `inspectMemory` takes.
 | SRAM | `62256` | `params.role`, an id such as `ram0`, or the decoder select line it is wired to |
 | ROM | `28c256` | `params.role`, an id such as `rom0`, or the CPU byte lane it is wired to |
 | Everything else | `i80386dx_fixture` | `params.role`, its id, or a pin which only that part has |
+| Supply symbol | `vcc`, `gnd` | Joined to the supply of the inputs part. `params.volts` must be 5. |
 | Breadboard | `breadboard` | `params.size` is `full`, `half` or `mini`, and `params.splitRails` cuts the rails in the middle |
 
 The fixtures are the decoder, bus controller, inputs, POST latch, UART,

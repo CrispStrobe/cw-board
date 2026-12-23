@@ -6,6 +6,7 @@ import {
     createI80386DXCOM1EchoROM, createI80386DXFloppyDemoImage, createI80386DXFloppyROM, createI80386DXMemoryBoard,
     createI80386DXTimerInterruptROM, createI80386DXTimerPollROM
 } from '../src/experimental/i80386dx-memory-board.js';
+import * as memoryBoard from '../src/experimental/i80386dx-memory-board.js';
 import {draw386Board} from './helpers/draw-i80386dx.mjs';
 import {createProtectedModeROM, PROTECTED} from './helpers/i80386dx-protected-rom.mjs';
 
@@ -246,6 +247,42 @@ test('derived nets of the editor are accepted in place of the wires', () => {
     const again = createI80386DXCircuitBoard({parts, nets}).board;
     again.stepPhase({reset: true});
     assert.deepEqual(trace(again), trace(stockBoard({})));
+});
+
+test('hosts find the builder on the memory-board module', () => {
+    assert.equal(memoryBoard.createI80386DXCircuitBoard, createI80386DXCircuitBoard);
+});
+
+test('the supply symbols of the editor feed the chips they are wired to', () => {
+    const {document, names} = draw386Board({}, {seed: 4});
+    const {board, ids} = createI80386DXCircuitBoard(document);
+    const drawnName = Object.fromEntries(Object.entries(ids).map(([name, id]) => [id, name]));
+    const supply = volts => {
+        const parts = document.parts.filter(({kind}) => kind !== 'breadboard').map(({seat, ...part}) => part);
+        parts.push({id: 'V1', kind: 'vcc', params: {volts}}, {id: 'G1', kind: 'gnd', params: {}});
+        // Every wire from the inputs' supply pins now starts at a symbol.
+        const symbol = {vcc: 'V1', gnd: 'G1'};
+        const wires = board.describeTopology().wires.map((wire, index) => {
+            const end = (part, terminal) => [part === 'inputs' && symbol[terminal] || drawnName[part], terminal];
+            const [from, fromTerminal] = end(wire.from, wire.fromTerminal), [to, toTerminal] = end(wire.to, wire.toTerminal);
+            return {id: `w${index}`, from, fromTerminal, to, toTerminal};
+        });
+        return {parts, wires};
+    };
+    const drawing = supply(5);
+    assert.ok(drawing.wires.some(({from, to}) => from === 'V1' || to === 'V1'));
+    assert.ok(drawing.wires.some(({from, to}) => from === 'G1' || to === 'G1'));
+    const run = drawn => {
+        const again = createI80386DXCircuitBoard(drawn).board;
+        again.stepPhase({reset: true});
+        return trace(again);
+    };
+    assert.deepEqual(run(drawing), trace(stockBoard({})));
+    assert.throws(() => run({...drawing, wires: drawing.wires.filter(({from, to}) =>
+        ![from, to].includes('V1') || ![from, to].includes(names.get('cpu')))}), /FLOATING|UNPOWERED|power/i);
+    assert.throws(() => run(supply(3.3)), /"V1" is not a 5 V supply/);
+    assert.throws(() => run({...drawing, wires: [...drawing.wires,
+        {id: 'bad', from: 'V1', fromTerminal: 'gnd', to: 'G1', toTerminal: 'gnd'}]}), /"V1" has no pin "gnd"/);
 });
 
 test('a drawing which is no board is refused with the reason', () => {
