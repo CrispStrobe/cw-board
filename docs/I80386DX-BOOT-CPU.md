@@ -10,12 +10,12 @@ sends the reloaded low byte to POST. The instruction core has no backing
 memory buffer to fall back to.
 
 The opt-in [adapter](../src/experimental/i80386dx-boot-cpu.js) submits
-one code byte at a time to the phase bus. It admits the real-mode forms
+one code byte at a time to the phase bus. It runs the
+[full instruction set](#full-instruction-set). It plans the common real-mode
+forms itself, which began with
 `JMP FAR ptr16:16`, `CLI`, immediate MOV into AL/AX/EAX or DX, `MOV DS, AX` or `MOV ES, AX`,
 direct `MOV` between AL/AX/EAX and a 16-bit memory offset, byte IN and OUT with an
 immediate or DX port, `TEST AL, imm8`, `CMP AX, imm16`, short `JZ`, `JNZ` and `JMP`, and `HLT`.
-The operand-size prefix is admitted only on the listed EAX moves.
-An SS override selects the stack segment for an admitted memory operand.
 The phase caller settles the circuit between `beginPhase(read)` and
 `endPhase(read)`, following the bus contract.
 
@@ -92,7 +92,8 @@ Each of the 20 VCC and 21 VSS pins must resolve to its correct logic
 level. The memory-board circuit refuses wires on NC positions and the
 package requires a driven CLK2. The optional bus-hold lesson enables
 HOLD and HLDA. LOCK# is asserted during the interrupt-acknowledge pair.
-Address pipelining and coprocessor requests are refused on this subset.
+[Address pipelining](I80386DX-BUS.md#address-pipelining) is optional.
+Coprocessor requests are refused.
 The CPU accepts maskable interrupts only with the optional wired PIC
 interrupt path.
 The caller still defines the simulated phase boundaries. A connected
@@ -101,10 +102,38 @@ the Circuit Editor palette and graphics remain separate milestones.
 
 This profile uses fixed-width 32-bit memory banks, an ideal address
 decoder, and instruction-boundary CPU inspection. HLT stops instruction
-execution without emitting a physical HALT cycle. The boot instruction
-subset remains the limit for both package options.
+execution without emitting a physical HALT cycle.
+
+### Full instruction set
+
+Instructions outside the planned forms run on the shared 386 core through
+[`i80386dx-general-path.js`](../src/experimental/i80386dx-general-path.js).
+The core stops at each read which has not arrived, the cycle runs on the pins,
+and the instruction starts again with the completed cycles replayed. Every
+cycle therefore happens once and in order. This covers 32-bit code, protected
+mode, paging, virtual-8086 mode, task switches, string repeats, locked
+read-modify-write cycles, and exceptions through the guest's own vectors.
+Sections below which name an instruction "outside the wired subset" record
+where a boot stopped at the time.
+
+Paging, protected and 32-bit code do not run in direct batches. A test program
+with paging, ring 3 code and timer interrupts ran about 60,000 instructions a
+second, against several million for planned real-mode loops.
+
+Some details are approximate:
+
+- Updates of a descriptor's accessed bit and a TSS's busy bit do not assert LOCK#.
+- Code reads ahead of an instruction which faults may be repeated.
+- Such a read may set the accessed bit of the next code page.
+
+There is no 387. These raise an error on the host instead of running: enabled
+hardware breakpoints, DR7.GD, `MOV` to or from DR4 and DR5, the TR6 and TR7
+test registers, the TSS debug trap bit, opcode `F1`, and some exception
+deliveries into conforming code segments.
 
 ### Circuit document handoff
+
+[A drawn circuit](I80386DX-CIRCUIT.md) with breadboards builds this board.
 
 The memory-board factory exposes `describeTopology()` with the part IDs,
 wireable terminals, and wires actually installed in the solver. In PGA mode
@@ -218,8 +247,8 @@ handler writes a RAM marker, sends EOI and returns. The interrupted
 program reads the marker, reports POST `0x86` and halts with SP restored.
 This path covers maskable interrupts with a 16-bit real-mode stack and an
 aligned IVT. Each saved word must fit within SS, and the entry frame
-must fit contiguously within SS. Protected-mode vectors remain a
-separate milestone.
+must fit contiguously within SS. Protected-mode vectors take the
+[general path](#full-instruction-set).
 
 ## Optional wired COM1 interrupt lesson
 

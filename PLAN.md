@@ -5,7 +5,8 @@
 These lanes implement ENG-22 in the [breadboard roadmap](docs/BREADBOARD-ROADMAP.md).
 The populated PGA132 board boots FreeDOS through the wired ROM, SRAM, COM1,
 PIT, PIC, DMA and floppy. Keep the physical signals, device ordering and faults
-observable. The [boot guide](docs/I80386DX-BOOT-CPU.md) describes the board,
+observable. [Drawn circuits](docs/I80386DX-CIRCUIT.md) with breadboards build the
+same board, and the full 386 instruction set runs on it. The [boot guide](docs/I80386DX-BOOT-CPU.md) describes the board,
 the benchmark commands and the existing results.
 
 ### W386-P1 · Compiled board scheduling · Continue first
@@ -77,7 +78,13 @@ board with the same nets in any order, permuted memory lines, traded memory
 chips or a moved PIC request keeps the full speed. See
 [authored wiring](docs/I80386DX-BOOT-CPU.md#authored-wiring-on-the-direct-path).
 
-**Next.** Whole instructions now take most of a stock boot's CPU time. The
+The full instruction set, address pipelining and drawn circuits left both cold
+boots within noise, with the same phases. See the
+[circuit receipt](docs/receipts/2026-12-23-wired-circuit-board.json).
+
+**Next.** Protected and 32-bit code runs at about 60,000 instructions a second,
+far below planned real-mode code. Profile it first; planning its common forms is
+the obvious candidate. For real mode, whole instructions now take most of a stock boot's CPU time. The
 phases which still settle the nets one at a time, about 81,000 of 388 million,
 take roughly a twentieth. They are mainly the last command byte, the last byte
 of each sector and interrupts that wake a halted CPU. Code generated
@@ -157,7 +164,7 @@ Use the [engine tasks and definitions of done](docs/BREADBOARD-ROADMAP.md).
 Start with ENG-06 and ENG-07 for stack and subroutine calls, ENG-11 for
 W65C02 audio and video, and ENG-12 for Z80 text. Each fixture needs a
 positive trace and a wiring error that the engine can distinguish.
-ENG-22 continues the wired 386DX separately. Take a task when starting
+The wired 386DX continues separately, see above. Take a task when starting
 implementation. The roadmap itself reserves no code.
 
 **NRF24-RECONCILE** *(DONE 2026-12-19, #919)*
@@ -307,7 +314,7 @@ master, in ONE landing PR, so cw-circuit-ui can repin and land their UI
 halves: `integrate/wired-386dx-irq-pico2` (386DX timer interrupt),
 `feat/uno-kit-nrf24-dynamic` (MFRC522, QMI8658C, DS1307, water probe, nRF24
 dynamic payloads) and `feat/orange-servo-model` (continuous servo).
-Coordinated with #918 (package rename). ENG-22 itself stays unclaimed.
+Coordinated with #918 (package rename). ENG-22 is done.
 
 ## NES and Amiga native compilation — 14 December 2026
 

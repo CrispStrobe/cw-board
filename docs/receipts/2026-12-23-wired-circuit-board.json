@@ -1,0 +1,117 @@
+{
+  "date": "2026-12-23",
+  "revisions": {
+    "baseline": "2d8a4f45",
+    "fullInstructionSet": "8746792e",
+    "pipelining": "c66b8ea6",
+    "circuit": "1c8cf2c4ed10c870eb7c13aa922a8109e36aa4b3"
+  },
+  "host": {
+    "cpus": 4,
+    "note": "Shared server, load average 11 to 29. One run at a time. Host CPU time only; order reversed each round in the regression sessions, not in the drawn board one."
+  },
+  "fixtures": {
+    "stockImageSha256": "552f7cbb0625960c050a3e682a4d2121cc2ffdfa9dc9d592ccd49edf179333dc",
+    "shellImageSha256": "3af1d6dfa9e8e3bc1fc37246fe09dbace71f25e6f79614580b5560ca552a3230"
+  },
+  "drawnBoard": {
+    "workload": "cold shell to A:\\>, 640 KiB, all chips unnamed on breadboards, sampled every 262144 phases",
+    "phases": 73138177,
+    "cpuMs": {
+      "stock": [
+        2556,
+        2566,
+        2544
+      ],
+      "drawn": [
+        2496,
+        2484,
+        2500
+      ]
+    }
+  },
+  "regression": {
+    "note": "Whole branch step, 2d8a4f45 against the circuit revision. No difference beyond noise.",
+    "coldStock": {
+      "phases": 388004865,
+      "cpuMs": {
+        "2d8a4f45": [
+          9849,
+          10959,
+          10050,
+          10064,
+          10033,
+          10180
+        ],
+        "circuit": [
+          9715,
+          10349,
+          10773,
+          10442,
+          9753,
+          10759
+        ]
+      },
+      "pairedSavingPercent": {
+        "median": -1.2,
+        "range": [
+          -7.2,
+          5.6
+        ],
+        "faster": "3/6"
+      }
+    },
+    "coldShell": {
+      "phases": 73020417,
+      "cpuMs": {
+        "2d8a4f45": [
+          2947,
+          2677,
+          2926,
+          2759,
+          3029,
+          2430
+        ],
+        "circuit": [
+          2603,
+          2814,
+          2647,
+          2931,
+          2656,
+          2461
+        ]
+      },
+      "pairedSavingPercent": {
+        "median": 4.1,
+        "range": [
+          -6.2,
+          12.3
+        ],
+        "faster": "3/6"
+      }
+    }
+  },
+  "protectedMode": {
+    "workload": "test/helpers/i80386dx-protected-rom.mjs with a longer timer wait, one process",
+    "plain": {
+      "instructions": 264500,
+      "phases": 4510206,
+      "cpuMs": [
+        4365,
+        4531
+      ]
+    },
+    "pipelined": {
+      "instructions": 15814,
+      "phases": 404692,
+      "cpuMs": 4563,
+      "note": "Runs on the nets. The timer count was shorter."
+    }
+  },
+  "tests": {
+    "board": "test/i80386dx-*.test.mjs and test/eng-22-386dx-board.test.mjs: 1029 passed, 0 failed, 26 skipped",
+    "drawnFreeDOS": "passed separately with the shell image",
+    "wasm": "test/i80386dx-native-*.test.mjs and i80386dx-com1-cli with a local kernel build (clang 18.1.3, sha256 f1abbc0c4bc192c4628ede5632cda1f9a63543e40625b90a3ca3efcda9dccb31): 29 passed, 0 skipped",
+    "core": "test/i80386-*.test.mjs and i80386dx-rehearsal at 8746792e: 2362 passed, 11 failed, 6 skipped. Three files need the avr8js package, which is not installed here. Six source-build fixtures also fail at 2d8a4f45. The other two share a process-timeout test which passes or fails from run to run on this busy host; both passed when run alone."
+  }
+}

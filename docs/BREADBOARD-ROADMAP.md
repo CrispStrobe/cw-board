@@ -269,13 +269,17 @@ complete.
   detached card receives nothing, and a duplicated select reports both eth0 and eth1 at
   port 0320h.
 
-- [ ] **ENG-22 · Parallel · 386DX.** Continue
+- [x] **ENG-22 · Parallel · 386DX.** Continue
   [W386-08–12](https://github.com/CrispStrobe/crispwright/blob/main/docs/TARGET-EMULATOR-PERFORMANCE.md#wired-386dx-breadboard).
   Preserve SRAM, POST and COM1 controls.
   **Done when** separate milestone tests cover PIC/PIT access, interrupt acknowledge, ISA,
   DMA grants, locked and pipelined transfers, then DOS and protected mode on the edited
   board. Compare accelerated and clock-stepped memory, waits, ordered transfers and
-  faults. Keep Tiny386 and ao486 under W386-13/14.
+  faults. Keep Tiny386 and ao486 under W386-13/14. Implemented in
+  [`src/experimental/i80386dx-circuit.js`](I80386DX-CIRCUIT.md) and
+  `test/eng-22-386dx-board.test.mjs`: each milestone runs on a drawn board with seated
+  chips and shuffled wires, and compares accelerated with clock-stepped runs. The DOS
+  milestone needs a FreeDOS image. The Circuit Editor does not use it yet.
 
 ## BB-CPU · Additional processor families
 
