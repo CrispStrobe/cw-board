@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {I80386DXBootCPU} from '../src/experimental/i80386dx-boot-cpu.js';
-import {createDecodedInstructions, STAMP_PAGES} from '../src/experimental/i80386dx-direct-instructions.js';
+import {createDecodedInstructions, STAMP_LINES} from '../src/experimental/i80386dx-direct-instructions.js';
 import {createI80386DXMemoryBoard} from '../src/experimental/i80386dx-memory-board.js';
 
 const RAM_BYTES = 0x20000, ROM_BASE = 0xf0000;
@@ -28,7 +28,7 @@ const template = (() => {
 
 // All stores share the entries. New stamps retire those of the one before.
 const decoded = createDecodedInstructions();
-const stamps = new Int32Array(STAMP_PAGES), unstamped = new Int32Array(STAMP_PAGES).fill(-2);
+const stamps = new Int32Array(STAMP_LINES), unstamped = new Int32Array(STAMP_LINES).fill(-2);
 let stamp = 0;
 
 /** `whole` offers complete instructions; without it every cycle is separate. */

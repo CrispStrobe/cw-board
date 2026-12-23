@@ -533,7 +533,7 @@ test('serial input, EOP# and edited wiring interrupt whole floppy bytes', () => 
 });
 
 test('rewritten code runs in its new form at every distance from the store', () => {
-    // MOV AX,imm16 and RETF, moved over a page boundary and patched in place.
+    // MOV AX,imm16 and RETF, moved over a line boundary and patched in place.
     const source = `
         cli
         cld

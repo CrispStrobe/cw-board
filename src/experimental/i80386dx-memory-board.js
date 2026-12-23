@@ -19,7 +19,7 @@ import {
     WIRED_DISKETTE_PARAMETERS, WIRED_INT13_ENTRY
 } from './i80386dx-int13-rom.js';
 import {I80386DXBootCPU} from './i80386dx-boot-cpu.js';
-import {createDecodedInstructions, STAMP_PAGES, stampOf} from './i80386dx-direct-instructions.js';
+import {createDecodedInstructions, STAMP_LINES, stampOf} from './i80386dx-direct-instructions.js';
 import {
     assembleWiredClock, assembleWiredTimerIRQ, BIOS_MIDNIGHT, BIOS_TICKS, WIRED_CLOCK_ENTRY, WIRED_TIMER_HOOK_ENTRY, WIRED_TIMER_IRQ_ENTRY
 } from './i80386dx-clock-rom.js';
@@ -1604,9 +1604,9 @@ export function createI80386DXMemoryBoard({
             for (let shift = 8; shift < width * 8; shift += 8) value |= data[++lane][offset] << shift;
             return value >>> 0;
         };
-        // A direct write gives its page a new stamp. Every bank counts its
+        // A direct write gives its 16-byte line a new stamp. Every bank counts its
         // writes, so any other write shows, and the next batch renews them all.
-        const stamps = new Int32Array(STAMP_PAGES);
+        const stamps = new Int32Array(STAMP_LINES);
         let stamp = 0, knownWrites = -1;
         return {
             ramBytes: sramBytes,
@@ -1691,8 +1691,8 @@ export function createI80386DXMemoryBoard({
                     lane = ramLane(address);
                     offset = (address & (SRAM_BANK_BYTES - 1)) >>> 2;
                     stamps[stampOf(address)] = ++stamp;
-                    // An instruction may start just before the page.
-                    if ((address & 0xff) < 8) stamps[stampOf(address - 8)] = stamp;
+                    // An instruction may start in the line before.
+                    stamps[stampOf(address - 8)] = stamp;
                 } else if (isText(address)) {
                     bank = text;
                     data = textCells;

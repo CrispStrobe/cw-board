@@ -370,11 +370,11 @@ function enterInterrupt(cpu, store, vector, next) {
     return 1 + cyclesFor(frame, 2) + cyclesFor(frame + 2, 2) + cyclesFor(frame + 4, 2);
 }
 
-const DECODED_ENTRIES = 4096;
+const DECODED_ENTRIES = 16384;
 
-// A decoded instruction holds while the stamp of the page it starts in stays the same.
-export const STAMP_PAGES = 8192;
-export const stampOf = address => (address >>> 8) & (STAMP_PAGES - 1);
+// A decoded instruction holds while the stamp of the 16-byte line it starts in stays the same.
+export const STAMP_LINES = 8192;
+export const stampOf = address => (address >>> 4) & (STAMP_LINES - 1);
 
 /** Decoded instructions by address. */
 export const createDecodedInstructions = () => Array.from({length: DECODED_ENTRIES}, () => ({
