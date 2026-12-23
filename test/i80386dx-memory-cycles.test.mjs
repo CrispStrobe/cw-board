@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {assembleRaw} from '../src/i8086-asm.js';
+import {Wired386DX8237} from '../src/experimental/i80386dx-8237.js';
 import {I80386DXPGA} from '../src/experimental/i80386dx-pga.js';
 import {
     createI80386DXBootROM, createI80386DXCOM1InterruptROM, createI80386DXFloppyDemoImage, createI80386DXFloppyROM,
@@ -23,6 +24,17 @@ I80386DXPGA.prototype.runMemoryCycles = function(limit, interruptLevel, store) {
         if (store.completed && store.last.kind === 'io-read') polls++;
     }
 };
+
+// Floppy bytes offered to a batch, which only the direct path asks about.
+let offered = 0;
+const {get: plainFloppyBytes} = Object.getOwnPropertyDescriptor(Wired386DX8237.prototype, 'plainFloppyBytes');
+Object.defineProperty(Wired386DX8237.prototype, 'plainFloppyBytes', {
+    get() {
+        const count = plainFloppyBytes.call(this);
+        offered += count;
+        return count;
+    }
+});
 
 const BUDGETS = [1, 3, 4, 5, 7, 8, 9, 13, 31, 32, 33, 97, 250];
 
@@ -47,7 +59,7 @@ function memory(board) {
 function compare(options, {limit = 6000, stepped = 'compiled', budgets = BUDGETS, prepare = () => {}, before = () => {}} = {}) {
     const batched = boot('compiled', options), reference = boot(stepped, options);
     for (const board of [batched, reference]) prepare(board);
-    direct = idle = polls = 0;
+    direct = idle = polls = offered = 0;
     let checkpoints = 0, state = batched.snapshot();
     for (let turn = 0; state.phases < limit; turn++) {
         for (const board of [batched, reference]) before(board, turn);
@@ -67,7 +79,7 @@ function compare(options, {limit = 6000, stepped = 'compiled', budgets = BUDGETS
         if (state.phases === start) break;
     }
     assert.deepEqual(memory(batched), memory(reference));
-    return {state, checkpoints, direct, idle, polls, batched, reference};
+    return {state, checkpoints, direct, idle, polls, offered, batched, reference};
 }
 
 for (const stepped of ['compiled', 'reference']) {
@@ -343,4 +355,79 @@ test('a halted CPU wakes on the same phase after skipping to each timer edge', (
         assert.equal(state.postWrites, state.cpu.interruptCount - (state.cpu.status === 'halted' ? 0 : 1));
         assert.equal(idle > 0, budgets[0] !== 2);
     }
+});
+
+// The BIOS halts for IRQ6 while the diskette controller moves its sectors.
+const floppyReader = (editWires = wires => wires) => {
+    const floppyImage = Uint8Array.from({length: 18 * 512}, (_, i) => i * 7 + (i >>> 8));
+    floppyImage.set(assembleRaw(`
+        mov ax,0
+        mov ds,ax
+        mov es,ax
+        mov bx,09001h
+        mov ax,0203h
+        mov cx,2
+        mov dx,0
+        int 13h
+        mov ax,0201h
+        mov bx,0a000h
+        mov cx,5
+        int 13h
+        mov al,ah
+        out 80h,al
+        cli
+        hlt
+    `, 0x7c00));
+    floppyImage.set([0x55, 0xaa], 0x1fe);
+    return {floppyImage, floppyGeometry: {cylinders: 1, heads: 1, sectors: 18, bytesPerSector: 512}, editWires,
+        sramBytes: 0xa0000, floppy: true, atDMA: true, floppyBIOS: true, com1: true, pic: true, pit: true, interrupts: true};
+};
+const sram = (board, address, length) => Uint8Array.from({length}, (_, i) =>
+    board.inspectMemory(`ram${(address + i) & 3}`).bytes[(address + i) >>> 2]);
+
+test('floppy bytes move whole beside a halted CPU at every batch length', () => {
+    const options = floppyReader();
+    for (const [stepped, budgets] of [['reference', [1000]], ['compiled', [4096]], ['compiled', [11, 16, 17, 64, 97, 250]]]) {
+        const {state, offered, checkpoints, batched} = compare(options, {limit: 120000, stepped, budgets});
+        assert.equal(state.cpu.status, 'halted');
+        assert.equal(state.postByte, 0);
+        assert.equal(state.isa8237.transferred, 5 * 512);
+        assert.deepEqual(sram(batched, 0x9001, 3 * 512), options.floppyImage.slice(512, 4 * 512));
+        assert.deepEqual(sram(batched, 0xa000, 512), options.floppyImage.slice(4 * 512, 5 * 512));
+        assert.ok(offered > 1000, `${offered} bytes`);
+        if (stepped === 'compiled') assert.ok(checkpoints > 0);
+    }
+});
+
+test('serial input, EOP# and edited wiring interrupt whole floppy bytes', () => {
+    const during = (first, act) => {
+        const seen = new Map();
+        return (board, turn) => {
+            const {isa8237} = board.snapshot();
+            if (isa8237.transferred < first || !isa8237.requesting) return;
+            const count = seen.get(board) ?? 0;
+            seen.set(board, count + 1);
+            act(board, count, turn);
+        };
+    };
+    const budgets = [97, 250];
+    const serial = compare(floppyReader(), {limit: 60000, budgets, before: during(700, (board, count) => {
+        if (count === 0 || count === 3) board.serialIn(0x41 + count);
+    })});
+    assert.equal(serial.state.isa8237.transferred, 5 * 512);
+    assert.ok(serial.offered > 500);
+    const ended = compare(floppyReader(), {limit: 60000, budgets, before: during(700, (board, count) => {
+        if (count < 2) assert.ok(board.setDMA8237EOP('primary', count === 0));
+    })});
+    assert.ok(ended.state.isa8237.externalEnds > 0);
+    assert.ok(ended.offered > 0);
+    // Swap two data pins of the diskette adapter. They carry every fourth byte.
+    const options = floppyReader(wires => wires.map(link => link.from === 'fdc_dma' && /^d[01]$/.test(link.fromTerminal) ?
+        {...link, fromTerminal: link.fromTerminal === 'd0' ? 'd1' : 'd0'} : link));
+    const swapped = compare(options, {limit: 30000, budgets: [1000]});
+    assert.equal(swapped.offered, 0);
+    assert.ok(swapped.state.isa8237.transferred >= 512);
+    assert.deepEqual(sram(swapped.batched, 0x7c00, 512),
+        options.floppyImage.slice(0, 512).map((byte, i) =>
+            i & 3 ? byte : (byte & 0xfc) | ((byte & 1) << 1) | ((byte >> 1) & 1)));
 });

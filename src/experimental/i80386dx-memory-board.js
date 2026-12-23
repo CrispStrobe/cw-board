@@ -56,6 +56,8 @@ const PIC_IRQ = bitPins('ir', 8);
 const PIT_BASE = 0x40;
 const PIT_CLOCK_HALF_PERIOD = 4;
 const MEMORY_CYCLE_PHASES = 4;
+const FLOPPY_BYTE_PHASES = 8;
+const ISA_BUS_YIELD_PHASES = 3;
 const IO_SELECT_PINS = [...ADDRESS, ...ENABLE, 'm_io'];
 const BYTE_IO_PINS = [...IO_SELECT_PINS, 'w_r', ...DATA];
 const BYTE_ENABLE_LANES = [0b1110, 0b1101, 0b1011, 0b0111];
@@ -1215,7 +1217,7 @@ export function createI80386DXMemoryBoard({
 
     function yieldISABus() {
         // Leave a full bus state for the CPU after HLDA falls.
-        isaBusYield = 3;
+        isaBusYield = ISA_BUS_YIELD_PHASES;
         isaTransferGranted = false;
         burstChannel = null;
     }
@@ -1669,15 +1671,15 @@ export function createI80386DXMemoryBoard({
         };
     }
 
-    // Nothing but the CPU can act before the next timer edge. Levels which
-    // the previous phase left to be driven or sampled need a full phase.
-    function memoryCyclesOnly() {
+    // Levels which the previous phase left to be driven or sampled, and any
+    // transfer in progress, need a full phase.
+    function netsQuiet() {
         if (fault || drivenReset !== false || busPhase || busHeld || dmaJob || intaBeat !== null ||
             !writeEnableInitialized || peripheralOutputsDirty || dataDriversToRelease.size) return false;
         if (dma && (releaseDMAPins || burstChannel !== null || readCPUHold() !== 0)) return false;
         if (isaDMA) {
             if (requestsChanged()) resampleDMARequests = true;
-            if (resampleDMARequests || isaTransferGranted || isaBusYield || isaDMA.core.hrq ||
+            if (resampleDMARequests || isaTransferGranted ||
                 lastHandshakeStream !== undefined || pollIdleHandshakes) return false;
         }
         if (cascade && (cascade.pendingWord || cascadeLines.dreq4 || cascadeLines.hold)) return false;
@@ -1689,17 +1691,54 @@ export function createI80386DXMemoryBoard({
         return directMemory.available;
     }
 
+    // Nothing but the CPU can act before the next timer edge.
+    const memoryCyclesOnly = () => !(isaDMA && (isaBusYield || isaDMA.core.hrq)) && netsQuiet();
+
+    // The previous phase released every CPU output.
+    const cpuOutputsIdle = () => !releaseReady && cpuVector.address === null && cpuVector.data === null &&
+        cpuVector.controlZ === 0 && cpuVector.controlValue === I80386DX_IDLE_CONTROL;
+
+    // Stop short of the tick that moves OUT0.
+    const phasesBeforeTimerEdge = () => timer ?
+        timer.counters[0].ticksToEdge() * 2 * PIT_CLOCK_HALF_PERIOD - 1 - timerPhases : Infinity;
+
+    /**
+     * While the CPU is halted, each single-mode floppy byte takes the same
+     * phases: yield, HOLD, one SRAM write and the release of the bus. Start
+     * at the first clock boundary after the previous byte released it and
+     * move whole bytes to that same point. The byte ending a sector or the
+     * count stays on the nets.
+     */
+    function runFloppyBytes(budget) {
+        if (isaBusYield !== ISA_BUS_YIELD_PHASES - 1 || busHeld || budget < FLOPPY_BYTE_PHASES || !cascade || !diskette ||
+            !netsQuiet() || !cpuOutputsIdle() || !cpu.haltedAt(readCPUInterrupt ? readCPUInterrupt() : 0) ||
+            eopSwitches.some(input => input.asserted)) return 0;
+        const {masked, cascadeMode, disabled} = cascade.inspect();
+        if (masked || !cascadeMode || disabled) return 0;
+        const count = Math.min(isaDMA.plainFloppyBytes,
+            Math.floor(Math.min(budget, phasesBeforeTimerEdge()) / FLOPPY_BYTE_PHASES));
+        if (count <= 0) return 0;
+        directMemory.begin();
+        let transfer;
+        for (let i = 0; i < count; i++) {
+            transfer = isaDMA.nextTransfer();
+            directMemory.write(transfer.address, 1, isaDMA.writeUnit);
+            isaDMA.acknowledge(transfer, {terminalCount: false});
+        }
+        dmaResult = {...transfer, channel: 2, completed: 1, readValue: 0, status: 'complete'};
+        const elapsed = count * FLOPPY_BYTE_PHASES;
+        advanceTimer(elapsed);
+        phases += elapsed;
+        return elapsed;
+    }
+
     /** Complete idle clocks or whole memory cycles within the budget; returns their phases. */
     function runQuietPhases(budget) {
         if (budget < MEMORY_CYCLE_PHASES || !memoryCyclesOnly()) return 0;
-        const timerPeriod = 2 * PIT_CLOCK_HALF_PERIOD;
-        // Stop short of the tick that moves OUT0.
-        const quiet = timer ? Math.min(budget, timer.counters[0].ticksToEdge() * timerPeriod - 1 - timerPhases) : budget;
+        const quiet = Math.min(budget, phasesBeforeTimerEdge());
         const interruptLevel = readCPUInterrupt ? readCPUInterrupt() : 0;
         if (cpu.haltedAt(interruptLevel)) {
-            // The previous phase must already have released every CPU output.
-            if (releaseReady || cpuVector.address !== null || cpuVector.data !== null || cpuVector.controlZ !== 0 ||
-                cpuVector.controlValue !== I80386DX_IDLE_CONTROL) return 0;
+            if (!cpuOutputsIdle()) return 0;
             const elapsed = quiet - quiet % 2;
             if (elapsed <= 0) return 0;
             advanceTimer(elapsed);
@@ -1764,7 +1803,7 @@ export function createI80386DXMemoryBoard({
 
     function runBatch(budget) {
         for (let i = 0; i < budget && !canStopAtHalt();) {
-            const elapsed = directMemory ? runQuietPhases(budget - i) : 0;
+            const elapsed = directMemory ? runFloppyBytes(budget - i) || runQuietPhases(budget - i) : 0;
             if (!elapsed) stepPhase();
             i += elapsed || 1;
         }

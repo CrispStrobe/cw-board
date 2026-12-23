@@ -132,6 +132,16 @@ export class Wired386DX8237 {
         return this.floppy ? this.floppy.dmaByte : this.#peripheral.data[this.#peripheral.offset];
     }
 
+    /** Single-mode floppy bytes into SRAM before the one ending a sector, the count or the page. */
+    get plainFloppyBytes() {
+        const channel = this.core.channels[this.channel];
+        if (!this.floppy?.requesting || !this.floppy.toMemory || this.core.pendingChannel() !== channel ||
+            !channel.dreqLevel || channel.mode !== 1 || channel.transferType !== 1 || channel.decrement) return 0;
+        const {idx, secLen} = this.floppy.exec;
+        return Math.max(0, Math.min(secLen - 1 - idx, channel.curCount, 0xffff - channel.curAddr,
+            this.sramBytes - (channel.page * 0x10000 + channel.curAddr)));
+    }
+
     continuesGrant(requestLevel) {
         const {mode} = this.core.channels[this.channel];
         return mode === 2 || (mode === 0 && requestLevel === 1);
