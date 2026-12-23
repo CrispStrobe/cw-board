@@ -21,6 +21,7 @@ const ADDRESS_FORMS = [
 
 let operation = 0;
 // Operations up to MOVE_TO_SEGMENT and from PUSH_RM on read their r/m operand.
+// Those from CALL_FAR load CS, and those from INTERRUPT have a routine of their own.
 const ALU_TO_RM = operation++, ALU_TO_REG = operation++, ALU_IMMEDIATE = operation++, TEST = operation++,
     TEST_IMMEDIATE = operation++, NOT = operation++, NEGATE = operation++,
     MULTIPLY = operation++, DIVIDE = operation++, STEP = operation++, SHIFT = operation++,
@@ -29,7 +30,8 @@ const ALU_TO_RM = operation++, ALU_TO_REG = operation++, ALU_IMMEDIATE = operati
     SIGN_BYTE = operation++, SIGN_WORD = operation++, FLAG = operation++, NONE = operation++,
     BRANCH = operation++, JUMP = operation++, JUMP_CX_ZERO = operation++, LOOP = operation++,
     PUSH_RM = operation++, PUSH_SEGMENT = operation++, PUSH_FLAGS = operation++, CALL = operation++, CALL_RM = operation++,
-    JUMP_RM = operation++, POP_RM = operation++, POP_SEGMENT = operation++, RETURN = operation++, RETURN_INTERRUPT = operation++,
+    JUMP_RM = operation++, POP_RM = operation++, POP_SEGMENT = operation++, RETURN = operation++,
+    CALL_FAR = operation++, RETURN_FAR = operation++, RETURN_INTERRUPT = operation++,
     INTERRUPT = operation++, INPUT = operation++, STRING = operation++;
 
 // String details.
@@ -143,6 +145,8 @@ export function directPlan(opcode, modRM, form) {
             plan.shiftByCL = opcode >= 0xd2;
             if (plan.shiftByCL && plan.memory) return null;
             break;
+        case 0xca: pop({operation: RETURN_FAR, immediateBytes: 2}); break;
+        case 0xcb: pop({operation: RETURN_FAR}); break;
         case 0xcd: set({operation: INTERRUPT, immediateBytes: 1}); break;
         case 0xcf: pop({operation: RETURN_INTERRUPT}); break;
         case 0xe2: set({operation: LOOP, immediateBytes: 1}); break;
@@ -167,6 +171,7 @@ export function directPlan(opcode, modRM, form) {
         case 0xfe: case 0xff:
             if (extension < 2) operand({operation: STEP, detail: extension, load: plan.width, store: true});
             else if (opcode === 0xff && extension === 2) operand({operation: CALL_RM, load: 2, stack: -2});
+            else if (opcode === 0xff && extension === 3) operand({operation: CALL_FAR, width: 4, load: 4, stack: -4});
             else if (opcode === 0xff && extension === 4) operand({operation: JUMP_RM, load: 2});
             else if (opcode === 0xff && extension === 6) operand({operation: PUSH_RM, load: 2, stack: -2});
             else return null;
@@ -179,7 +184,7 @@ export function directPlan(opcode, modRM, form) {
 }
 
 function agrees(plan, form) {
-    if (form.length !== plan.length || form.locked || form.farCall) return false;
+    if (form.length !== plan.length || form.locked) return false;
     const {operation, detail, width} = plan;
     if (form.moveString || form.storeString || form.loadString || form.scanString || form.compareString ||
         operation === STRING) {
@@ -187,8 +192,11 @@ function agrees(plan, form) {
             form[[null, 'moveString', 'storeString', 'loadString', 'scanString'][detail]] === width;
     }
     if (form.softwareInt || operation === INTERRUPT) return operation === INTERRUPT && form.softwareInt;
-    if (form.returnWords || operation === RETURN_INTERRUPT) {
-        return operation === RETURN_INTERRUPT && form.returnWords === 3;
+    if (form.returnWords || operation === RETURN_FAR || operation === RETURN_INTERRUPT) {
+        return form.returnWords === (operation === RETURN_FAR ? 2 : operation === RETURN_INTERRUPT ? 3 : 0);
+    }
+    if (form.farCall || operation === CALL_FAR) {
+        return operation === CALL_FAR && form.farCall && plan.memory && form.kind === 'memory-read' && form.width === 4;
     }
     if (form.inputPort || operation === INPUT) return operation === INPUT && form.inputPort === 'dx';
     const data = plan.memory && plan.operation !== LOAD_ADDRESS;
@@ -456,11 +464,12 @@ export function runDirectInstructions(cpu, store, limit, interruptPending, planF
             }
         } else if (operation <= MOVE_TO_SEGMENT || operation >= PUSH_RM) value = register(cpu, plan.rm, width);
         if (stack) {
-            stackOffset = stack < 0 ? (cpu.esp - 2) & 0xffff : cpu.esp & 0xffff;
-            stackAddress = locate(caches[SEG_SS], stackOffset, 2);
+            stackOffset = (stack < 0 ? cpu.esp + stack : cpu.esp) & 0xffff;
+            stackAddress = locate(caches[SEG_SS], stackOffset, stack < 0 ? -stack : 2);
             if (stackAddress < 0) break;
             if (stack < 0) {
-                if (stackAddress + 2 > ramBytes) break;
+                if (stackAddress - stack > ramBytes) break;
+                if (stack === -4) cycles += cyclesFor(stackAddress + 2, 2);
             } else {
                 value = load(store, stackAddress, 2);
                 if (value < 0) break;
@@ -518,21 +527,31 @@ export function runDirectInstructions(cpu, store, limit, interruptPending, planF
             case PUSH_SEGMENT: result = cpu._segValue(plan.detail); break;
             case PUSH_FLAGS: result = (cpu.eflags & 0x7fd5) | 2; break;
             case CALL_RM: target = value; result = next; break;
+            case CALL_FAR:
+                target = value & 0xffff;
+                selector = value >>> 16;
+                result = next;
+                break;
             case JUMP_RM: target = value; break;
             case POP_RM: result = value; break;
             case POP_SEGMENT: cpu._loadSeg(plan.detail, value); break;
             case RETURN: target = value; break;
-            case RETURN_INTERRUPT: {
+            case RETURN_FAR: case RETURN_INTERRUPT: {
                 const stackCache = caches[SEG_SS];
                 const second = locate(stackCache, (stackOffset + 2) & 0xffff, 2);
-                const third = locate(stackCache, (stackOffset + 4) & 0xffff, 2);
-                if (second < 0 || third < 0) break run;
+                if (second < 0) break run;
                 selector = load(store, second, 2);
-                result = load(store, third, 2);
-                if (selector < 0 || result < 0) break run;
-                cycles += cyclesFor(second, 2) + cyclesFor(third, 2);
-                stackAddress = third;
+                if (selector < 0) break run;
+                cycles += cyclesFor(second, 2);
+                stackAddress = second;
                 target = value;
+                if (operation === RETURN_FAR) break;
+                const third = locate(stackCache, (stackOffset + 4) & 0xffff, 2);
+                if (third < 0) break run;
+                result = load(store, third, 2);
+                if (result < 0) break run;
+                cycles += cyclesFor(third, 2);
+                stackAddress = third;
                 break;
             }
         }
@@ -540,13 +559,20 @@ export function runDirectInstructions(cpu, store, limit, interruptPending, planF
         if (operation === LOOP) cpu._setReg(1, 16, cpu.ecx - 1);
 
         if (stack < 0) {
+            if (stack === -4) save(store, stackAddress + 2, 2, cpu.cs & 0xffff);
             save(store, stackAddress, 2, result & 0xffff);
             cpu.sp = stackOffset;
             lastKind = 'memory-write';
             lastAddress = stackAddress;
             lastWidth = 2;
         } else {
-            if (stack) cpu.sp = stackOffset + 2 + (operation === RETURN ? immediate : operation === RETURN_INTERRUPT ? 4 : 0);
+            if (stack) {
+                let taken = 2;
+                if (operation === RETURN) taken += immediate;
+                else if (operation === RETURN_FAR) taken = 4 + immediate;
+                else if (operation === RETURN_INTERRUPT) taken = 6;
+                cpu.sp = stackOffset + taken;
+            }
             if (plan.store) {
                 if (address < 0) {
                     if (result !== null) setRegister(cpu, plan.rm, width, result);
@@ -570,13 +596,15 @@ export function runDirectInstructions(cpu, store, limit, interruptPending, planF
         lastLength = length;
         completed += cycles;
         retired++;
-        if (operation === RETURN_INTERRUPT) {
+        if (operation >= CALL_FAR) {
             cpu._loadSeg(SEG_CS, selector);
-            cpu.eflags = (((cpu.eflags & 0xffff0000) | result) & 0x37fd7) | 2;
-            cpu._nmiActive = false;
-            if (cpu.eflags & TF) break;
             code = caches[SEG_CS];
             codeBase = code.base;
+            if (operation === RETURN_INTERRUPT) {
+                cpu.eflags = (((cpu.eflags & 0xffff0000) | result) & 0x37fd7) | 2;
+                cpu._nmiActive = false;
+                if (cpu.eflags & TF) break;
+            }
         }
     }
     if (!retired) return false;

@@ -96,9 +96,10 @@ test('every admitted form retires as it does cycle by cycle', () => {
     const copy = bytes.slice();
     let compared = 0;
     const cases = Array.from({length: 0x10000}, (_, pair) => [pair >>> 8, pair & 0xff, PREFIXES[random(PREFIXES.length)]]);
-    // Few second bytes name a repeated string, so give each more states.
+    // Few second bytes name a repeated string or a far call, so give each more states.
     for (let i = 0; i < 40; i++) {
         for (const repeat of [0xf2, 0xf3]) for (let code = 0xa4; code < 0xb0; code++) cases.push([repeat, code, []]);
+        for (const modRM of [0x1e, 0x1f, 0x5e, 0x5f]) cases.push([0xff, modRM, []]);
     }
     for (const [opcode, second, prefix] of cases) {
         const {state, entry} = machine(random, {limit: random(8) ? 0xffff : random(0x10000)});
@@ -110,7 +111,10 @@ test('every admitted form retires as it does cycle by cycle', () => {
             const expected = run(separate, limit, 0);
             assert.deepEqual(run(direct, limit, 0), expected,
                 `${[...prefix, opcode, second].map(byte => byte.toString(16))} at ${entry.toString(16)}, limit ${limit}`);
-            if (limit > 10 && expected.completed && !direct.store.fetches.has(entry)) whole.add(opcode);
+            if (limit > 10 && expected.completed && !direct.store.fetches.has(entry)) {
+                whole.add(opcode);
+                if (opcode === 0xff && (second & 0x38) === 0x18) whole.add('far call');
+            }
             if (expected.error || !expected.completed) break;
         }
         compared++;
@@ -120,7 +124,7 @@ test('every admitted form retires as it does cycle by cycle', () => {
     // Parity must not come from falling back for every form.
     assert.ok(whole.size > 120, `${whole.size} opcodes ran whole`);
     for (const opcode of [0x01, 0x03, 0x74, 0x83, 0x89, 0x8b, 0x8e, 0xa5, 0xab, 0xac, 0xae, 0xb8,
-        0xc3, 0xc4, 0xcd, 0xcf, 0xd1, 0xe2, 0xe8, 0xec, 0xf2, 0xf3, 0xf7, 0xff]) {
+        0xc3, 0xc4, 0xca, 0xcb, 0xcd, 0xcf, 0xd1, 0xe2, 0xe8, 0xec, 0xf2, 0xf3, 0xf7, 0xff, 'far call']) {
         assert.ok(whole.has(opcode), opcode.toString(16));
     }
 });
