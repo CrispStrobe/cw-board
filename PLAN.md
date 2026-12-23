@@ -56,12 +56,18 @@ cold boot fell from a median 38.2 s to 18.6 s, and the shell-only one from
 11.3 s to 5.3 s. See the
 [floppy byte receipt](docs/receipts/2026-12-23-wired-floppy-bytes.json).
 
-**Next.** Three later steps still need cold-boot rounds: COM1 output within a
-batch, the remaining whole-instruction forms, and decoded instructions kept
-until their page is written. On a shared host the last two gave no repeatable
-gain alone, but together took about 10% off a stock boot window in 9 of 9
-rounds and nothing repeatable off the shell one. Writing the flags once per
-arithmetic instruction gave no gain and was dropped.
+A run that samples COM1 for output now passes the quiet samples in one batch
+(`e70d3bf8` to `ec845ecc`), and decoded instructions are kept between batches.
+The stock cold boot fell from a median 19.1 s to 10.5 s, and the shell-only
+one from 5.6 s to 3.7 s. See the
+[sampled batch receipt](docs/receipts/2026-12-23-wired-sampled-batches.json).
+
+**Next.** Most of a stock boot is now whole instructions. The phases which
+still settle the nets one at a time, about 346,000 of 388 million, take
+roughly a sixth of its CPU time. They are floppy controller, DMA and PIC port
+cycles, interrupt acknowledges and the last byte of each sector.
+Writing the flags once per arithmetic instruction gave no gain and was
+dropped, as was skipping the copy of an unchanged segment cache.
 Take one change at a time, and use
 cold boots to judge gains below about 3%. Preserve the existing generic path
 when wires gain a consumer, change driver, float or contend. Add a regression

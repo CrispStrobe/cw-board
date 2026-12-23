@@ -2263,6 +2263,8 @@ registered models completes ordinary work without settling each phase in between
   one, the board drives that cycle's closing levels onto the nets once.
 - Reads of COM1's line status are answered in the same batch unless an
   overrun is pending, since such a read then changes nothing.
+- A byte sent by COM1 also stays in the batch while the transmit interrupt,
+  loopback and divisor access are off.
 - Settled halted phases are skipped in one step.
 
 A batch stops before the next PIT OUT0 edge. Pending DMA, HOLD, PIC or PIT
@@ -2368,6 +2370,38 @@ session:
 `VER`, which reads no floppy data, did not change measurably. Digests matched
 in every run.
 [Floppy byte receipt](receipts/2026-12-23-wired-floppy-bytes.json)
+
+### Batches across serial samples
+
+`runWhileSerialQuiet(budget, samplePhases)` returns at the first multiple of
+`samplePhases` with serial output waiting. It used to end a batch at each
+sample, about 380,000 times in a stock cold boot, and starting them took
+around half of the boot's CPU time. One batch now passes the samples without
+output and stops when COM1 sends a byte. The stops are the same.
+
+The adapter also keeps decoded instructions from one batch to the next. A
+direct write retires those near it, and any other memory write retires them
+all.
+
+One session compared the steps. These are median host CPU:
+
+| Workload | `e70d3bf8` | Decoded instructions kept, `620b491b` | One batch, `9828a260` | Local instruction pointer, `ec845ecc` | Saving |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Stock floppy, reset to `A:\>` | 19.13 s | 18.13 s | 10.80 s | 10.52 s | 44.9% |
+| Shell-only floppy, reset to `A:\>` | 5.63 s | 5.43 s | 3.62 s | 3.67 s | 35.0% |
+| Stock prompt, `DIR /B` | 1.51 s | 1.53 s | 1.17 s | 1.06 s | 29.7% |
+| Stock prompt, `VER` | 0.46 s | 0.45 s | 0.38 s | 0.35 s | 22.8% |
+| Stock prompt, `COPY FDCONFIG.SYS NUL` | 1.62 s | 1.60 s | 1.13 s | 1.18 s | 27.5% |
+
+Savings are medians of the paired rounds from `e70d3bf8` to `ec845ecc`.
+Digests matched in every run. More whole-instruction forms (`704efec5`) gave
+no gain a cold boot could show. Keeping decoded instructions in `3a44de98`
+alone made the stock boot 5.8% slower, because each batch refilled the table
+that tracks writes; `620b491b` fixed that.
+[Sampled batch receipt](receipts/2026-12-23-wired-sampled-batches.json)
+In an earlier session, COM1 bytes within a batch took the stock boot from
+19.6 s to 18.6 s and left the shell-only one unchanged.
+[Serial byte receipt](receipts/2026-12-23-wired-serial-bytes.json)
 
 Larger batches can run until the next
 observable READY#, interrupt, DMA, or debugger boundary. The
