@@ -1685,6 +1685,9 @@ export function createI80386DXMemoryBoard({
                 }
                 return value >>> 0;
             },
+            // Both acknowledge beats. Nothing else raises a request before the next batch.
+            acknowledgeInterrupt: () => controller.acknowledge(),
+            get interruptLevel() { return Number(controller.intActive); },
             // Polling COM1's line status changes nothing without an overrun.
             pollPort(address) {
                 if (diskette && (address & ~7) === FDC_PORT_BASE) {
@@ -1845,6 +1848,10 @@ export function createI80386DXMemoryBoard({
 
     function publishMemoryCycles(elapsed, last) {
         advanceTimer(elapsed);
+        if (controller && picOutputDirty) {
+            publishPICInterrupt();
+            picLevel = readPICProbe();
+        }
         if (directMemory.wrote) {
             // A bank still selected from an earlier read latched its output.
             // Deselect it, since the byte behind an unchanged address may differ.

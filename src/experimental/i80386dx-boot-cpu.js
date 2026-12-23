@@ -7,6 +7,8 @@ import {NativeI80386DXBus} from './wired-kernel/i80386dx-bus.js';
 
 // Keep leading-zero opcode pairs distinct from one-byte opcodes.
 const ZERO_OPCODE_TAG = 0x10000;
+// Two acknowledge cycles and the idle clocks between them, in memory cycles.
+const INTERRUPT_ACKNOWLEDGE_CYCLES = 4;
 
 const SEGMENT_OVERRIDES = new Int8Array(256).fill(-1);
 SEGMENT_OVERRIDES[0x26] = SEG_ES;
@@ -1374,18 +1376,29 @@ export class I80386DXBootCPU {
      * Retire up to `limit` ordinary memory cycles against a directly mapped
      * store. The store counts each cycle before its receipt is accepted, so
      * a fault leaves the failing cycle as its last one. This returns before
-     * any request that needs the board's phase scheduler: LOCK#, an interrupt
-     * acknowledge, an unmapped address, a failing code fetch or any I/O other
-     * than a port poll which the store can answer.
+     * any request that needs the board's phase scheduler: LOCK#, an unmapped
+     * address, a failing code fetch, an interrupt whose frame may not fit or
+     * any I/O which the store cannot answer.
      */
     runMemoryCycles(limit, interruptLevel, store) {
         if (!this.#bus.canSubmit || this.#bus.locked || this.#nmiPending) return;
         const cpu = this.#cpu;
         const last = store.last;
         try {
-            while (store.completed < limit && this.#status === 'running' && !store.paused) {
+            while (store.completed < limit && !store.paused) {
                 const frame = this.#frame;
                 const memory = this.#memory;
+                if (interruptLevel === 1 && this.#interrupts && (cpu.eflags & 0x200) && !cpu._interruptShadow &&
+                    this.#atInstructionBoundary()) {
+                    // The vector read closes the batch at the earliest.
+                    if (limit - store.completed <= INTERRUPT_ACKNOWLEDGE_CYCLES || !this.#interruptFrameFits()) return;
+                    this.#startInterruptEntry(store.acknowledgeInterrupt());
+                    store.completed += INTERRUPT_ACKNOWLEDGE_CYCLES;
+                    interruptLevel = store.interruptLevel;
+                    continue;
+                }
+                // An interrupt frame also wakes a halted CPU.
+                if (this.#status !== 'running' && !(frame && this.#status === 'halted')) return;
                 if (!frame && !memory) {
                     const output = this.#pendingOutput;
                     if (output) {
@@ -1413,8 +1426,6 @@ export class I80386DXBootCPU {
                         continue;
                     }
                     let index = this.#byteCount;
-                    if (index === 0 && interruptLevel === 1 && this.#interrupts &&
-                        (cpu.eflags & 0x200) && !cpu._interruptShadow) return;
                     if (index === 0 && runDirectInstructions(cpu, store, limit,
                         interruptLevel === 1 && this.#interrupts, formFor, this.#directHost)) {
                         this.#publish();
@@ -1606,6 +1617,14 @@ export class I80386DXBootCPU {
             this.#frame = createFrame('inta');
             this.#bus.submitInterruptAcknowledge();
         }
+    }
+
+    /** Whether an interrupt can enter through the usual vector table without a fault. */
+    #interruptFrameFits() {
+        const cpu = this.#cpu;
+        const stack = cpu.segmentCaches[SEG_SS];
+        return !cpu.protectedMode && !stack.default32 && cpu.idtr.base === 0 && cpu.idtr.limit >= 0x3ff &&
+            ((cpu.sp - 6) & 0xffff) + 5 <= stack.limit;
     }
 
     #realModeStack() {

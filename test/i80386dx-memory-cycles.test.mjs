@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {assembleRaw} from '../src/i8086-asm.js';
+import {I8259} from '../src/i8259.js';
 import {Wired386DX8237} from '../src/experimental/i80386dx-8237.js';
 import {I80386DXPGA} from '../src/experimental/i80386dx-pga.js';
 import {
@@ -10,7 +11,7 @@ import {
 
 // Count the memory cycles which bypass the per-phase scheduler, so that a
 // parity result cannot pass merely because every batch fell back to it.
-let direct = 0, idle = 0, polls = 0, sends = 0;
+let direct = 0, idle = 0, polls = 0, sends = 0, acknowledged = 0, batching = false;
 const {haltedAt, runMemoryCycles} = I80386DXPGA.prototype;
 I80386DXPGA.prototype.haltedAt = function(interruptLevel) {
     const halted = haltedAt.call(this, interruptLevel);
@@ -18,12 +19,21 @@ I80386DXPGA.prototype.haltedAt = function(interruptLevel) {
     return halted;
 };
 I80386DXPGA.prototype.runMemoryCycles = function(limit, interruptLevel, store) {
+    batching = true;
     try { return runMemoryCycles.call(this, limit, interruptLevel, store); }
     finally {
+        batching = false;
         direct += store.completed;
         if (store.completed && store.last.kind === 'io-read') polls++;
         if (store.completed && store.last.kind === 'io-write') sends++;
     }
+};
+
+// Interrupts acknowledged inside a batch.
+const {acknowledge} = I8259.prototype;
+I8259.prototype.acknowledge = function() {
+    if (batching) acknowledged++;
+    return acknowledge.call(this);
 };
 
 // Floppy bytes offered to a batch, which only the direct path asks about.
@@ -60,7 +70,7 @@ function memory(board) {
 function compare(options, {limit = 6000, stepped = 'compiled', budgets = BUDGETS, prepare = () => {}, before = () => {}} = {}) {
     const batched = boot('compiled', options), reference = boot(stepped, options);
     for (const board of [batched, reference]) prepare(board);
-    direct = idle = polls = sends = offered = 0;
+    direct = idle = polls = sends = offered = acknowledged = 0;
     const serial = [];
     let checkpoints = 0, state = batched.snapshot();
     for (let turn = 0; state.phases < limit; turn++) {
@@ -83,7 +93,7 @@ function compare(options, {limit = 6000, stepped = 'compiled', budgets = BUDGETS
         if (state.phases === start) break;
     }
     assert.deepEqual(memory(batched), memory(reference));
-    return {state, checkpoints, direct, idle, polls, sends, offered, serial, batched, reference};
+    return {state, checkpoints, direct, idle, polls, sends, offered, acknowledged, serial, batched, reference};
 }
 
 for (const stepped of ['compiled', 'reference']) {
@@ -98,7 +108,7 @@ for (const stepped of ['compiled', 'reference']) {
         assert.ok(direct > 100, String(direct));
     });
 
-    test(`direct memory cycles stop for INTA and resume in the handler beside ${stepped} phases`, () => {
+    test(`direct memory cycles carry an interrupt into its handler beside ${stepped} phases`, () => {
         const {state, direct} = compare({
             pic: true, pit: true, interrupts: true, rom: createI80386DXTimerInterruptROM()
         }, {stepped, limit: 1500});
@@ -610,6 +620,74 @@ test('an EOI with another interrupt waiting raises INTR on the same phase', () =
         assert.ok(state.cpu.interruptCount > 3);
         assert.ok(state.postWrites > 2);
         assert.ok(direct > 100);
+    }
+});
+
+test('interrupt frames join a batch from running code and from HLT', () => {
+    // The timer outranks COM1 and can interrupt its handler.
+    for (const wait of ['nop', 'hlt']) {
+        const rom = program(`
+            mov ax,0
+            mov ds,ax
+            mov ss,ax
+            mov sp,07fffh
+            mov ax,0200h
+            mov [020h],ax
+            mov [030h],ax
+            mov ax,0f000h
+            mov [022h],ax
+            mov [032h],ax
+            ${out(0x20, 0x13)}${out(0x21, 8, 1, 0xee)}${out(0x3fc, 8)}${out(0x3f9, 1)}${out(0x43, 0x36)}${out(0x40, 100, 0)}
+        idle:
+            cli
+            mov cx,9
+        busy:
+            dec cx
+            jnz busy
+            sti
+            ${wait}
+            jmp idle
+        `);
+        rom.set(assembleRaw(`
+            push ax
+            push dx
+            sti
+            nop
+            mov dx,03f8h
+            in al,dx
+            cli
+            ${out(0x20, 0x20)}
+            pop dx
+            pop ax
+            iret
+        `, 0x200), 0x200);
+        for (const [stepped, budgets] of [['reference', [1000]], ['compiled', BUDGETS], ['compiled', [20, 22, 23, 61]], ['compiled', [4096]]]) {
+            const {state, acknowledged} = compare({com1: true, pic: true, pit: true, interrupts: true, rom}, {limit: 12000, stepped, budgets,
+                before: (board, turn) => { if (turn % 5 === 2) board.serialIn(turn & 0x7f); }});
+            assert.ok(state.cpu.interruptCount > 5);
+            assert.ok(acknowledged > 0, `${wait} ${budgets}`);
+        }
+    }
+});
+
+test('an interrupt without room for its frame faults on the same phase', () => {
+    const rom = program(`
+        mov ax,0
+        mov ds,ax
+        mov ss,ax
+        mov sp,4
+        ${out(0x20, 0x13)}${out(0x21, 8, 1, 0xfe)}${out(0x43, 0x36)}${out(0x40, 100, 0)}
+        sti
+    idle:
+        jmp idle
+    `);
+    const options = {pic: true, pit: true, interrupts: true, rom}, code = 'UNSUPPORTED_BOOT_STACK';
+    const stepped = boot('reference', options);
+    assert.throws(() => { for (let i = 0; i < 4000; i++) stepped.stepPhase(); }, {code});
+    for (const budget of [4, 13, 4000]) {
+        const batched = boot('compiled', options);
+        assert.throws(() => { for (let i = 0; i < 4000; i += budget) batched.runPhases(budget); }, {code});
+        assert.deepEqual(batched.snapshot(), stepped.snapshot());
     }
 });
 
