@@ -1579,7 +1579,7 @@ export function createI80386DXMemoryBoard({
     // On the unedited board the decoder, controller and memory banks give an
     // unwaited memory cycle a fixed result: four phases, one word, no device
     // access except those which move no interrupt or DMA request: COM1 line-status
-    // polls and sent bytes, floppy command and result bytes, and a lone EOI. Batches carry out such cycles directly and publish the closing
+    // polls and sent bytes, floppy command and result bytes, DMA channel setup and a lone EOI. Batches carry out such cycles directly and publish the closing
     // levels of the last one.
     // Any wiring change keeps every phase on the nets.
     const stockTopology = compiled && JSON.stringify(editedWires) === stockWires;
@@ -1686,6 +1686,16 @@ export function createI80386DXMemoryBoard({
                 if (diskette && address === FDC_PORT_BASE + 5) {
                     if (!diskette.extendsCommand(value)) return false;
                     diskette.write(5, value);
+                    return true;
+                }
+                if (isaDMA && address < 0x10) {
+                    if (!isaDMA.programsQuietly(address, value)) return false;
+                    isaDMA.core.write(address, value);
+                    return true;
+                }
+                if (isaDMA && address === 0x81) {
+                    if (value * 0x10000 >= sramBytes) return false;
+                    isaDMA.page.write(1, value);
                     return true;
                 }
                 if (controller && address === PIC_BASE) {

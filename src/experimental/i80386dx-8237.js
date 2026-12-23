@@ -71,6 +71,18 @@ export class Wired386DX8237 {
         }
     };
 
+    /** Whether a register write only programs the channel, as no request waits for it. */
+    programsQuietly(register, value) {
+        const {core} = this;
+        if (core.hrq || core.channels.some(channel => channel.dreqLevel || channel.swRequest)) return false;
+        switch (register) {
+            case 4: case 5: case 12: return true;
+            case 10: return value === 2 || value === 6;
+            case 11: return wiredMode(value, 2, 2, Boolean(this.floppy));
+            default: return false;
+        }
+    }
+
     stage(dataOrLength) {
         if (this.floppy || this.#hasUnit) return false;
         const ArrayType = this.width === 1 ? Uint8Array : Uint16Array;
