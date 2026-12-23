@@ -383,7 +383,8 @@ export const createDecodedInstructions = () => Array.from({length: DECODED_ENTRI
 
 // Fill `entry` from the bytes at `linear`, or return false for any
 // instruction that has no plan. Bytes past it are only looked at, never counted.
-function decode(entry, store, linear, planFor) {
+function decode(entry, store, key, planFor) {
+    const linear = key >>> 0;
     entry.linear = -1;
     const head = store.peekCode(linear);
     if (head < 0) return false;
@@ -408,7 +409,7 @@ function decode(entry, store, linear, planFor) {
         else if (displacementBytes === 2) displacement = tail & 0xffff;
         if (immediateBytes === 1) immediate = tail >>> (8 * displacementBytes) << 24 >> 24;
         else if (immediateBytes === 2) immediate = tail >>> (8 * displacementBytes) & 0xffff;
-        else if (immediateBytes === 4) immediate = tail;
+        else if (immediateBytes === 4) immediate = tail | 0;
     }
     entry.plan = plan;
     entry.length = length;
@@ -416,7 +417,7 @@ function decode(entry, store, linear, planFor) {
     entry.displacement = displacement;
     entry.immediate = immediate;
     entry.stamp = store.stamps[stampOf(linear)];
-    entry.linear = linear;
+    entry.linear = key;
     return true;
 }
 
@@ -428,13 +429,15 @@ function decode(entry, store, linear, planFor) {
  */
 export function runDirectInstructions(cpu, store, limit, interruptPending, planFor, host) {
     if ((cpu.cr0 & 1) || (cpu.eflags & TRACE_RESUME_VIRTUAL) || cpu.halted || cpu.shutdown ||
-        cpu._interruptShadow > 1 || cpu._nmiShadow > 1 || cpu._debugShadow) return false;
+        cpu._interruptShadow > 1 || cpu._nmiShadow > 1 || cpu._debugShadow || cpu.eip > 0xffff) return false;
     const caches = cpu.segmentCaches;
     let code = caches[SEG_CS], codeBase = code.base;
     // A real-mode CS load keeps the limit.
     const codeLimit = code.limit;
     if (code.default32 || caches[SEG_SS].default32 || !code.present || code.null || code.expandDown) return false;
     const {last, ramBytes, decoded, stamps} = store;
+    // Kept here between instructions: storing it in the CPU allocates a number.
+    let eip = cpu.eip | 0;
     let completed = store.completed, retired = 0;
     // The instruction count at which the next instruction is in a shadow.
     let interruptShadowAt = cpu._interruptShadow ? 0 : -1, nmiShadowAt = cpu._nmiShadow ? 0 : -1;
@@ -442,9 +445,9 @@ export function runDirectInstructions(cpu, store, limit, interruptPending, planF
     let lastKind = 'code-read', lastAddress = 0, lastWidth = 0, lastLength = 0;
 
     run: while (completed + MAX_CYCLES <= limit && !(interruptPending && (cpu.eflags & IF) && retired !== interruptShadowAt)) {
-        const start = cpu.eip;
+        const start = eip;
         if (start + MAX_BYTES - 1 > codeLimit) break;
-        const linear = codeBase + start;
+        const linear = (codeBase + start) | 0;
         const entry = decoded[linear & (DECODED_ENTRIES - 1)];
         if ((entry.linear !== linear || entry.stamp !== stamps[stampOf(linear)]) && !decode(entry, store, linear, planFor)) break;
         const {plan, length, segment, displacement, immediate} = entry;
@@ -453,12 +456,15 @@ export function runDirectInstructions(cpu, store, limit, interruptPending, planF
         if (operation >= INTERRUPT) {
             const next = start + length;
             let cycles = 0;
-            if (operation === STRING) cycles = stepString(cpu, store, plan, start, next);
-            else if (operation === INPUT) {
+            if (operation === STRING) {
+                cycles = stepString(cpu, store, plan, start, next);
+                if (cycles < 0) break;
+                eip = cpu.eip | 0;
+            } else if (operation === INPUT) {
                 const port = cpu.edx & 0xffff, value = store.pollPort(port);
                 if (value < 0) break;
                 cpu._setReg8(0, value);
-                cpu.eip = next;
+                eip = next;
                 describe(last, 'io-read', port, 1);
                 last.value = value;
                 cycles = 1;
@@ -466,7 +472,7 @@ export function runDirectInstructions(cpu, store, limit, interruptPending, planF
                 const port = cpu.edx & 0xffff, value = cpu.eax & 0xff;
                 if (!store.sendPort(port, value)) break;
                 if (store.paused) limit = 0;
-                cpu.eip = next;
+                eip = next;
                 describe(last, 'io-write', port, 1);
                 last.value = value;
                 cycles = 1;
@@ -474,13 +480,12 @@ export function runDirectInstructions(cpu, store, limit, interruptPending, planF
                 const vector = immediate & 0xff;
                 if (!host.admits(vector)) break;
                 cycles = enterInterrupt(cpu, store, vector, next);
-                if (cycles > 0) {
-                    host.entered();
-                    code = caches[SEG_CS];
-                    codeBase = code.base;
-                }
+                if (cycles < 0) break;
+                eip = cpu.eip | 0;
+                host.entered();
+                code = caches[SEG_CS];
+                codeBase = code.base;
             }
-            if (cycles < 0) break;
             if (cycles) {
                 lastKind = last.kind;
                 lastAddress = last.address;
@@ -653,7 +658,7 @@ export function runDirectInstructions(cpu, store, limit, interruptPending, planF
                 lastWidth = 0;
             }
         }
-        cpu.eip = target;
+        eip = target;
         lastLength = length;
         completed += cycles;
         retired++;
@@ -668,6 +673,7 @@ export function runDirectInstructions(cpu, store, limit, interruptPending, planF
             }
         }
     }
+    cpu.eip = eip;
     if (!retired) return false;
 
     // Reading the closing transfer back gives the value it left on the bus.
