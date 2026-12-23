@@ -41,6 +41,7 @@ function store(bytes, whole) {
         peekCode(address) { return whole && readable(address) && readable(address + 3) ? this.word(address) : -1; },
         word: address => new DataView(bytes.buffer).getUint32(address, true),
         pollPort: port => port & 1 ? port >>> 8 : -1,
+        sendPort: port => (port & 1) === 0,
         write(address, width, value) {
             assert.ok((address & 3) + width <= 4);
             if (address >= RAM_BYTES) return false;

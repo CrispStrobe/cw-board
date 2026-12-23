@@ -1387,7 +1387,18 @@ export class I80386DXBootCPU {
                 const frame = this.#frame;
                 const memory = this.#memory;
                 if (!frame && !memory) {
-                    if (this.#pendingOutput) return;
+                    const output = this.#pendingOutput;
+                    if (output) {
+                        if (!store.sendPort(output.address, output.value)) return;
+                        last.kind = 'io-write';
+                        last.address = output.address;
+                        last.width = 1;
+                        last.value = output.value;
+                        store.completed++;
+                        this.#pendingOutput = null;
+                        this.#publish();
+                        continue;
+                    }
                     const input = this.#pendingInput;
                     if (input) {
                         const value = store.pollPort(input.address);

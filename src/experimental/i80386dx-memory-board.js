@@ -1577,8 +1577,9 @@ export function createI80386DXMemoryBoard({
 
     // On the unedited board the decoder, controller and memory banks give an
     // unwaited memory cycle a fixed result: four phases, one word, no device
-    // access except a COM1 line-status poll without effect. Batches carry out
-    // such cycles directly and publish the closing levels of the last one.
+    // access except a COM1 line-status poll without effect or a byte sent by
+    // COM1. Batches carry out such cycles directly and publish the closing
+    // levels of the last one.
     // Any wiring change keeps every phase on the nets.
     const stockTopology = compiled && JSON.stringify(editedWires) === stockWires;
     const directMemory = stockTopology && !nmi && (!hold || dma) && nativeBusModule === undefined &&
@@ -1651,6 +1652,12 @@ export function createI80386DXMemoryBoard({
             // Polling COM1's line status changes nothing without an overrun.
             pollPort(address) {
                 return address === COM1_BASE + 5 && uart && !uart.overrun ? uart.peek(5) : -1;
+            },
+            // Nor does a byte sent by COM1 raise an interrupt while that source is off.
+            sendPort(address, value) {
+                if (address !== COM1_BASE || !uart || (uart.lcr & 0x80) || (uart.mcr & 0x10) || (uart.ier & 2)) return false;
+                uart.write(0, value);
+                return true;
             },
             write(address, width, value) {
                 let bank = ram, data = ramCells, lane = address & 3, offset = (address & 0xffff) >>> 2;

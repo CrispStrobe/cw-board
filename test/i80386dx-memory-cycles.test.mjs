@@ -10,7 +10,7 @@ import {
 
 // Count the memory cycles which bypass the per-phase scheduler, so that a
 // parity result cannot pass merely because every batch fell back to it.
-let direct = 0, idle = 0, polls = 0;
+let direct = 0, idle = 0, polls = 0, sends = 0;
 const {haltedAt, runMemoryCycles} = I80386DXPGA.prototype;
 I80386DXPGA.prototype.haltedAt = function(interruptLevel) {
     const halted = haltedAt.call(this, interruptLevel);
@@ -22,6 +22,7 @@ I80386DXPGA.prototype.runMemoryCycles = function(limit, interruptLevel, store) {
     finally {
         direct += store.completed;
         if (store.completed && store.last.kind === 'io-read') polls++;
+        if (store.completed && store.last.kind === 'io-write') sends++;
     }
 };
 
@@ -59,7 +60,8 @@ function memory(board) {
 function compare(options, {limit = 6000, stepped = 'compiled', budgets = BUDGETS, prepare = () => {}, before = () => {}} = {}) {
     const batched = boot('compiled', options), reference = boot(stepped, options);
     for (const board of [batched, reference]) prepare(board);
-    direct = idle = polls = offered = 0;
+    direct = idle = polls = sends = offered = 0;
+    const serial = [];
     let checkpoints = 0, state = batched.snapshot();
     for (let turn = 0; state.phases < limit; turn++) {
         for (const board of [batched, reference]) before(board, turn);
@@ -70,7 +72,9 @@ function compare(options, {limit = 6000, stepped = 'compiled', budgets = BUDGETS
         while (reference.snapshot().phases < state.phases) reference.stepPhase();
         assert.deepEqual(state, reference.snapshot());
         assert.equal(batched.canCheckpoint(), reference.canCheckpoint());
-        assert.deepEqual(batched.drainSerial(), reference.drainSerial());
+        const bytes = batched.drainSerial();
+        assert.deepEqual(bytes, reference.drainSerial());
+        serial.push(...bytes);
         if (stepped === 'compiled' && batched.canCheckpoint()) {
             // This includes the drivers of every net and the bank latches.
             assert.deepEqual(batched.saveCheckpoint(), reference.saveCheckpoint());
@@ -79,7 +83,7 @@ function compare(options, {limit = 6000, stepped = 'compiled', budgets = BUDGETS
         if (state.phases === start) break;
     }
     assert.deepEqual(memory(batched), memory(reference));
-    return {state, checkpoints, direct, idle, polls, offered, batched, reference};
+    return {state, checkpoints, direct, idle, polls, sends, offered, serial, batched, reference};
 }
 
 for (const stepped of ['compiled', 'reference']) {
@@ -355,6 +359,77 @@ test('a halted CPU wakes on the same phase after skipping to each timer edge', (
         assert.equal(state.postWrites, state.cpu.interruptCount - (state.cpu.status === 'halted' ? 0 : 1));
         assert.equal(idle > 0, budgets[0] !== 2);
     }
+});
+
+test('bytes sent by COM1 join a batch until one has another effect', () => {
+    // Plain bytes, the divisor behind DLAB, loopback, then the transmitter interrupt.
+    const source = `
+        mov ax,0
+        mov ss,ax
+        mov sp,07000h
+        mov dx,03f8h
+        mov cx,40
+    plain:
+        mov al,cl
+        out dx,al
+        add dx,5
+    ready:
+        in al,dx
+        test al,20h
+        jz ready
+        sub dx,5
+        dec cx
+        jnz plain
+        mov dx,03fbh
+        mov al,83h
+        out dx,al
+        mov dx,03f8h
+        mov al,0ch
+        out dx,al
+        mov dx,03fbh
+        mov al,3
+        out dx,al
+        mov dx,03fch
+        mov al,10h
+        out dx,al
+        mov dx,03f8h
+        mov al,5ah
+        out dx,al
+        mov dx,03fch
+        mov al,8
+        out dx,al
+        mov dx,03f9h
+        mov al,2
+        out dx,al
+        mov dx,03f8h
+        mov al,41h
+        out dx,al
+        in al,dx
+        out 80h,al
+        mov dx,03fah
+        in al,dx
+        mov dx,03f8h
+        mov al,42h
+        out dx,al
+        cli
+        hlt
+    `;
+    const base = {com1: true, pic: true, pit: true, rom: program(source)};
+    let ended = 0;
+    for (const stepped of ['compiled', 'reference']) for (const budgets of [[4], [5, 7, 13], [22, 35, 90], [1000]]) {
+        const {state, checkpoints, sends, serial} = compare(base, {limit: 9000, budgets, stepped});
+        assert.equal(state.cpu.status, 'halted');
+        assert.equal(state.postByte, 0x5a);
+        assert.deepEqual(serial, [...Array.from({length: 40}, (_, i) => 40 - i), 0x41, 0x42]);
+        if (stepped === 'compiled') assert.ok(checkpoints > 0);
+        ended += sends;
+    }
+    // Batches which end on a sent byte publish the levels of its cycle.
+    assert.ok(ended > 10, `${ended} bytes`);
+    const crossed = compare({...base, editWires: wires => wires.map(link => link.to === 'com1' && /^d[01]$/.test(link.toTerminal) ?
+        {...link, toTerminal: link.toTerminal === 'd0' ? 'd1' : 'd0'} : link)}, {limit: 9000, budgets: [1000]});
+    assert.equal(crossed.direct, 0);
+    assert.deepEqual(crossed.serial.slice(0, 4), [40, 39, 37, 38]);
 });
 
 // The BIOS halts for IRQ6 while the diskette controller moves its sectors.
