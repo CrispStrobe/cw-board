@@ -5,9 +5,10 @@ import {SEG_CS, SEG_DS, SEG_ES, SEG_SS} from './i80386.js';
 // cycle. All reads come first and have no side effects, so an instruction that
 // needs anything else is left untouched for the cycle-by-cycle path.
 
-const CF = 1, IF = 0x200, DF = 0x400;
+const CF = 1, ZF = 0x40, TF = 0x100, IF = 0x200, DF = 0x400, OF = 0x800;
 const TRACE_RESUME_VIRTUAL = 0x30100;
-// Seven code bytes, a split operand read and a split operand write.
+// Seven code bytes, a split operand read and a split operand write. INT needs
+// two code bytes, its vector and at most six stack cycles.
 const MAX_CYCLES = 11, MAX_BYTES = 7;
 
 const SEGMENTS = [SEG_ES, SEG_CS, SEG_SS, SEG_DS];
@@ -21,13 +22,18 @@ const ADDRESS_FORMS = [
 let operation = 0;
 // Operations up to MOVE_TO_SEGMENT and from PUSH_RM on read their r/m operand.
 const ALU_TO_RM = operation++, ALU_TO_REG = operation++, ALU_IMMEDIATE = operation++, TEST = operation++,
-    TEST_IMMEDIATE = operation++, NOT = operation++, NEGATE = operation++, STEP = operation++, SHIFT = operation++,
+    TEST_IMMEDIATE = operation++, NOT = operation++, NEGATE = operation++,
+    MULTIPLY = operation++, DIVIDE = operation++, STEP = operation++, SHIFT = operation++,
     MOVE_TO_REG = operation++, MOVE_TO_SEGMENT = operation++, MOVE_TO_RM = operation++, MOVE_IMMEDIATE = operation++, MOVE_FROM_SEGMENT = operation++,
     LOAD_POINTER = operation++, LOAD_ADDRESS = operation++, EXCHANGE = operation++,
     SIGN_BYTE = operation++, SIGN_WORD = operation++, FLAG = operation++, NONE = operation++,
     BRANCH = operation++, JUMP = operation++, JUMP_CX_ZERO = operation++, LOOP = operation++,
     PUSH_RM = operation++, PUSH_SEGMENT = operation++, PUSH_FLAGS = operation++, CALL = operation++, CALL_RM = operation++,
-    JUMP_RM = operation++, POP_RM = operation++, POP_SEGMENT = operation++, RETURN = operation++;
+    JUMP_RM = operation++, POP_RM = operation++, POP_SEGMENT = operation++, RETURN = operation++, RETURN_INTERRUPT = operation++,
+    INTERRUPT = operation++, INPUT = operation++, STRING = operation++;
+
+// String details.
+const MOVE = 1, STORE = 2, LOAD = 3, SCAN = 4;
 
 /**
  * Describe one admitted form for direct execution, or return null. The plan
@@ -38,7 +44,8 @@ export function directPlan(opcode, modRM, form) {
         operation: NONE, width: opcode & 1 ? 2 : 1, detail: 0, reg: 0, rm: 0,
         // A register operand has no address. Base -1 is an absolute address.
         memory: false, base: -1, index: -1, segment: SEG_DS, displacementBytes: 0,
-        load: 0, store: false, stack: 0, prefixBytes: 1, immediateBytes: 0, length: 0
+        load: 0, store: false, stack: 0, prefixBytes: 1, immediateBytes: 0, length: 0,
+        shiftByCL: false, repeat: 0
     };
     const set = fields => Object.assign(plan, fields);
     const operand = fields => {
@@ -55,6 +62,10 @@ export function directPlan(opcode, modRM, form) {
     const direct = fields => set({memory: true, displacementBytes: 2, ...fields});
     const push = fields => set({stack: -2, width: 2, ...fields});
     const pop = fields => set({stack: 2, width: 2, ...fields});
+    const string = (code, repeat) => {
+        const detail = {0xa4: MOVE, 0xaa: STORE, 0xac: LOAD, 0xae: SCAN}[code & 0xfe];
+        if (detail) set({operation: STRING, detail, width: code & 1 ? 2 : 1, repeat, prefixBytes: repeat ? 2 : 1});
+    };
     const extension = modRM === null ? -1 : (modRM >>> 3) & 7;
 
     if (opcode < 0x40 && (opcode & 7) < 4) {
@@ -110,6 +121,10 @@ export function directPlan(opcode, modRM, form) {
         case 0x9c: push({operation: PUSH_FLAGS}); break;
         case 0xa0: case 0xa1: direct({operation: MOVE_TO_REG, load: plan.width}); break;
         case 0xa2: case 0xa3: direct({operation: MOVE_TO_RM, store: true}); break;
+        case 0xa4: case 0xa5: case 0xaa: case 0xab: case 0xac: case 0xad: case 0xae: case 0xaf:
+            string(opcode, 0);
+            break;
+        case 0xf2: case 0xf3: string(modRM, opcode); break;
         case 0xa8: case 0xa9: set({operation: TEST_IMMEDIATE, immediateBytes: plan.width}); break;
         case 0xc2: pop({operation: RETURN, immediateBytes: 2}); break;
         case 0xc3: pop({operation: RETURN}); break;
@@ -128,16 +143,21 @@ export function directPlan(opcode, modRM, form) {
             plan.shiftByCL = opcode >= 0xd2;
             if (plan.shiftByCL && plan.memory) return null;
             break;
+        case 0xcd: set({operation: INTERRUPT, immediateBytes: 1}); break;
+        case 0xcf: pop({operation: RETURN_INTERRUPT}); break;
         case 0xe2: set({operation: LOOP, immediateBytes: 1}); break;
         case 0xe3: set({operation: JUMP_CX_ZERO, immediateBytes: 1}); break;
         case 0xe8: push({operation: CALL, immediateBytes: 2}); break;
         case 0xe9: set({operation: JUMP, immediateBytes: 2}); break;
         case 0xeb: set({operation: JUMP, immediateBytes: 1}); break;
+        case 0xec: set({operation: INPUT}); break;
         case 0xf6: case 0xf7:
             if (extension === 0) operand({operation: TEST_IMMEDIATE, load: plan.width, immediateBytes: plan.width});
             else if (extension === 2) operand({operation: NOT, load: plan.width, store: true});
             else if (extension === 3) operand({operation: NEGATE, load: plan.width, store: true});
-            else return null;
+            else if (extension > 3) {
+                operand({operation: extension < 6 ? MULTIPLY : DIVIDE, detail: extension & 1, load: plan.width});
+            } else return null;
             break;
         case 0xf8: set({operation: FLAG, detail: CF}); break;
         case 0xf9: set({operation: FLAG, detail: CF, reg: 1}); break;
@@ -153,19 +173,30 @@ export function directPlan(opcode, modRM, form) {
             break;
         default: return null;
     }
-    plan.shiftByCL ??= false;
     plan.length = plan.prefixBytes + plan.displacementBytes + plan.immediateBytes;
     if (!plan.memory) plan.load = 0;
     return agrees(plan, form) ? Object.freeze(plan) : null;
 }
 
 function agrees(plan, form) {
+    if (form.length !== plan.length || form.locked || form.farCall) return false;
+    const {operation, detail, width} = plan;
+    if (form.moveString || form.storeString || form.loadString || form.scanString || form.compareString ||
+        operation === STRING) {
+        return operation === STRING && form.repeat === (plan.repeat !== 0) &&
+            form[[null, 'moveString', 'storeString', 'loadString', 'scanString'][detail]] === width;
+    }
+    if (form.softwareInt || operation === INTERRUPT) return operation === INTERRUPT && form.softwareInt;
+    if (form.returnWords || operation === RETURN_INTERRUPT) {
+        return operation === RETURN_INTERRUPT && form.returnWords === 3;
+    }
+    if (form.inputPort || operation === INPUT) return operation === INPUT && form.inputPort === 'dx';
     const data = plan.memory && plan.operation !== LOAD_ADDRESS;
     const kind = !data ? null : plan.load ? 'memory-read' : 'memory-write';
     const stack = plan.stack === 0 ? null : plan.stack < 0 ? 'push' : 'pop';
-    return form.length === plan.length && form.kind === kind && (!data || form.width === plan.width) &&
-        form.writeBack === (data && plan.load !== 0 && plan.store) && !form.locked && form.stack === stack &&
-        (stack === null || form.stackWidth === 2) && (form.ordinary || stack !== null) && !form.farCall;
+    return form.kind === kind && (!data || form.width === width) &&
+        form.writeBack === (data && plan.load !== 0 && plan.store) && form.stack === stack &&
+        (stack === null || form.stackWidth === 2);
 }
 
 const word = (cpu, index) => {
@@ -213,23 +244,132 @@ const save = (store, address, width, value) => {
     }
 };
 
+const multiply = (cpu, signed, width, operand) => {
+    const unused = 32 - 8 * width;
+    const accumulator = register(cpu, 0, width);
+    const product = signed ? (accumulator << unused >> unused) * (operand << unused >> unused) : accumulator * operand;
+    cpu._setReg(0, 16, product);
+    if (width === 2) cpu._setReg(2, 16, product >>> 16);
+    const fits = signed ? product === product << unused >> unused : product < 2 ** (8 * width);
+    cpu.eflags = fits ? cpu.eflags & ~(CF | OF) : cpu.eflags | CF | OF;
+};
+
+// False, with nothing changed, when the division faults.
+const divide = (cpu, signed, width, operand) => {
+    const unused = 32 - 8 * width;
+    const divisor = signed ? operand << unused >> unused : operand;
+    if (divisor === 0) return false;
+    let dividend = width === 1 ? word(cpu, 0) : word(cpu, 2) * 0x10000 + word(cpu, 0);
+    if (signed) dividend = width === 1 ? dividend << 16 >> 16 : dividend | 0;
+    const quotient = Math.trunc(dividend / divisor);
+    if (signed ? quotient !== quotient << unused >> unused : quotient >= 2 ** (8 * width)) return false;
+    const remainder = dividend % divisor;
+    if (width === 1) cpu._setReg(0, 16, (remainder & 0xff) << 8 | quotient & 0xff);
+    else {
+        cpu._setReg(0, 16, quotient);
+        cpu._setReg(2, 16, remainder);
+    }
+    return true;
+};
+
+const describe = (last, kind, address, width) => {
+    last.kind = kind;
+    last.address = address;
+    last.width = width;
+};
+
+// One string element, or one step of a repeated string: returns its data
+// cycles and describes the last of them, or returns -1 with nothing changed.
+function stepString(cpu, store, plan, start, next) {
+    const {width, detail, repeat} = plan;
+    const count = cpu.ecx & 0xffff;
+    if (repeat && count === 0) {
+        cpu._repeatContext = null;
+        cpu.eip = next;
+        return 0;
+    }
+    const {last} = store;
+    const source = cpu.esi & 0xffff, destination = cpu.edi & 0xffff;
+    let from = -1, to = -1, value = 0, cycles = 0;
+    if (detail === SCAN || detail === MOVE || detail === LOAD) {
+        from = detail === SCAN ? locate(cpu.segmentCaches[SEG_ES], destination, width)
+            : locate(cpu.segmentCaches[SEG_DS], source, width);
+        if (from < 0) return -1;
+        value = load(store, from, width);
+        if (value < 0) return -1;
+        cycles = cyclesFor(from, width);
+    } else value = register(cpu, 0, width);
+    if (detail === MOVE || detail === STORE) {
+        to = locate(cpu.segmentCaches[SEG_ES], destination, width);
+        if (to < 0 || to + width > store.ramBytes) return -1;
+        cycles += cyclesFor(to, width);
+    }
+
+    if (repeat) {
+        const context = cpu._repeatContext;
+        if (!context || context.cs !== cpu.cs || context.eip !== start) {
+            cpu._repeatContext = {cs: cpu.cs, eip: start, flags: cpu.eflags >>> 0};
+        }
+    }
+    if (to >= 0) save(store, to, width, value);
+    else if (detail === LOAD) setRegister(cpu, 0, width, value);
+    else cpu._add(register(cpu, 0, width), value, 8 * width, true);
+    describe(last, to < 0 ? 'memory-read' : 'memory-write', to < 0 ? from : to, width);
+    const step = cpu.eflags & DF ? -width : width;
+    if (detail === MOVE || detail === LOAD) cpu._setReg(6, 16, source + step);
+    if (detail !== LOAD) cpu._setReg(7, 16, destination + step);
+    let target = next;
+    if (repeat) {
+        cpu._setReg(1, 16, count - 1);
+        if (count !== 1 && (detail !== SCAN || (repeat === 0xf3) === ((cpu.eflags & ZF) !== 0))) target = start;
+        else cpu._repeatContext = null;
+    }
+    cpu.eip = target;
+    return cycles;
+}
+
+// Real-mode INT: returns its data cycles, or -1 with nothing changed.
+function enterInterrupt(cpu, store, vector, next) {
+    const {base, limit} = cpu.idtr;
+    const entry = (base + 4 * vector) >>> 0;
+    if (4 * vector + 3 > limit || (entry & 3)) return -1;
+    const stackOffset = (cpu.esp - 6) & 0xffff;
+    const frame = locate(cpu.segmentCaches[SEG_SS], stackOffset, 6);
+    if (frame < 0 || frame + 6 > store.ramBytes) return -1;
+    // An empty vector is the full path's to judge.
+    const handler = store.read(entry, 4);
+    if (handler <= 0) return -1;
+    save(store, frame + 4, 2, cpu.eflags & 0xffff);
+    save(store, frame + 2, 2, cpu.cs & 0xffff);
+    save(store, frame, 2, next & 0xffff);
+    cpu.sp = stackOffset;
+    cpu.eflags &= ~(IF | TF);
+    cpu._loadSeg(SEG_CS, handler >>> 16);
+    cpu.eip = handler & 0xffff;
+    describe(store.last, 'memory-write', frame, 2);
+    return 1 + cyclesFor(frame, 2) + cyclesFor(frame + 2, 2) + cyclesFor(frame + 4, 2);
+}
+
 /**
  * Execute instructions from an instruction boundary until one needs the
  * cycle-by-cycle path or might not fit in `limit` cycles. `planFor` maps the
- * first two opcode bytes to a form's plan. Returns whether any retired.
+ * first two opcode bytes to a form's plan. `host` admits software interrupts
+ * and counts them. Returns whether any instruction retired.
  */
-export function runDirectInstructions(cpu, store, limit, interruptPending, planFor) {
+export function runDirectInstructions(cpu, store, limit, interruptPending, planFor, host) {
     if ((cpu.cr0 & 1) || (cpu.eflags & TRACE_RESUME_VIRTUAL) || cpu.halted || cpu.shutdown ||
         cpu._interruptShadow || cpu._nmiShadow || cpu._debugShadow) return false;
     const caches = cpu.segmentCaches;
-    const code = caches[SEG_CS], codeBase = code.base, codeLimit = code.limit;
+    let code = caches[SEG_CS], codeBase = code.base;
+    // A real-mode CS load keeps the limit.
+    const codeLimit = code.limit;
     if (code.default32 || caches[SEG_SS].default32 || !code.present || code.null || code.expandDown) return false;
     const {last, ramBytes} = store;
     let completed = store.completed, retired = 0;
     // The closing transfer of the last instruction. Width 0 is a code byte.
     let lastKind = 'code-read', lastAddress = 0, lastWidth = 0, lastLength = 0;
 
-    while (completed + MAX_CYCLES <= limit && !(interruptPending && (cpu.eflags & IF))) {
+    run: while (completed + MAX_CYCLES <= limit && !(interruptPending && (cpu.eflags & IF))) {
         const start = cpu.eip;
         if (start + MAX_BYTES - 1 > codeLimit) break;
         const linear = codeBase + start;
@@ -260,6 +400,43 @@ export function runDirectInstructions(cpu, store, limit, interruptPending, planF
         }
 
         const {width, stack, operation} = plan;
+        if (operation >= INTERRUPT) {
+            const next = start + length;
+            let cycles = 0;
+            if (operation === STRING) cycles = stepString(cpu, store, plan, start, next);
+            else if (operation === INPUT) {
+                const port = cpu.edx & 0xffff, value = store.pollPort(port);
+                if (value < 0) break;
+                cpu._setReg8(0, value);
+                cpu.eip = next;
+                describe(last, 'io-read', port, 1);
+                last.value = value;
+                cycles = 1;
+            } else {
+                const vector = immediate & 0xff;
+                if (!host.admits(vector)) break;
+                cycles = enterInterrupt(cpu, store, vector, next);
+                if (cycles > 0) {
+                    host.entered();
+                    code = caches[SEG_CS];
+                    codeBase = code.base;
+                }
+            }
+            if (cycles < 0) break;
+            if (cycles) {
+                lastKind = last.kind;
+                lastAddress = last.address;
+                lastWidth = last.width;
+            } else {
+                lastKind = 'code-read';
+                lastAddress = (linear + length - 1) >>> 0;
+                lastWidth = 0;
+            }
+            lastLength = length;
+            completed += length + cycles;
+            retired++;
+            continue;
+        }
         let cycles = length, value = 0, offset = 0, address = -1, stackOffset = 0, stackAddress = -1;
         if (plan.memory) {
             offset = (word(cpu, plan.base) + word(cpu, plan.index) + displacement) & 0xffff;
@@ -294,7 +471,7 @@ export function runDirectInstructions(cpu, store, limit, interruptPending, planF
         // Nothing has changed yet. From here only a branch target outside the
         // code segment still stops, and every branch tests it before it acts.
         const next = start + length;
-        let target = next, result = 0;
+        let target = next, result = 0, selector = 0;
         switch (operation) {
             case ALU_TO_RM: result = cpu._alu(plan.detail, value, register(cpu, plan.reg, width), 8 * width); break;
             case ALU_TO_REG:
@@ -306,6 +483,8 @@ export function runDirectInstructions(cpu, store, limit, interruptPending, planF
             case TEST_IMMEDIATE: cpu._setLogic(value & immediate, 8 * width); break;
             case NOT: result = ~value; break;
             case NEGATE: result = cpu._add(0, value, 8 * width, true); break;
+            case MULTIPLY: multiply(cpu, plan.detail === 1, width, value); break;
+            case DIVIDE: if (!divide(cpu, plan.detail === 1, width, value)) break run; break;
             case STEP: {
                 const carry = cpu.eflags & CF;
                 result = cpu._add(value, 1, 8 * width, plan.detail === 1);
@@ -343,6 +522,19 @@ export function runDirectInstructions(cpu, store, limit, interruptPending, planF
             case POP_RM: result = value; break;
             case POP_SEGMENT: cpu._loadSeg(plan.detail, value); break;
             case RETURN: target = value; break;
+            case RETURN_INTERRUPT: {
+                const stackCache = caches[SEG_SS];
+                const second = locate(stackCache, (stackOffset + 2) & 0xffff, 2);
+                const third = locate(stackCache, (stackOffset + 4) & 0xffff, 2);
+                if (second < 0 || third < 0) break run;
+                selector = load(store, second, 2);
+                result = load(store, third, 2);
+                if (selector < 0 || result < 0) break run;
+                cycles += cyclesFor(second, 2) + cyclesFor(third, 2);
+                stackAddress = third;
+                target = value;
+                break;
+            }
         }
         if (target > codeLimit) break;
         if (operation === LOOP) cpu._setReg(1, 16, cpu.ecx - 1);
@@ -354,7 +546,7 @@ export function runDirectInstructions(cpu, store, limit, interruptPending, planF
             lastAddress = stackAddress;
             lastWidth = 2;
         } else {
-            if (stack) cpu.sp = stackOffset + 2 + (operation === RETURN ? immediate : 0);
+            if (stack) cpu.sp = stackOffset + 2 + (operation === RETURN ? immediate : operation === RETURN_INTERRUPT ? 4 : 0);
             if (plan.store) {
                 if (address < 0) {
                     if (result !== null) setRegister(cpu, plan.rm, width, result);
@@ -378,6 +570,14 @@ export function runDirectInstructions(cpu, store, limit, interruptPending, planF
         lastLength = length;
         completed += cycles;
         retired++;
+        if (operation === RETURN_INTERRUPT) {
+            cpu._loadSeg(SEG_CS, selector);
+            cpu.eflags = (((cpu.eflags & 0xffff0000) | result) & 0x37fd7) | 2;
+            cpu._nmiActive = false;
+            if (cpu.eflags & TF) break;
+            code = caches[SEG_CS];
+            codeBase = code.base;
+        }
     }
     if (!retired) return false;
 
@@ -390,7 +590,7 @@ export function runDirectInstructions(cpu, store, limit, interruptPending, planF
     last.kind = lastKind;
     last.address = lastAddress;
     last.width = lastWidth || 1;
-    last.value = store.read(lastAddress, last.width);
+    if (lastKind !== 'io-read') last.value = store.read(lastAddress, last.width);
     store.completed = completed;
     cpu.cycles += retired;
     cpu._instructionBytes = lastLength;

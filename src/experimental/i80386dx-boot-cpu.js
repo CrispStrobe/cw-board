@@ -1192,6 +1192,11 @@ export class I80386DXBootCPU {
     #softwareInterruptCount = 0;
     #lastVector = null;
 
+    #directHost = {
+        admits: vector => this.#admitsSoftwareInterrupt(vector),
+        entered: () => { this.#softwareInterruptCount++; }
+    };
+
     #nativeRegion = null;
     #nativePending = false;
     #nativePhases = 0;
@@ -1400,7 +1405,7 @@ export class I80386DXBootCPU {
                     if (index === 0 && interruptLevel === 1 && this.#interrupts &&
                         (cpu.eflags & 0x200) && !cpu._interruptShadow) return;
                     if (index === 0 && runDirectInstructions(cpu, store, limit,
-                        interruptLevel === 1 && this.#interrupts, formFor)) {
+                        interruptLevel === 1 && this.#interrupts, formFor, this.#directHost)) {
                         this.#publish();
                         continue;
                     }
@@ -1772,32 +1777,7 @@ export class I80386DXBootCPU {
 
         if (form.softwareInt) {
             const vector = this.#bytes[1];
-            const functionNumber = (this.#cpu.eax >>> 8) & 0xff;
-            const {ax, bx, cx, dx} = this.#cpu;
-            const bottom = dx >>> 8;
-            const right = dx & 0xff;
-            const withinText = bottom < TEXT_ROWS && right < TEXT_COLUMNS;
-            const cursor = functionNumber === 0x02 && (bx >>> 8) === 0 && withinText;
-            const top = cx >>> 8;
-            const left = cx & 0xff;
-            const scrollWindow = (functionNumber === 0x06 || functionNumber === 0x07) &&
-                top < TEXT_ROWS && left < TEXT_COLUMNS && top <= bottom && left <= right;
-            const readCursor = functionNumber === 0x03 && (bx >>> 8) === 0;
-            const readCell = functionNumber === 0x08 && (bx >>> 8) === 0;
-            const writeCell = (functionNumber === 0x09 || functionNumber === 0x0a) && (bx >>> 8) === 0;
-            const defaultFont = ax === 0x1104 && (bx & 0xff) === 0;
-            const writeString = functionNumber === 0x13 && (ax & 0xff) <= 3 && (bx >>> 8) === 0 && withinText;
-            const textModeSetup = ax === 0x0003 || ax === 0x0083 || ax === 0x0500;
-            const video = vector === 0x10 && (functionNumber === 0x0e || functionNumber === 0x0f || functionNumber === 0x01 ||
-                cursor || readCursor || scrollWindow || readCell || writeCell || writeString || defaultFont || textModeSetup);
-            const keyboard = vector === 0x16 &&
-                (functionNumber <= 0x02 || functionNumber === 0x05 || (functionNumber >= 0x10 && functionNumber <= 0x12));
-            const serial = vector === 0x14 && functionNumber <= 0x03;
-            const guestInterrupt = isDOSInterrupt(vector);
-            const clockService = this.#floppyBIOS &&
-                (vector === 0x1c || (vector === 0x1a && functionNumber <= 0x05));
-            if (![0x11, 0x12, 0x13].includes(vector) && !guestInterrupt && !clockService &&
-                !(this.#serialTeletype && (video || keyboard || serial))) {
+            if (!this.#admitsSoftwareInterrupt(vector)) {
                 throw new CircuitFault('UNSUPPORTED_BOOT_OPCODE',
                     `INT ${vector.toString(16).padStart(2, '0')}h is outside the wired boot subset`);
             }
@@ -1876,6 +1856,35 @@ export class I80386DXBootCPU {
             if (form.kind === 'memory-read') return;
         }
         this.#execute();
+    }
+
+    #admitsSoftwareInterrupt(vector) {
+        const functionNumber = (this.#cpu.eax >>> 8) & 0xff;
+        const {ax, bx, cx, dx} = this.#cpu;
+        const bottom = dx >>> 8;
+        const right = dx & 0xff;
+        const withinText = bottom < TEXT_ROWS && right < TEXT_COLUMNS;
+        const cursor = functionNumber === 0x02 && (bx >>> 8) === 0 && withinText;
+        const top = cx >>> 8;
+        const left = cx & 0xff;
+        const scrollWindow = (functionNumber === 0x06 || functionNumber === 0x07) &&
+            top < TEXT_ROWS && left < TEXT_COLUMNS && top <= bottom && left <= right;
+        const readCursor = functionNumber === 0x03 && (bx >>> 8) === 0;
+        const readCell = functionNumber === 0x08 && (bx >>> 8) === 0;
+        const writeCell = (functionNumber === 0x09 || functionNumber === 0x0a) && (bx >>> 8) === 0;
+        const defaultFont = ax === 0x1104 && (bx & 0xff) === 0;
+        const writeString = functionNumber === 0x13 && (ax & 0xff) <= 3 && (bx >>> 8) === 0 && withinText;
+        const textModeSetup = ax === 0x0003 || ax === 0x0083 || ax === 0x0500;
+        const video = vector === 0x10 && (functionNumber === 0x0e || functionNumber === 0x0f || functionNumber === 0x01 ||
+            cursor || readCursor || scrollWindow || readCell || writeCell || writeString || defaultFont || textModeSetup);
+        const keyboard = vector === 0x16 &&
+            (functionNumber <= 0x02 || functionNumber === 0x05 || (functionNumber >= 0x10 && functionNumber <= 0x12));
+        const serial = vector === 0x14 && functionNumber <= 0x03;
+        const guestInterrupt = isDOSInterrupt(vector);
+        const clockService = this.#floppyBIOS &&
+            (vector === 0x1c || (vector === 0x1a && functionNumber <= 0x05));
+        return vector === 0x11 || vector === 0x12 || vector === 0x13 || guestInterrupt || clockService ||
+            (this.#serialTeletype && (video || keyboard || serial));
     }
 
     #resolveOperand(form, kind) {
