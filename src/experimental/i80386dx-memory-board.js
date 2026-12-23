@@ -1601,6 +1601,7 @@ export function createI80386DXMemoryBoard({
             return value >>> 0;
         };
         return {
+            ramBytes: sramBytes,
             completed: 0,
             wrote: false,
             last: {kind: null, address: 0, width: 0, value: 0},
@@ -1619,6 +1620,31 @@ export function createI80386DXMemoryBoard({
                 if (isROM(address)) return gather(romCells, address & 3, (address & 0xffff) >>> 2, width);
                 if (isText(address)) return gather(textCells, address & 3, (address & 0xffff) >>> 2, width);
                 return -1;
+            },
+            // Four code bytes from one region, or -1 where they are not that simple.
+            peekCode(address) {
+                let cells, lane = address & 3, offset;
+                if (address + 3 < sramBytes) {
+                    cells = ramCells;
+                    lane = ramLane(address);
+                    offset = (address & (SRAM_BANK_BYTES - 1)) >>> 2;
+                    // The four chips of a bank do not reach past its end.
+                    if ((address & (SRAM_BANK_BYTES - 1)) + 3 >= SRAM_BANK_BYTES) return -1;
+                } else if (address + 3 <= 0xffffffff && isROM(address) && isROM(address + 3)) {
+                    cells = romCells;
+                    offset = (address & 0xffff) >>> 2;
+                } else return -1;
+                const base = lane & ~3;
+                lane &= 3;
+                let value = 0;
+                for (let shift = 0; shift < 32; shift += 8) {
+                    value |= cells[base + lane][offset] << shift;
+                    if (++lane === 4) {
+                        lane = 0;
+                        offset++;
+                    }
+                }
+                return value >>> 0;
             },
             // Polling COM1's line status changes nothing without an overrun.
             pollPort(address) {

@@ -2,6 +2,7 @@ import {CircuitFault} from './digital-circuit.js';
 import {TEXT_COLUMNS, TEXT_ROWS} from './i80386dx-video-rom.js';
 import {ExperimentalI80386, SEG_CS, SEG_DS, SEG_ES, SEG_SS} from './i80386.js';
 import {I80386DXBus} from './i80386dx-bus.js';
+import {directPlan, runDirectInstructions} from './i80386dx-direct-instructions.js';
 import {NativeI80386DXBus} from './wired-kernel/i80386dx-bus.js';
 
 // Keep leading-zero opcode pairs distinct from one-byte opcodes.
@@ -1099,9 +1100,9 @@ const opcodeNeedsSecondByte = new Uint8Array(256);
 const REGISTER_INDEX = {ax: 0, cx: 1, dx: 2, bx: 3, sp: 4, bp: 5, si: 6, di: 7};
 
 // Every decoded form has the same fields, so the fetch path reads one shape.
-function decodedForm(form) {
+function decodedForm(form, opcode, modRM) {
     const {bpDisplacement, baseRegister = bpDisplacement ? 'bp' : null, indexRegister} = form;
-    return {
+    const decoded = {
         length: form.length, kind: form.kind ?? null, width: form.width ?? 0,
         base: baseRegister ? REGISTER_INDEX[baseRegister] : -1,
         index: indexRegister ? REGISTER_INDEX[indexRegister] : -1,
@@ -1116,15 +1117,24 @@ function decodedForm(form) {
         softwareInt: form.softwareInt ?? false, returnWords: form.returnWords ?? 0, inputPort: form.inputPort ?? null,
         repeat: form.repeat ?? false, moveString: form.moveString ?? 0, compareString: form.compareString ?? 0,
         loadString: form.loadString ?? 0, scanString: form.scanString ?? 0, storeString: form.storeString ?? 0,
-        stack: form.stack ?? null, stackWidth: form.stackWidth ?? 2, farCall: form.farCall ?? false
+        stack: form.stack ?? null, stackWidth: form.stackWidth ?? 2, farCall: form.farCall ?? false,
+        plan: null
     };
+    decoded.plan = directPlan(opcode, modRM, decoded);
+    return decoded;
 }
 
 for (const [opcode, form] of FORMS) {
-    formsByOpcode[opcode] = decodedForm(form);
-    if (opcode >= 0x100) opcodeNeedsSecondByte[(opcode >>> 8) & 0xff] = 1;
+    const twoBytes = opcode >= 0x100;
+    formsByOpcode[opcode] = decodedForm(form, twoBytes ? (opcode >>> 8) & 0xff : opcode, twoBytes ? opcode & 0xff : null);
+    if (twoBytes) opcodeNeedsSecondByte[(opcode >>> 8) & 0xff] = 1;
 }
 opcodeNeedsSecondByte[0x66] = opcodeNeedsSecondByte[0xf2] = opcodeNeedsSecondByte[0xf3] = 1;
+
+function formFor(opcode, second) {
+    const key = opcodeNeedsSecondByte[opcode] ? (opcode << 8) | second : opcode;
+    return formsByOpcode[opcode === 0 ? ZERO_OPCODE_TAG | key : key];
+}
 
 function stackWordTransfers(kind, address, value = 0) {
     if ((address & 3) !== 3) return [{kind, address, width: 2, value}];
@@ -1389,6 +1399,11 @@ export class I80386DXBootCPU {
                     let index = this.#byteCount;
                     if (index === 0 && interruptLevel === 1 && this.#interrupts &&
                         (cpu.eflags & 0x200) && !cpu._interruptShadow) return;
+                    if (index === 0 && runDirectInstructions(cpu, store, limit,
+                        interruptLevel === 1 && this.#interrupts, formFor)) {
+                        this.#publish();
+                        continue;
+                    }
                     const cache = cpu.segmentCaches[SEG_CS];
                     const offset = cpu.eip;
                     // Only a complete instruction changes the state tested above.
