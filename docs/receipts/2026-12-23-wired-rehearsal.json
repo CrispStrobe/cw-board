@@ -154,5 +154,32 @@
   "gaps": [
     "Wall time, DIR /B and a checkpointed window were not timed.",
     "Only Node was measured, not a browser."
-  ]
+  ],
+  "droppedWiderRehearsal": {
+    "note": "Unpublished trials on 804270c8, eight alternated rounds under a load average up to 15. No repeatable gain.",
+    "coldCpuMs": {
+      "stock": {
+        "804270c8": [9130, 8677, 8526, 8470, 8577, 9028, 9001, 8730],
+        "fresh CPU shapes": [8742, 8658, 9597, 8532, 9629, 8966, 9049, 9094],
+        "fresh CPU shapes, every opcode": [8820, 9082, 9306, 9034, 9028, 8896, 9164, 9331]
+      },
+      "shell": {
+        "804270c8": [2273, 2266, 2572, 2251, 2262, 2710, 2465, 2442],
+        "fresh CPU shapes": [2179, 2368, 2545, 2390, 2447, 2098, 2358, 2348],
+        "fresh CPU shapes, every opcode": [2465, 2371, 2482, 2529, 2327, 2480, 2334, 2438]
+      }
+    },
+    "medianCpuMs": {
+      "stock": {
+        "804270c8": 8703.5,
+        "fresh CPU shapes": 9007.5,
+        "fresh CPU shapes, every opcode": 9058.0
+      },
+      "shell": {
+        "804270c8": 2357.5,
+        "fresh CPU shapes": 2363.0,
+        "fresh CPU shapes, every opcode": 2451.5
+      }
+    }
+  }
 }

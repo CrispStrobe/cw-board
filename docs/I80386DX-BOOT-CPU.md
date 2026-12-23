@@ -2447,6 +2447,8 @@ Rehearsing only whole instructions saved 13.4% on the shell-only boot, but its
 stock saving, 4.8% in one session and 0.2% in the next, did not repeat. The
 runs shared a host with other work. All result fields except timing matched.
 A very short run may not earn the rehearsal back. Only Node was measured.
+Rehearsing a fresh CPU's object shapes and every opcode separately gave no
+further gain and was dropped.
 [Rehearsal receipt](receipts/2026-12-23-wired-rehearsal.json)
 
 Generating a JavaScript function per hot block of guest code was tried and

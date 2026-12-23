@@ -77,10 +77,9 @@ phases which still settle the nets one at a time, about 81,000 of 388 million,
 take roughly a twentieth. They are mainly the last command byte, the last byte
 of each sector and interrupts that wake a halted CPU. Code generated
 per basic block sped up small loops but no real boot, and was dropped. V8 still
-recompiles the instruction loop about 11 times in a stock boot, partly because
-segment caches come in several object shapes; giving them one shape is the next
-candidate. Separately, a memory shift by CL faults the board on both solvers
-when CL is 0 (`BOOT_OPERAND_MISMATCH`), which needs its own fix and test.
+recompiles the instruction loop 7 to 11 times in a stock boot. Rehearsing the
+segment-cache and CPU object shapes of a fresh CPU, and more forms, gave no
+gain in either boot and was dropped.
 Short paths for plain branches and for the byte ending a sector were dropped.
 Writing the flags once per arithmetic instruction gave no gain and was
 dropped, as was skipping the copy of an unchanged segment cache.
