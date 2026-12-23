@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {I80386DXBootCPU} from '../src/experimental/i80386dx-boot-cpu.js';
+import {createDecodedInstructions, STAMP_PAGES} from '../src/experimental/i80386dx-direct-instructions.js';
 import {createI80386DXMemoryBoard} from '../src/experimental/i80386dx-memory-board.js';
 
 const RAM_BYTES = 0x20000, ROM_BASE = 0xf0000;
@@ -25,10 +26,17 @@ const template = (() => {
     return board.saveCheckpoint().cpu;
 })();
 
+// All stores share the entries. New stamps retire those of the one before.
+const decoded = createDecodedInstructions();
+const stamps = new Int32Array(STAMP_PAGES), unstamped = new Int32Array(STAMP_PAGES).fill(-2);
+let stamp = 0;
+
 /** `whole` offers complete instructions; without it every cycle is separate. */
 function store(bytes, whole) {
     const readable = address => address < RAM_BYTES || (address >= ROM_BASE && address < bytes.length);
+    if (whole) stamps.fill(++stamp);
     return {
+        decoded, stamps: whole ? stamps : unstamped,
         ramBytes: RAM_BYTES, completed: 0, wrote: false, writes: [], fetches: new Set(),
         last: {kind: null, address: 0, width: 0, value: 0},
         read(address, width) {
@@ -48,6 +56,7 @@ function store(bytes, whole) {
             for (let i = 0; i < width; i++) bytes[address + i] = value >>> (8 * i);
             this.writes.push([address, width, value]);
             this.wrote = true;
+            if (whole) stamps.fill(++stamp);
             return true;
         }
     };

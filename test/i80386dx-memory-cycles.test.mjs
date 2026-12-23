@@ -506,3 +506,71 @@ test('serial input, EOP# and edited wiring interrupt whole floppy bytes', () => 
         options.floppyImage.slice(0, 512).map((byte, i) =>
             i & 3 ? byte : (byte & 0xfc) | ((byte & 1) << 1) | ((byte >> 1) & 1)));
 });
+
+test('rewritten code runs in its new form at every distance from the store', () => {
+    // MOV AX,imm16 and RETF, moved over a page boundary and patched in place.
+    const source = `
+        cli
+        cld
+        xor ax,ax
+        mov ds,ax
+        mov es,ax
+        mov ss,ax
+        mov sp,7000h
+        mov [0702h],ax
+        mov bx,0800h
+        mov si,20fch
+    place:
+        mov [0700h],si
+        mov di,si
+        mov al,0b8h
+        stosb
+        stosb
+        stosb
+        mov al,0cbh
+        stosb
+        mov cx,3
+    patch:
+        mov di,si
+        inc di
+        mov ax,cx
+        stosb
+        call far [0700h]
+        mov di,bx
+        stosw
+        mov bx,di
+        mov di,si
+        inc di
+        inc di
+        mov al,5
+        stosb
+        call far [0700h]
+        mov di,bx
+        stosw
+        mov bx,di
+        dec cx
+        jnz patch
+        mov di,si
+        mov al,0bah
+        stosb
+        call far [0700h]
+        mov ax,dx
+        mov di,bx
+        stosw
+        mov bx,di
+        inc si
+        cmp si,2101h
+        jnz place
+        hlt
+    `;
+    // What the calls return at each place. Building it leaves B8 in the high byte.
+    const values = [0xb803, 0x503, 0x502, 0x502, 0x501, 0x501, 0x501];
+    const expected = Array.from({length: 0x2101 - 0x20fc}, () => values.flatMap(value => [value & 0xff, value >>> 8])).flat();
+    // Short batches leave some stores to the nets, just before a longer batch runs the new code.
+    for (const [stepped, budgets] of [['reference', [4096]], ['compiled', [4096]], ['compiled', [3, 3, 3, 3, 3, 3, 3, 3, 200]]]) {
+        const {state, direct, batched} = compare({rom: program(source)}, {limit: 20000, stepped, budgets});
+        assert.equal(state.cpu.status, 'halted');
+        assert.deepEqual(sram(batched, 0x800, expected.length), Uint8Array.from(expected));
+        assert.ok(direct > 500, String(direct));
+    }
+});

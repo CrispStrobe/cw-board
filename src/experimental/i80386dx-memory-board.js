@@ -19,6 +19,7 @@ import {
     WIRED_DISKETTE_PARAMETERS, WIRED_INT13_ENTRY
 } from './i80386dx-int13-rom.js';
 import {I80386DXBootCPU} from './i80386dx-boot-cpu.js';
+import {createDecodedInstructions, STAMP_PAGES, stampOf} from './i80386dx-direct-instructions.js';
 import {
     assembleWiredClock, assembleWiredTimerIRQ, BIOS_MIDNIGHT, BIOS_TICKS, WIRED_CLOCK_ENTRY, WIRED_TIMER_HOOK_ENTRY, WIRED_TIMER_IRQ_ENTRY
 } from './i80386dx-clock-rom.js';
@@ -1603,14 +1604,25 @@ export function createI80386DXMemoryBoard({
             for (let shift = 8; shift < width * 8; shift += 8) value |= data[++lane][offset] << shift;
             return value >>> 0;
         };
+        // A write gives its page a new stamp, and a batch renews them all.
+        const stamps = new Int32Array(STAMP_PAGES);
+        let stamp = 0;
         return {
             ramBytes: sramBytes,
+            decoded: createDecodedInstructions(),
+            stamps,
             completed: 0,
             wrote: false,
             last: {kind: null, address: 0, width: 0, value: 0},
             begin() {
                 this.completed = 0;
                 this.wrote = false;
+                if (stamp > 0x3fffffff) {
+                    // Start again well before a stamp could wrap and repeat.
+                    stamp = 0;
+                    this.decoded = createDecodedInstructions();
+                }
+                stamps.fill(++stamp);
                 for (let i = 0; i < ram.length; i++) ramCells[i] = ram[i].state.mem;
                 for (let i = 0; i < ENABLE.length; i++) {
                     romCells[i] = romChips[i].state.mem;
@@ -1664,6 +1676,9 @@ export function createI80386DXMemoryBoard({
                 if (address < sramBytes) {
                     lane = ramLane(address);
                     offset = (address & (SRAM_BANK_BYTES - 1)) >>> 2;
+                    stamps[stampOf(address)] = ++stamp;
+                    // An instruction may start just before the page.
+                    if ((address & 0xff) < 8) stamps[stampOf(address - 8)] = stamp;
                 } else if (isText(address)) {
                     bank = text;
                     data = textCells;

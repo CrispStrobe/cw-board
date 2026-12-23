@@ -370,6 +370,56 @@ function enterInterrupt(cpu, store, vector, next) {
     return 1 + cyclesFor(frame, 2) + cyclesFor(frame + 2, 2) + cyclesFor(frame + 4, 2);
 }
 
+const DECODED_ENTRIES = 4096;
+
+// A decoded instruction holds while the stamp of the page it starts in stays the same.
+export const STAMP_PAGES = 8192;
+export const stampOf = address => (address >>> 8) & (STAMP_PAGES - 1);
+
+/** Decoded instructions by address. */
+export const createDecodedInstructions = () => Array.from({length: DECODED_ENTRIES}, () => ({
+    linear: -1, stamp: -1, plan: null, length: 0, segment: -1, displacement: 0, immediate: 0
+}));
+
+// Fill `entry` from the bytes at `linear`, or return false for any
+// instruction that has no plan. Bytes past it are only looked at, never counted.
+function decode(entry, store, linear, planFor) {
+    entry.linear = -1;
+    const head = store.peekCode(linear);
+    if (head < 0) return false;
+    let position = 0, segment = -1;
+    switch (head & 0xff) {
+        case 0x26: segment = SEG_ES; position = 1; break;
+        case 0x2e: segment = SEG_CS; position = 1; break;
+        case 0x36: segment = SEG_SS; position = 1; break;
+    }
+    const form = planFor((head >>> (8 * position)) & 0xff, (head >>> (8 * position + 8)) & 0xff);
+    const plan = form ? form.plan : null;
+    if (plan === null || (position && !form.allowsOverride)) return false;
+    const length = position + plan.length;
+    position += plan.prefixBytes;
+    let displacement = 0, immediate = 0;
+    if (length > position) {
+        // At most four bytes follow the opcode and ModRM.
+        const tail = store.peekCode(linear + position);
+        if (tail < 0) return false;
+        const {displacementBytes, immediateBytes} = plan;
+        if (displacementBytes === 1) displacement = tail << 24 >> 24;
+        else if (displacementBytes === 2) displacement = tail & 0xffff;
+        if (immediateBytes === 1) immediate = tail >>> (8 * displacementBytes) << 24 >> 24;
+        else if (immediateBytes === 2) immediate = tail >>> (8 * displacementBytes) & 0xffff;
+        else if (immediateBytes === 4) immediate = tail;
+    }
+    entry.plan = plan;
+    entry.length = length;
+    entry.segment = segment;
+    entry.displacement = displacement;
+    entry.immediate = immediate;
+    entry.stamp = store.stamps[stampOf(linear)];
+    entry.linear = linear;
+    return true;
+}
+
 /**
  * Execute instructions from an instruction boundary until one needs the
  * cycle-by-cycle path or might not fit in `limit` cycles. `planFor` maps the
@@ -384,7 +434,7 @@ export function runDirectInstructions(cpu, store, limit, interruptPending, planF
     // A real-mode CS load keeps the limit.
     const codeLimit = code.limit;
     if (code.default32 || caches[SEG_SS].default32 || !code.present || code.null || code.expandDown) return false;
-    const {last, ramBytes} = store;
+    const {last, ramBytes, decoded, stamps} = store;
     let completed = store.completed, retired = 0;
     // The instruction count at which the next instruction is in a shadow.
     let interruptShadowAt = cpu._interruptShadow ? 0 : -1, nmiShadowAt = cpu._nmiShadow ? 0 : -1;
@@ -395,32 +445,9 @@ export function runDirectInstructions(cpu, store, limit, interruptPending, planF
         const start = cpu.eip;
         if (start + MAX_BYTES - 1 > codeLimit) break;
         const linear = codeBase + start;
-        // Bytes past the instruction are only looked at, never counted.
-        const head = store.peekCode(linear);
-        if (head < 0) break;
-        let position = 0, segment = -1;
-        switch (head & 0xff) {
-            case 0x26: segment = SEG_ES; position = 1; break;
-            case 0x2e: segment = SEG_CS; position = 1; break;
-            case 0x36: segment = SEG_SS; position = 1; break;
-        }
-        const form = planFor((head >>> (8 * position)) & 0xff, (head >>> (8 * position + 8)) & 0xff);
-        const plan = form ? form.plan : null;
-        if (plan === null || (position && !form.allowsOverride)) break;
-        const length = position + plan.length;
-        position += plan.prefixBytes;
-        let displacement = 0, immediate = 0;
-        if (length > position) {
-            // At most four bytes follow the opcode and ModRM.
-            const tail = store.peekCode(linear + position);
-            if (tail < 0) break;
-            const {displacementBytes, immediateBytes} = plan;
-            if (displacementBytes === 1) displacement = tail << 24 >> 24;
-            else if (displacementBytes === 2) displacement = tail & 0xffff;
-            if (immediateBytes === 1) immediate = tail >>> (8 * displacementBytes) << 24 >> 24;
-            else if (immediateBytes === 2) immediate = tail >>> (8 * displacementBytes) & 0xffff;
-            else if (immediateBytes === 4) immediate = tail;
-        }
+        const entry = decoded[linear & (DECODED_ENTRIES - 1)];
+        if ((entry.linear !== linear || entry.stamp !== stamps[stampOf(linear)]) && !decode(entry, store, linear, planFor)) break;
+        const {plan, length, segment, displacement, immediate} = entry;
 
         const {width, stack, operation} = plan;
         if (operation >= INTERRUPT) {
