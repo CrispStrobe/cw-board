@@ -370,16 +370,18 @@ function enterInterrupt(cpu, store, vector, next) {
     return 1 + cyclesFor(frame, 2) + cyclesFor(frame + 2, 2) + cyclesFor(frame + 4, 2);
 }
 
-const DECODED_ENTRIES = 16384;
+const DECODED_ENTRIES = 65536;
 
 // A decoded instruction holds while the stamp of the 16-byte line it starts in stays the same.
 export const STAMP_LINES = 8192;
 export const stampOf = address => (address >>> 4) & (STAMP_LINES - 1);
 
+const emptyEntry = () => ({linear: -1, stamp: -1, plan: null, length: 0, segment: -1, displacement: 0, immediate: 0});
+// Holds the place of an entry until its first instruction.
+const UNUSED = emptyEntry();
+
 /** Decoded instructions by address. */
-export const createDecodedInstructions = () => Array.from({length: DECODED_ENTRIES}, () => ({
-    linear: -1, stamp: -1, plan: null, length: 0, segment: -1, displacement: 0, immediate: 0
-}));
+export const createDecodedInstructions = () => new Array(DECODED_ENTRIES).fill(UNUSED);
 
 // Fill `entry` from the bytes at `linear`, or return false for any
 // instruction that has no plan. Bytes past it are only looked at, never counted.
@@ -448,8 +450,11 @@ export function runDirectInstructions(cpu, store, limit, interruptPending, planF
         const start = eip;
         if (start + MAX_BYTES - 1 > codeLimit) break;
         const linear = (codeBase + start) | 0;
-        const entry = decoded[linear & (DECODED_ENTRIES - 1)];
-        if ((entry.linear !== linear || entry.stamp !== stamps[stampOf(linear)]) && !decode(entry, store, linear, planFor)) break;
+        let entry = decoded[linear & (DECODED_ENTRIES - 1)];
+        if (entry.linear !== linear || entry.stamp !== stamps[stampOf(linear)]) {
+            if (entry === UNUSED) entry = decoded[linear & (DECODED_ENTRIES - 1)] = emptyEntry();
+            if (!decode(entry, store, linear, planFor)) break;
+        }
         const {plan, length, segment, displacement, immediate} = entry;
 
         const {width, stack, operation} = plan;

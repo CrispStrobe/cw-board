@@ -1580,8 +1580,9 @@ export function createI80386DXMemoryBoard({
     // On the unedited board the decoder, controller and memory banks give an
     // unwaited memory cycle a fixed result: four phases, one word, no device
     // access except those which move no interrupt or DMA request: COM1 line-status
-    // polls and sent bytes, floppy command and result bytes, DMA channel setup and a lone EOI. Batches carry out such cycles directly and publish the closing
-    // levels of the last one.
+    // polls and sent bytes, floppy command and result bytes, DMA channel setup
+    // and a lone EOI. An interrupt acknowledge is as regular. Batches carry out
+    // such cycles directly and publish the closing levels of the last one.
     // Any wiring change keeps every phase on the nets.
     const stockTopology = compiled && JSON.stringify(editedWires) === stockWires;
     const directMemory = stockTopology && !nmi && (!hold || dma) && nativeBusModule === undefined &&
