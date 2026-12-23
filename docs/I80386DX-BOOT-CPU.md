@@ -2265,10 +2265,15 @@ registered models completes ordinary work without settling each phase in between
   overrun is pending, since such a read then changes nothing.
 - A byte sent by COM1 also stays in the batch while the transmit interrupt,
   loopback and divisor access are off.
+- Floppy command bytes before the last, quiet reads of the floppy controller,
+  setup of a DMA channel that is not waiting to transfer, and an EOI with no
+  other request stay in the batch too.
+- An interrupt runs both acknowledge beats and its frame in the batch, if the
+  vector table and the whole frame are ordinary real-mode memory.
 - Settled halted phases are skipped in one step.
 
 A batch stops before the next PIT OUT0 edge. Pending DMA, HOLD, PIC or PIT
-work, LOCK#, interrupt acknowledge, other I/O and unmapped addresses use
+work, LOCK#, other I/O and unmapped addresses use
 the phase scheduler. Edited, floating or contended wiring always does.
 `stepPhase` still settles every phase, so use it to inspect the nets inside
 a cycle. The CPU model also decodes each instruction once from a
@@ -2356,9 +2361,11 @@ to a cold boot in a second session. They stay because the idle shell prompt
 takes about 22% less host CPU with them.
 [Direct instruction receipt](receipts/2026-12-23-wired-direct-instructions.json)
 
-Floppy bytes that arrive while the CPU is halted also move whole. Edited
-wiring, EOP# and pending serial input keep the phase-by-phase path. In one
-session:
+Floppy bytes also move whole. Beside a halted CPU each takes eight phases.
+A running CPU completes one memory cycle before it grants the bus, which
+makes ten. The byte ending a sector or the count, edited wiring, EOP# and
+pending serial input keep the phase-by-phase path. One session compared
+bytes beside a halted CPU:
 
 | Workload | `e984cf4f` | `657627cf` | Saving |
 | --- | ---: | ---: | ---: |
@@ -2402,6 +2409,25 @@ that tracks writes; `620b491b` fixed that.
 In an earlier session, COM1 bytes within a batch took the stock boot from
 19.6 s to 18.6 s and left the shell-only one unchanged.
 [Serial byte receipt](receipts/2026-12-23-wired-serial-bytes.json)
+
+Later steps removed more reasons to leave a batch. Each row is its own
+session, so times do not carry over between rows. They are median host CPU
+for a stock cold boot to `A:\>`, and savings are medians of the paired rounds:
+
+| Step | Before | After | Saving | Faster rounds |
+| --- | ---: | ---: | ---: | ---: |
+| Decoded instructions retired by 16-byte line, `5d64a1d0` | 8.42 s | 8.33 s | 1.0% | 6/6 |
+| Floppy commands, EOI and DMA setup in a batch, `9c3ddfed` | 10.71 s | 9.77 s | 8.5% | 8/8 |
+| Interrupt entry in a batch, more decoded instructions kept, `02939daf` | 10.04 s | 9.27 s | 7.2% | 8/8 |
+| Floppy bytes beside a running CPU, `92773601` | 5.99 s | 5.86 s | 1.9% | 8/10 |
+
+The shell-only cold boot gained 9.7% (8/10) and 3.9% (8/10) from the second
+and third steps, and nothing repeatable from the others. The last step also
+took 10.9% off `DIR /B` at the stock prompt (8/10). Other command timings
+were mostly within noise. Digests matched in every run. A short path for plain
+branches and moving the byte that ends a sector gave no repeatable gain in
+both cold boots and were dropped.
+[Device batch receipt](receipts/2026-12-23-wired-device-batches.json)
 
 Larger batches can run until the next
 observable READY#, interrupt, DMA, or debugger boundary. The

@@ -62,10 +62,17 @@ The stock cold boot fell from a median 19.1 s to 10.5 s, and the shell-only
 one from 5.6 s to 3.7 s. See the
 [sampled batch receipt](docs/receipts/2026-12-23-wired-sampled-batches.json).
 
-**Next.** Most of a stock boot is now whole instructions. The phases which
-still settle the nets one at a time, about 346,000 of 388 million, take
-roughly a sixth of its CPU time. They are floppy controller, DMA and PIC port
-cycles, interrupt acknowledges and the last byte of each sector.
+Floppy commands, DMA setup, interrupt entry and floppy bytes beside a running
+CPU now also stay in a batch (`5d64a1d0` to `92773601`). In separate sessions
+the main steps took 8.5%, 7.2% and 1.9% off the stock cold boot. See the
+[device batch receipt](docs/receipts/2026-12-23-wired-device-batches.json).
+
+**Next.** Whole instructions now take most of a stock boot's CPU time. The
+phases which still settle the nets one at a time, about 81,000 of 388 million,
+take roughly a twentieth. They are mainly the last command byte, the last byte
+of each sector and interrupts that wake a halted CPU. A further large gain
+needs cheaper instructions, for example code generated per basic block.
+Short paths for plain branches and for the byte ending a sector were dropped.
 Writing the flags once per arithmetic instruction gave no gain and was
 dropped, as was skipping the copy of an unchanged segment cache.
 Take one change at a time, and use
