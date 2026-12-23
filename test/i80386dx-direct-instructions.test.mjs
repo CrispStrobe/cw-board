@@ -124,8 +124,8 @@ test('every admitted form retires as it does cycle by cycle', () => {
     assert.deepEqual(bytes, copy);
     // Parity must not come from falling back for every form.
     assert.ok(whole.size > 120, `${whole.size} opcodes ran whole`);
-    for (const opcode of [0x01, 0x03, 0x74, 0x83, 0x89, 0x8b, 0x8e, 0xa5, 0xab, 0xac, 0xae, 0xb8,
-        0xc3, 0xc4, 0xca, 0xcb, 0xcd, 0xcf, 0xd1, 0xe2, 0xe8, 0xec, 0xf2, 0xf3, 0xf7, 0xff, 'far call']) {
+    for (const opcode of [0x01, 0x03, 0x74, 0x83, 0x89, 0x8b, 0x8e, 0xa5, 0xa6, 0xab, 0xac, 0xae, 0xb8,
+        0xc3, 0xc4, 0xca, 0xcb, 0xcd, 0xcf, 0xd1, 0xe2, 0xe8, 0xea, 0xec, 0xee, 0xf2, 0xf3, 0xf7, 0xfb, 0xff, 'far call']) {
         assert.ok(whole.has(opcode), opcode.toString(16));
     }
 });
@@ -147,16 +147,38 @@ test('trace, resume, interrupts and short limits keep the cycle-by-cycle path', 
     assert.equal(attempt(TF | 2, 40, 0).whole, false);
     assert.equal(attempt(2, 10, 0).whole, false);
     for (let limit = 1; limit < 40; limit++) attempt(2, limit, 0);
-    // The generic path clears RF, or ends the shadow, after one instruction.
+    // The generic path clears RF after one instruction.
     assert.equal(attempt(RF | CF | 2, 40, 0).whole, false);
-    assert.equal(attempt(2, 40, 0, state => { state.interruptShadow = 1; }).whole, false);
-    assert.equal(attempt(IF | 2, 40, 1, state => { state.interruptShadow = 1; }).result.completed, 1);
+    // A shadow covers one instruction, or the first step of a longer batch.
+    const shadowed = state => { state.interruptShadow = state.nmiShadow = 1; };
+    assert.equal(attempt(2, 40, 0, shadowed).whole, true);
+    assert.equal(attempt(IF | 2, 40, 1, shadowed).result.completed, 1);
+    assert.equal(attempt(2, 40, 0, state => { state.debugShadow = 1; }).whole, false);
     // The segment ends inside the bytes that are looked at.
     for (const limit of [0x100, 0x103, 0x106, 0x107]) {
         attempt(2, 40, 0, state => {
             state.eip = 0x100;
             state.segmentCaches[1] = {...state.segmentCaches[1], limit};
         });
+    }
+});
+
+test('STI and a stack segment load hold interrupts off for one instruction', () => {
+    const random = generator(0xfb), bytes = new Uint8Array(0x100000).fill(0x40); // INC AX
+    // Each program, the interrupt flag before it, and its cycles before a pending interrupt.
+    for (const [program, eflags, cycles] of [
+        [[0xfb], 2, 2], [[0xfb, 0xfb], 2, 3], [[0xfb, 0xfa], 2, 40],
+        [[0x8e, 0xd2], IF | 2, 0], [[0xfb, 0x8e, 0xd2], 2, 4], [[0x8e, 0xd2, 0xfb], 2, 4]
+    ]) {
+        const {state, entry} = machine(random, {eflags});
+        bytes.set([...program, 0x40, 0x40, 0x40], entry);
+        for (const level of [0, 1]) for (let limit = 1; limit <= 40; limit++) {
+            const direct = start(state, bytes.slice(), true), separate = start(state, bytes.slice(), false);
+            const result = run(direct, limit, level);
+            assert.deepEqual(result, run(separate, limit, level), `${program} level ${level} limit ${limit}`);
+            if (limit === 40) assert.equal(result.completed, level ? cycles : 40);
+        }
+        bytes.fill(0x40, entry, entry + 8);
     }
 });
 

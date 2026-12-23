@@ -27,15 +27,15 @@ const ALU_TO_RM = operation++, ALU_TO_REG = operation++, ALU_IMMEDIATE = operati
     MULTIPLY = operation++, DIVIDE = operation++, STEP = operation++, SHIFT = operation++,
     MOVE_TO_REG = operation++, MOVE_TO_SEGMENT = operation++, MOVE_TO_RM = operation++, MOVE_IMMEDIATE = operation++, MOVE_FROM_SEGMENT = operation++,
     LOAD_POINTER = operation++, LOAD_ADDRESS = operation++, EXCHANGE = operation++,
-    SIGN_BYTE = operation++, SIGN_WORD = operation++, FLAG = operation++, NONE = operation++,
+    SIGN_BYTE = operation++, SIGN_WORD = operation++, FLAG = operation++, ALLOW_INTERRUPTS = operation++, NONE = operation++,
     BRANCH = operation++, JUMP = operation++, JUMP_CX_ZERO = operation++, LOOP = operation++,
     PUSH_RM = operation++, PUSH_SEGMENT = operation++, PUSH_FLAGS = operation++, CALL = operation++, CALL_RM = operation++,
     JUMP_RM = operation++, POP_RM = operation++, POP_SEGMENT = operation++, RETURN = operation++,
-    CALL_FAR = operation++, RETURN_FAR = operation++, RETURN_INTERRUPT = operation++,
-    INTERRUPT = operation++, INPUT = operation++, STRING = operation++;
+    CALL_FAR = operation++, JUMP_FAR = operation++, RETURN_FAR = operation++, RETURN_INTERRUPT = operation++,
+    INTERRUPT = operation++, INPUT = operation++, OUTPUT = operation++, STRING = operation++;
 
 // String details.
-const MOVE = 1, STORE = 2, LOAD = 3, SCAN = 4;
+const MOVE = 1, STORE = 2, LOAD = 3, SCAN = 4, COMPARE = 5;
 
 /**
  * Describe one admitted form for direct execution, or return null. The plan
@@ -65,7 +65,7 @@ export function directPlan(opcode, modRM, form) {
     const push = fields => set({stack: -2, width: 2, ...fields});
     const pop = fields => set({stack: 2, width: 2, ...fields});
     const string = (code, repeat) => {
-        const detail = {0xa4: MOVE, 0xaa: STORE, 0xac: LOAD, 0xae: SCAN}[code & 0xfe];
+        const detail = {0xa4: MOVE, 0xa6: COMPARE, 0xaa: STORE, 0xac: LOAD, 0xae: SCAN}[code & 0xfe];
         if (detail) set({operation: STRING, detail, width: code & 1 ? 2 : 1, repeat, prefixBytes: repeat ? 2 : 1});
     };
     const extension = modRM === null ? -1 : (modRM >>> 3) & 7;
@@ -109,8 +109,8 @@ export function directPlan(opcode, modRM, form) {
             if (!plan.memory) return null;
             break;
         case 0x8e:
-            // SS also starts an interrupt shadow; CS is not a valid target.
-            if (extension !== 0 && extension !== 3) return null;
+            // CS is not a valid target.
+            if (extension === 1 || extension > 3) return null;
             operand({operation: MOVE_TO_SEGMENT, width: 2, detail: SEGMENTS[extension], load: 2});
             break;
         case 0x8f:
@@ -123,7 +123,7 @@ export function directPlan(opcode, modRM, form) {
         case 0x9c: push({operation: PUSH_FLAGS}); break;
         case 0xa0: case 0xa1: direct({operation: MOVE_TO_REG, load: plan.width}); break;
         case 0xa2: case 0xa3: direct({operation: MOVE_TO_RM, store: true}); break;
-        case 0xa4: case 0xa5: case 0xaa: case 0xab: case 0xac: case 0xad: case 0xae: case 0xaf:
+        case 0xa4: case 0xa5: case 0xa6: case 0xa7: case 0xaa: case 0xab: case 0xac: case 0xad: case 0xae: case 0xaf:
             string(opcode, 0);
             break;
         case 0xf2: case 0xf3: string(modRM, opcode); break;
@@ -153,8 +153,10 @@ export function directPlan(opcode, modRM, form) {
         case 0xe3: set({operation: JUMP_CX_ZERO, immediateBytes: 1}); break;
         case 0xe8: push({operation: CALL, immediateBytes: 2}); break;
         case 0xe9: set({operation: JUMP, immediateBytes: 2}); break;
+        case 0xea: set({operation: JUMP_FAR, immediateBytes: 4}); break;
         case 0xeb: set({operation: JUMP, immediateBytes: 1}); break;
         case 0xec: set({operation: INPUT}); break;
+        case 0xee: set({operation: OUTPUT}); break;
         case 0xf6: case 0xf7:
             if (extension === 0) operand({operation: TEST_IMMEDIATE, load: plan.width, immediateBytes: plan.width});
             else if (extension === 2) operand({operation: NOT, load: plan.width, store: true});
@@ -166,6 +168,7 @@ export function directPlan(opcode, modRM, form) {
         case 0xf8: set({operation: FLAG, detail: CF}); break;
         case 0xf9: set({operation: FLAG, detail: CF, reg: 1}); break;
         case 0xfa: set({operation: FLAG, detail: IF}); break;
+        case 0xfb: set({operation: ALLOW_INTERRUPTS}); break;
         case 0xfc: set({operation: FLAG, detail: DF}); break;
         case 0xfd: set({operation: FLAG, detail: DF, reg: 1}); break;
         case 0xfe: case 0xff:
@@ -189,7 +192,7 @@ function agrees(plan, form) {
     if (form.moveString || form.storeString || form.loadString || form.scanString || form.compareString ||
         operation === STRING) {
         return operation === STRING && form.repeat === (plan.repeat !== 0) &&
-            form[[null, 'moveString', 'storeString', 'loadString', 'scanString'][detail]] === width;
+            form[[null, 'moveString', 'storeString', 'loadString', 'scanString', 'compareString'][detail]] === width;
     }
     if (form.softwareInt || operation === INTERRUPT) return operation === INTERRUPT && form.softwareInt;
     if (form.returnWords || operation === RETURN_FAR || operation === RETURN_INTERRUPT) {
@@ -299,7 +302,7 @@ function stepString(cpu, store, plan, start, next) {
     const {last} = store;
     const source = cpu.esi & 0xffff, destination = cpu.edi & 0xffff;
     let from = -1, to = -1, value = 0, cycles = 0;
-    if (detail === SCAN || detail === MOVE || detail === LOAD) {
+    if (detail !== STORE) {
         from = detail === SCAN ? locate(cpu.segmentCaches[SEG_ES], destination, width)
             : locate(cpu.segmentCaches[SEG_DS], source, width);
         if (from < 0) return -1;
@@ -312,6 +315,15 @@ function stepString(cpu, store, plan, start, next) {
         if (to < 0 || to + width > store.ramBytes) return -1;
         cycles += cyclesFor(to, width);
     }
+    let left = 0;
+    if (detail === COMPARE) {
+        left = value;
+        from = locate(cpu.segmentCaches[SEG_ES], destination, width);
+        if (from < 0) return -1;
+        value = load(store, from, width);
+        if (value < 0) return -1;
+        cycles += cyclesFor(from, width);
+    } else if (detail === SCAN) left = register(cpu, 0, width);
 
     if (repeat) {
         const context = cpu._repeatContext;
@@ -321,15 +333,15 @@ function stepString(cpu, store, plan, start, next) {
     }
     if (to >= 0) save(store, to, width, value);
     else if (detail === LOAD) setRegister(cpu, 0, width, value);
-    else cpu._add(register(cpu, 0, width), value, 8 * width, true);
+    else cpu._add(left, value, 8 * width, true);
     describe(last, to < 0 ? 'memory-read' : 'memory-write', to < 0 ? from : to, width);
     const step = cpu.eflags & DF ? -width : width;
-    if (detail === MOVE || detail === LOAD) cpu._setReg(6, 16, source + step);
+    if (detail === MOVE || detail === LOAD || detail === COMPARE) cpu._setReg(6, 16, source + step);
     if (detail !== LOAD) cpu._setReg(7, 16, destination + step);
     let target = next;
     if (repeat) {
         cpu._setReg(1, 16, count - 1);
-        if (count !== 1 && (detail !== SCAN || (repeat === 0xf3) === ((cpu.eflags & ZF) !== 0))) target = start;
+        if (count !== 1 && (detail < SCAN || (repeat === 0xf3) === ((cpu.eflags & ZF) !== 0))) target = start;
         else cpu._repeatContext = null;
     }
     cpu.eip = target;
@@ -366,7 +378,7 @@ function enterInterrupt(cpu, store, vector, next) {
  */
 export function runDirectInstructions(cpu, store, limit, interruptPending, planFor, host) {
     if ((cpu.cr0 & 1) || (cpu.eflags & TRACE_RESUME_VIRTUAL) || cpu.halted || cpu.shutdown ||
-        cpu._interruptShadow || cpu._nmiShadow || cpu._debugShadow) return false;
+        cpu._interruptShadow > 1 || cpu._nmiShadow > 1 || cpu._debugShadow) return false;
     const caches = cpu.segmentCaches;
     let code = caches[SEG_CS], codeBase = code.base;
     // A real-mode CS load keeps the limit.
@@ -374,10 +386,12 @@ export function runDirectInstructions(cpu, store, limit, interruptPending, planF
     if (code.default32 || caches[SEG_SS].default32 || !code.present || code.null || code.expandDown) return false;
     const {last, ramBytes} = store;
     let completed = store.completed, retired = 0;
+    // The instruction count at which the next instruction is in a shadow.
+    let interruptShadowAt = cpu._interruptShadow ? 0 : -1, nmiShadowAt = cpu._nmiShadow ? 0 : -1;
     // The closing transfer of the last instruction. Width 0 is a code byte.
     let lastKind = 'code-read', lastAddress = 0, lastWidth = 0, lastLength = 0;
 
-    run: while (completed + MAX_CYCLES <= limit && !(interruptPending && (cpu.eflags & IF))) {
+    run: while (completed + MAX_CYCLES <= limit && !(interruptPending && (cpu.eflags & IF) && retired !== interruptShadowAt)) {
         const start = cpu.eip;
         if (start + MAX_BYTES - 1 > codeLimit) break;
         const linear = codeBase + start;
@@ -405,6 +419,7 @@ export function runDirectInstructions(cpu, store, limit, interruptPending, planF
             else if (displacementBytes === 2) displacement = tail & 0xffff;
             if (immediateBytes === 1) immediate = tail >>> (8 * displacementBytes) << 24 >> 24;
             else if (immediateBytes === 2) immediate = tail >>> (8 * displacementBytes) & 0xffff;
+            else if (immediateBytes === 4) immediate = tail;
         }
 
         const {width, stack, operation} = plan;
@@ -418,6 +433,13 @@ export function runDirectInstructions(cpu, store, limit, interruptPending, planF
                 cpu._setReg8(0, value);
                 cpu.eip = next;
                 describe(last, 'io-read', port, 1);
+                last.value = value;
+                cycles = 1;
+            } else if (operation === OUTPUT) {
+                const port = cpu.edx & 0xffff, value = cpu.eax & 0xff;
+                if (!store.sendPort(port, value)) break;
+                cpu.eip = next;
+                describe(last, 'io-write', port, 1);
                 last.value = value;
                 cycles = 1;
             } else {
@@ -505,7 +527,10 @@ export function runDirectInstructions(cpu, store, limit, interruptPending, planF
             case MOVE_TO_REG: setRegister(cpu, plan.reg, width, value); break;
             case MOVE_IMMEDIATE: result = immediate; break;
             case MOVE_FROM_SEGMENT: result = cpu._segValue(plan.detail); break;
-            case MOVE_TO_SEGMENT: cpu._loadSeg(plan.detail, value); break;
+            case MOVE_TO_SEGMENT:
+                cpu._loadSeg(plan.detail, value);
+                if (plan.detail === SEG_SS) interruptShadowAt = nmiShadowAt = retired + 1;
+                break;
             case LOAD_POINTER:
                 cpu._loadSeg(plan.detail, value >>> 16);
                 cpu._setReg(plan.reg, 16, value);
@@ -518,6 +543,10 @@ export function runDirectInstructions(cpu, store, limit, interruptPending, planF
             case SIGN_BYTE: cpu._setReg(0, 16, cpu.eax << 24 >> 24); break;
             case SIGN_WORD: cpu._setReg(2, 16, cpu.eax & 0x8000 ? 0xffff : 0); break;
             case FLAG: cpu.eflags = plan.reg ? cpu.eflags | plan.detail : cpu.eflags & ~plan.detail; break;
+            case ALLOW_INTERRUPTS:
+                cpu.eflags |= IF;
+                interruptShadowAt = retired + 1;
+                break;
             case NONE: break;
             case BRANCH: if (cpu._condition(plan.detail)) target = (next + immediate) & 0xffff; break;
             case JUMP: case CALL: target = (next + immediate) & 0xffff; result = next; break;
@@ -531,6 +560,10 @@ export function runDirectInstructions(cpu, store, limit, interruptPending, planF
                 target = value & 0xffff;
                 selector = value >>> 16;
                 result = next;
+                break;
+            case JUMP_FAR:
+                target = immediate & 0xffff;
+                selector = immediate >>> 16;
                 break;
             case JUMP_RM: target = value; break;
             case POP_RM: result = value; break;
@@ -618,8 +651,10 @@ export function runDirectInstructions(cpu, store, limit, interruptPending, planF
     last.kind = lastKind;
     last.address = lastAddress;
     last.width = lastWidth || 1;
-    if (lastKind !== 'io-read') last.value = store.read(lastAddress, last.width);
+    if (lastKind !== 'io-read' && lastKind !== 'io-write') last.value = store.read(lastAddress, last.width);
     store.completed = completed;
+    cpu._interruptShadow = retired === interruptShadowAt ? 1 : 0;
+    cpu._nmiShadow = retired === nmiShadowAt ? 1 : 0;
     cpu.cycles += retired;
     cpu._instructionBytes = lastLength;
     return true;
