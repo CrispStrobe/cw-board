@@ -993,6 +993,8 @@ export class ExperimentalI80386 {
     this._nmiActive = false;
     this._retainedRealCs = false;
     this._repeatContext = null;
+    // The state before the running instruction.
+    this._instructionStart = null;
     this.segmentCaches = {};
     for (const id of [SEG_ES, SEG_CS, SEG_SS, SEG_DS, SEG_FS, SEG_GS])
       this.segmentCaches[id] = {
@@ -5120,7 +5122,7 @@ export class ExperimentalI80386 {
 
   #stepUnobserved() {
     if (this.halted || this.shutdown) return 0;
-    const state = this._snapshotInstruction(), restartEip = this.eip >>> 0;
+    const state = this._instructionStart = this._snapshotInstruction(), restartEip = this.eip >>> 0;
     const trace = !!(this.eflags & TF), debugInhibited = this._debugShadow > 0;
     this._suppressTrace = false;
     this._preserveRf = false;

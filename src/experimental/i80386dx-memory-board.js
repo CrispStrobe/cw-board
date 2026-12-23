@@ -20,6 +20,7 @@ import {
 } from './i80386dx-int13-rom.js';
 import {I80386DXBootCPU} from './i80386dx-boot-cpu.js';
 import {createDecodedInstructions, STAMP_LINES, stampOf} from './i80386dx-direct-instructions.js';
+import {createFetchedInstructions} from './i80386dx-general-path.js';
 import {
     assembleWiredClock, assembleWiredTimerIRQ, BIOS_MIDNIGHT, BIOS_TICKS, WIRED_CLOCK_ENTRY, WIRED_TIMER_HOOK_ENTRY, WIRED_TIMER_IRQ_ENTRY
 } from './i80386dx-clock-rom.js';
@@ -1695,8 +1696,11 @@ export function createI80386DXMemoryBoard({
         const direct = {
             ramBytes: sramBytes,
             decoded: createDecodedInstructions(),
+            fetched: createFetchedInstructions(),
             stamps,
             completed: 0,
+            // The count at which the last locked sequence ended.
+            lockedAt: 0,
             wrote: false,
             // A byte sent by COM1 ends the batch while `pauseOnSend` is set.
             pauseOnSend: false,
@@ -1704,7 +1708,7 @@ export function createI80386DXMemoryBoard({
             memoryOnly: false,
             last: {kind: null, address: 0, width: 0, value: 0},
             begin() {
-                this.completed = 0;
+                this.completed = this.lockedAt = 0;
                 this.wrote = false;
                 this.paused = false;
                 let writes = 0, replaced = false;
@@ -1722,6 +1726,7 @@ export function createI80386DXMemoryBoard({
                     // Start again well before a stamp could wrap and repeat.
                     stamp = 0;
                     this.decoded = createDecodedInstructions();
+                    this.fetched = createFetchedInstructions();
                     replaced = true;
                 }
                 if (replaced || writes !== knownWrites) stamps.fill(++stamp);
@@ -1804,6 +1809,7 @@ export function createI80386DXMemoryBoard({
                 this.paused = this.pauseOnSend;
                 return true;
             },
+            canWrite: address => address < sramBytes || isText(address),
             write(address, width, value) {
                 let bank = ram, data = ramCells, lane = address & 3, offset = (address & 0xffff) >>> 2;
                 if (address < sramBytes) {
@@ -2034,7 +2040,8 @@ export function createI80386DXMemoryBoard({
             driveCPUControl(I80386DX_IDLE_CONTROL, 0);
             settleMemory();
         }
-        const {address, data, controlValue, controlZ} = cpu.closeCompletedCycle(last, cpuVector);
+        const {address, data, controlValue, controlZ} = cpu.closeCompletedCycle(last, cpuVector,
+            directMemory.lockedAt === directMemory.completed);
         driveAddress(address, 0);
         driveData(data ?? 0, data === null ? 0xffffffff : 0);
         driveCPUControl(controlValue, controlZ);

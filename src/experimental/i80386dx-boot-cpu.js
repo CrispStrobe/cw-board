@@ -1563,6 +1563,11 @@ export class I80386DXBootCPU {
                     }
                     if (this.#fetchesOnGeneralPath()) {
                         const {completed} = store;
+                        if (this.#byteCount === 0) {
+                            const blocked = this.#general.runWhole(store, limit, interruptLevel === 1 && this.#interrupts);
+                            if (store.completed !== completed) this.#retireGeneral();
+                            if (!blocked) continue;
+                        }
                         this.#startGeneral({type: 'step'});
                         if (store.completed === completed) return;
                         continue;
@@ -1643,7 +1648,7 @@ export class I80386DXBootCPU {
             !(this.#interrupts && interruptLevel === 1 && (this.#cpu.eflags & 0x200));
     }
 
-    closeCompletedCycle(request, vector) { return this.#bus.closeCompletedCycle(request, vector); }
+    closeCompletedCycle(request, vector, locked) { return this.#bus.closeCompletedCycle(request, vector, locked); }
 
     /** The next cycle of the instruction or interrupt; null leaves the bus idle. */
     #nextRequest() {
@@ -1713,7 +1718,7 @@ export class I80386DXBootCPU {
     }
 
     #retireGeneral() {
-        const cpu = this.#cpu, {operation, enteredSoftwareInterrupt} = this.#general;
+        const cpu = this.#cpu, {operation, softwareInterrupts} = this.#general;
         if (this.#bus.locked) this.#bus.releaseLock();
         if (this.#projectBIOS && cpu.cs === 0 && cpu.eip === 0 && !cpu.protectedMode) {
             throw new CircuitFault('UNINITIALIZED_BOOT_VECTOR', 'interrupt or exception without a handler');
@@ -1721,7 +1726,7 @@ export class I80386DXBootCPU {
         if (operation.type === 'interrupt') {
             this.#lastVector = operation.vector;
             this.#interruptCount++;
-        } else if (enteredSoftwareInterrupt) this.#softwareInterruptCount++;
+        } else this.#softwareInterruptCount += softwareInterrupts;
         this.#planned = this.#allowsPlannedForms();
         this.#status = cpu.shutdown ? 'shutdown' : 'running';
         this.#publish();

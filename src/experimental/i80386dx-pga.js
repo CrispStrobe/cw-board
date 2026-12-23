@@ -127,7 +127,7 @@ export class I80386DXPGA {
 
     haltedAt(interruptLevel) { return this.#cpu.haltedAt(interruptLevel); }
 
-    closeCompletedCycle(request, vector) { return this.#cpu.closeCompletedCycle(request, vector); }
+    closeCompletedCycle(request, vector, locked) { return this.#cpu.closeCompletedCycle(request, vector, locked); }
 
     beginPhase(read, packed = false, vector) {
         this.#checkPins(read);

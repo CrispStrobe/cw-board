@@ -191,15 +191,17 @@ export class I80386DXBus {
     /**
      * Take the state and the closing levels of an acknowledged cycle whose
      * transfer the caller has already carried out without wait states.
+     * `locked` marks the last cycle of a locked sequence, whose LOCK# is
+     * still low as it closes.
      */
-    closeCompletedCycle(request, vector) {
+    closeCompletedCycle(request, vector, locked = false) {
         this.submit(request);
         const {address, data, controlValue} = this.#cycle;
         this.#cycle = null;
         this.#state = 'idle';
         this.#writeHold = data;
         return writeBusVector(vector, address >>> 2, data,
-            controlValue | CONTROL_BITS.ads_n | CONTROL_BITS.lock_n, 0);
+            controlValue | CONTROL_BITS.ads_n | (locked ? 0 : CONTROL_BITS.lock_n), 0);
     }
 
     submitInterruptAcknowledge() {

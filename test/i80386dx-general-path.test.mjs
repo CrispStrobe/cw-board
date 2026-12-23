@@ -2,7 +2,8 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {ExperimentalI80386} from '../src/experimental/i80386.js';
 import {I80386DXBootCPU} from '../src/experimental/i80386dx-boot-cpu.js';
-import {i80386InstructionLength} from '../src/experimental/i80386dx-general-path.js';
+import {createDecodedInstructions, STAMP_LINES, stampOf} from '../src/experimental/i80386dx-direct-instructions.js';
+import {createFetchedInstructions, i80386InstructionLength} from '../src/experimental/i80386dx-general-path.js';
 import {bitPins, readBits} from '../src/experimental/digital-circuit.js';
 
 const ADDRESS = bitPins('a', 32).slice(2);
@@ -56,7 +57,7 @@ function bareCore(bytes) {
 
 /** The wired CPU against memory on its pins, or partly through a direct store. */
 function wiredCPU(bytes, {direct = null, waits = () => 0, options = {}} = {}) {
-    const memory = memoryAt(bytes), transfers = [], ports = [], written = new Set();
+    const memory = memoryAt(bytes), transfers = [], cycles = [], ports = [], written = new Set();
     const cpu = new I80386DXBootCPU({enabled: true, hold: true, ...options});
     const pins = {reset: 0, ready_n: 0, bs16_n: 1, hold: 0, nmi: 0, intr: 0};
     let drives = {}, wait = 0, lockedCycles = 0;
@@ -82,6 +83,7 @@ function wiredCPU(bytes, {direct = null, waits = () => 0, options = {}} = {}) {
         if (kind === 'memory-write') for (let i = 0; i < width; i++) {
             written.add((address + i) & (MEMORY_BYTES - 1));
             memory.write(address + i, (value >>> (8 * i)) & 255);
+            store.stamps[stampOf(address + i)]++;
         }
     };
     const phase = () => {
@@ -90,7 +92,7 @@ function wiredCPU(bytes, {direct = null, waits = () => 0, options = {}} = {}) {
         pins.ready_n = Number(wait > 0);
         const writing = drives.w_r === 1;
         const data = writing ? readBits(DATA, name => drives[name] === 'Z' ? 0 : drives[name]) : 0;
-        const result = cpu.endPhase(read);
+        const {lock_n: lockLevel} = drives, result = cpu.endPhase(read);
         if (wait) wait--;
         else if (drives.ads_n === 0) wait = 2 * waits();
         if (!result) return;
@@ -98,10 +100,15 @@ function wiredCPU(bytes, {direct = null, waits = () => 0, options = {}} = {}) {
             result.value = Math.floor(data / 2 ** (8 * (result.address & 3))) % 2 ** (8 * result.width);
         }
         note(result);
+        const {kind, address, width, value} = result;
+        cycles.push({kind, address, width, value, locked: lockLevel === 0});
     };
     const store = {
-        completed: 0, paused: false, last: {}, ramBytes: 0, interruptLevel: 0,
-        begin() { this.completed = 0; },
+        completed: 0, lockedAt: 0, paused: false, last: {}, ramBytes: 0, interruptLevel: 0,
+        stamps: new Int32Array(STAMP_LINES), decoded: createDecodedInstructions(), fetched: createFetchedInstructions(),
+        begin() { this.completed = this.lockedAt = 0; },
+        peekCode: () => -1,
+        canWrite: address => direct(address),
         read(address, width) {
             if (!direct(address)) return -1;
             let value = 0;
@@ -135,15 +142,15 @@ function wiredCPU(bytes, {direct = null, waits = () => 0, options = {}} = {}) {
     phase();
     assert.equal(cpu.canCheckpoint, true);
     return {
-        cpu, memory: bytes, pins, phase, store, transfers, ports, written, get lockedCycles() { return lockedCycles; },
+        cpu, memory: bytes, pins, phase, store, transfers, cycles, ports, written, get lockedCycles() { return lockedCycles; },
         step(limit = 100000) {
             const {retired, status} = cpu.snapshot();
             let started = false;
             for (let count = 0; count < limit; count++) {
-                if (direct && cpu.canCheckpoint === started) {
-                    store.begin();
-                    cpu.runMemoryCycles(1 + count % 3, 0, store);
-                } else phase();
+                store.begin();
+                // One cycle at a time, to stop at the end of the instruction.
+                if (direct) cpu.runMemoryCycles(1, 0, store);
+                if (!store.completed) phase();
                 if (!cpu.canCheckpoint) started = true;
                 else if (started || cpu.snapshot().retired !== retired || cpu.snapshot().status !== status) return;
             }
@@ -331,6 +338,95 @@ function compareWithBareCore(mode, seed, instructions = 8, stats = null, direct 
     }
 }
 
+/** A loop of instructions which mostly end without a fault, around [BX] or [EBX]. */
+function loopCode(next, wide, user) {
+    const code = [], pick = list => list[next(list.length)];
+    const register = () => pick([0, 1, 2, 5, 6, 7]);
+    const operand = reg => next(3) ? [(reg << 3) | (wide ? 3 : 7)] : [0x40 | (reg << 3) | (wide ? 3 : 7), next(16)];
+    const near = opcode => [opcode, ...Array(wide ? 4 : 2).fill(0)];
+    while (code.length < 80) {
+        const reg = register();
+        if (!next(16)) code.push(0xf0, ...pick([[0xff, ...operand(0)], [0x01, ...operand(reg)], [0x0f, 0xab, ...operand(reg)]]));
+        else if (!user && !next(12)) code.push(0x0f, 0x20, 0xd8, 0x0f, 0x22, 0xd8);
+        else {
+            if (!next(4)) code.push(0x66);
+            code.push(...pick([
+                [pick([0x00, 0x01, 0x03, 0x11, 0x23, 0x29, 0x33, 0x39, 0x88, 0x89, 0x8b]), ...operand(reg)],
+                [0x87, ...operand(reg)], [0xff, ...operand(next(2))], [0x0f, 0xb6, ...operand(reg)], [0xff, ...operand(6)],
+                [0x83, ...operand(next(8)), next(256)], [0xd1, ...operand(4)], [0x0f, 0xaf, ...operand(reg)], [0x50 + reg],
+                [0x58 + reg], [0xa5], [0xab], [0xad], [user ? 0x98 : 0x9c], [user ? 0x99 : 0xfb], [0xeb, 0], [0x74, 1, 0x90], [0xc8, 4, 0, 0], [0x90]
+            ]));
+            if (!next(8)) code.push(...near(0xe8), 0x58 + reg);
+        }
+    }
+    return [...code, 0xeb, 0x100 - code.length - 2];
+}
+
+/**
+ * Run random code in batches beside a CPU which stays on its pins. After each
+ * batch both have made the same cycles and hold the same machine.
+ */
+function compareBatches(mode, seed, stats, cycleLimit = 600) {
+    const next = random(seed), image = systemImage(next);
+    // The planned real-mode forms take code only from whole regions.
+    const direct = seed % 3 || mode === 'real' ? () => true : address => (address & 0x1c) !== 0x14;
+    const batched = wiredCPU(image.slice(), {direct}), pins = wiredCPU(image.slice());
+    const state = machineState(batched.cpu.saveState(), mode, next);
+    const looping = seed % 4 !== 0;
+    const code = looping ? loopCode(next, state.instruction.segmentCaches[1].default32,
+        mode === 'user' || mode === 'virtual') : randomCode(next);
+    if (looping) {
+        state.instruction.ebx = 0x800 + next(0x700);
+        if (next(8)) state.instruction.eflags &= ~0x100;
+        if (next(4)) state.instruction.esi = state.instruction.edi = 0x900;
+    }
+    for (const wired of [batched, pins]) {
+        wired.memory.set(code, CODE + state.instruction.eip);
+        wired.cpu.restoreState(structuredClone(state));
+    }
+    const {store} = batched;
+    const attempt = action => {
+        try { action(); } catch (error) { return error; }
+        return null;
+    };
+    let taken = 0, reported = null;
+    for (let turn = 0; taken + batched.cycles.length < cycleLimit; turn++) {
+        const at = `${mode} seed ${seed} turn ${turn}`, before = batched.cpu.snapshot();
+        store.begin();
+        const error = attempt(() => {
+            batched.cpu.runMemoryCycles(1 + next(next(2) ? 12 : 90), 0, store);
+            if (!store.completed) batched.phase();
+        });
+        if (error) {
+            assert.equal(error.code, 'UNSUPPORTED_CPU_STATE', `${at}: ${error.stack}`);
+            while (!reported && pins.cycles.length < cycleLimit + 200) reported = attempt(() => pins.step());
+            assert.equal(reported?.message, error.message, at);
+            return;
+        }
+        taken += store.completed;
+        const total = taken + batched.cycles.length;
+        while (!reported && pins.cycles.length < total) reported = attempt(() => pins.step());
+        if (store.completed) {
+            const {locked, ...cycle} = pins.cycles[total - 1];
+            assert.deepEqual({...store.last}, cycle, at);
+            assert.equal(store.lockedAt === store.completed, locked, at);
+        }
+        if (!batched.cpu.canCheckpoint) continue;
+        assert.equal(pins.cycles.length, total, at);
+        // The board closes the bus after a batch, which this store does not.
+        assert.deepEqual({...batched.cpu.saveState(), bus: null}, {...pins.cpu.saveState(), bus: null}, at);
+        assert.deepEqual(batched.cpu.snapshot(), pins.cpu.snapshot(), at);
+        assert.deepEqual(batched.ports, pins.ports, at);
+        for (const address of new Set([...batched.written, ...pins.written])) {
+            assert.equal(batched.memory[address], pins.memory[address], `${at} memory ${address.toString(16)}`);
+        }
+        const {retired, status} = batched.cpu.snapshot();
+        if (retired - before.retired > 1) stats.whole += retired - before.retired;
+        stats.locked += Number(store.lockedAt > 0);
+        if (status !== 'running') return;
+    }
+}
+
 const MODES = ['real', 'protected16', 'protected32', 'paged', 'user', 'virtual'];
 const RUNS = Number(process.env.I80386DX_GENERAL_RUNS ?? 120);
 for (const mode of (process.env.I80386DX_GENERAL_MODES?.split(',') ?? MODES)) {
@@ -339,6 +435,16 @@ for (const mode of (process.env.I80386DX_GENERAL_MODES?.split(',') ?? MODES)) {
         for (let seed = 1; seed <= RUNS; seed++) compareWithBareCore(mode, seed, 8, stats);
         if (process.env.I80386DX_GENERAL_RUNS) console.log(mode, stats);
         assert.ok(stats.instructions > RUNS, `${stats.instructions} instructions`);
+    });
+}
+
+for (const mode of MODES) {
+    test(`${mode}: batches make the cycles of the pins and leave the same machine`, () => {
+        const stats = {whole: 0, locked: 0};
+        for (let seed = 1; seed <= RUNS; seed++) compareBatches(mode, seed, stats);
+        if (process.env.I80386DX_GENERAL_RUNS) console.log(mode, stats);
+        assert.ok(stats.whole > RUNS, `${stats.whole} instructions`);
+        if (mode !== 'real') assert.ok(stats.locked > RUNS / 8, `${stats.locked} locked`);
     });
 }
 

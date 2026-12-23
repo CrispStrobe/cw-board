@@ -8,6 +8,7 @@ import {
     createI80386DXBootROM, createI80386DXCOM1InterruptROM, createI80386DXFloppyDemoImage, createI80386DXFloppyROM,
     createI80386DXMemoryBoard, createI80386DXTimerInterruptROM, createI80386DXTimerPollROM
 } from '../src/experimental/i80386dx-memory-board.js';
+import {createProtectedModeROM, PROTECTED} from './helpers/i80386dx-protected-rom.mjs';
 
 // Count the memory cycles which bypass the per-phase scheduler, so that a
 // parity result cannot pass merely because every batch fell back to it.
@@ -935,8 +936,12 @@ test('floppy bytes share the bus with running code at every batch length', () =>
     // POST bytes, masks the channel for a while, takes the bus for a locked
     // exchange and halts part way.
     const busy = 'mov cx,30\nagain:\nmov al,6\nout 0ah,al\nnop\nnop\nmov al,2\nout 0ah,al\nmov [0901h],cx\nmov ax,[bx]\nxchg ax,[0905h]\nadd [0903h],ax\nout 80h,al\ndec cx\njnz again\ncli\nhlt';
-    for (const [stepped, budgets] of [['reference', [1000]], ['compiled', [4096]], ['compiled', [8, 9, 10, 11, 14, 21, 97]]]) {
-        const {state, batched} = compare({...base, rom: program(source(busy))}, {limit: 30000, stepped, budgets});
+    // LMSW leaves the segments as they are but takes every instruction off the planned forms.
+    const guarded = `mov ax,1\ndb 0fh,01h,0f0h\n${busy}`;
+    for (const code of [busy, guarded]) for (const [stepped, budgets] of [
+        ['reference', [1000]], ['compiled', [4096]], ['compiled', [8, 9, 10, 11, 14, 21, 97]]
+    ]) {
+        const {state, batched} = compare({...base, rom: program(source(code))}, {limit: 30000, stepped, budgets});
         assert.equal(state.fault, null);
         assert.equal(state.cpu.status, 'halted');
         assert.equal(state.isa8237.transferred, 512);
@@ -960,4 +965,26 @@ test('floppy bytes share the bus with running code at every batch length', () =>
         assert.deepEqual(memory(batched), memory(stepped));
     }
     assert.ok(shared > 0);
+});
+
+test('paged ring 3 code with faults, locks and timer interrupts keeps its phases', () => {
+    const options = {pit: true, pic: true, interrupts: true, dma: true, rom: createProtectedModeROM()};
+    const requestDMA = (board, turn) => {
+        if (turn % 9 === 4) board.requestDMA({kind: 'memory-write', address: 0x7800 + (turn & 0xfc), width: 4, value: turn});
+    };
+    const permuted = wires => rewire('ram2', {...reversedPins('d', 8), ...reversedPins('a', 15)})(rewire('ram3', {d0: 'd1', d1: 'd0'})(wires));
+    // Uneven batches end between the read and the write of a locked INC.
+    for (const [editWires, stepped, budgets, before] of [
+        [undefined, 'compiled', BUDGETS, undefined], [undefined, 'compiled', [1000], requestDMA],
+        [permuted, 'compiled', [11, 19, 45, 97, 503], requestDMA], [undefined, 'reference', [77, 1000], undefined]
+    ]) {
+        const {state, direct, checkpoints, batched} = compare({...options, ...(editWires && {editWires})},
+            {limit: 90000, stepped, budgets, before});
+        assert.equal(state.cpu.status, 'halted');
+        assert.equal(state.postByte, PROTECTED.exitPost);
+        assert.ok(state.cpu.interruptCount >= 3);
+        assert.deepEqual(sram(batched, PROTECTED.locked, 2), Uint8Array.of(40, 0));
+        assert.ok(direct > 1000, String(direct));
+        assert.ok(stepped !== 'compiled' || checkpoints > 10, String(checkpoints));
+    }
 });
