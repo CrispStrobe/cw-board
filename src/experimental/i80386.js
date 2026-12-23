@@ -870,6 +870,10 @@ export class ExperimentalI80386 {
     this._rejectUnsupportedX87 = options.rejectUnsupportedX87 === true;
     this.read = bus.read ?? (() => 0);
     this.read32 = bus.read32 ?? null;
+    // Optional word forms of read and write, equivalent to two ordered bytes.
+    // The translation cache has to see each byte written to a page table.
+    this._readWord = bus.readWord ?? null;
+    this._writeWord = options.translationCache ? null : bus.writeWord ?? null;
     this.fetch = bus.fetch ?? this.read;
     this.fetchRam32 = bus.fetchRam32 ?? null;
     // Bytes at CS:EIP which the host has already fetched and limit-checked.
@@ -1947,6 +1951,7 @@ export class ExperimentalI80386 {
     if ((size === 2 || size === 4) && ((a & 0xfff) + size <= 0x1000)) {
       const physical = this._translate(a >>> 0, options);
       if (size === 2) {
+        if (this._readWord !== null) return this._readWord(physical);
         const low = this.read(physical) & 255;
         const high = this.read((physical + 1) >>> 0) & 255;
         return low | (high << 8);
@@ -1977,6 +1982,10 @@ export class ExperimentalI80386 {
     if ((size === 2 || size === 4) && ((a & 0xfff) + size <= 0x1000)) {
       const physical = this._translate(a >>> 0, access);
       if (size === 2) {
+        if (this._writeWord !== null) {
+          this._writeWord(physical >>> 0, v & 0xffff);
+          return;
+        }
         this.write(physical >>> 0, v & 255);
         this.write((physical + 1) >>> 0, (v >>> 8) & 255);
         return;

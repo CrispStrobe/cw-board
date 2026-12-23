@@ -61,7 +61,7 @@ test('16-bit addressing forms keep their base registers and default segments', (
     }
 });
 
-test('an instruction staged by the host runs like one fetched bytewise', () => {
+test('staged instructions and word callbacks match bytewise bus access', () => {
     let seed = 0x386;
     const random = limit => {
         seed = (Math.imul(seed, 1103515245) + 12345) >>> 0;
@@ -73,7 +73,7 @@ test('an instruction staged by the host runs like one fetched bytewise', () => {
         return {outcome, writes, bytes: cpu._instructionBytes, state: cpu._snapshotInstruction()};
     };
     const prefixes = [[], [], [], [0x66], [0x67], [0x66, 0x67], [0x2e], [0xf3]];
-    let retired = 0, staged = 0;
+    let retired = 0, staged = 0, words = 0;
     for (let round = 0; round < 40; round++) {
         for (let opcode = 0; opcode < 256; opcode++) {
             const code = [...prefixes[random(prefixes.length)], opcode];
@@ -86,7 +86,14 @@ test('an instruction staged by the host runs like one fetched bytewise', () => {
             const fetched = [];
             const fast = machine(code, {
                 stagedInstruction: {bytes: Uint8Array.from(code), count},
-                fetch: address => { fetched.push(address); return fast.memory[address]; }
+                fetch: address => { fetched.push(address); return fast.memory[address]; },
+                readWord: address => { words++; return fast.memory[address] | (fast.memory[address + 1] << 8); },
+                writeWord: (address, value) => {
+                    words++;
+                    fast.writes.push([address, value & 0xff], [address + 1, value >>> 8]);
+                    fast.memory[address] = value;
+                    fast.memory[address + 1] = value >>> 8;
+                }
             });
             for (const {cpu} of [plain, fast]) Object.assign(cpu, registers);
             const expected = run(plain);
@@ -97,5 +104,6 @@ test('an instruction staged by the host runs like one fetched bytewise', () => {
             if (!fetched.length) staged++;
         }
     }
-    assert.ok(retired > 5000 && staged > 5000, `${retired} retired, ${staged} fully staged`);
+    assert.ok(retired > 5000 && staged > 5000 && words > 1000,
+        `${retired} retired, ${staged} fully staged, ${words} word callbacks`);
 });

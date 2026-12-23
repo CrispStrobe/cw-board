@@ -1138,6 +1138,9 @@ const createOperand = () => ({
     kind: null, width: 0, address: 0, completed: 0, accessed: 0, bytes: [0, 0, 0, 0], locked: false, farCallFrame: false
 });
 
+const holdsWord = (operand, kind, address) => operand !== null && operand.kind === kind &&
+    operand.accessed + 2 <= operand.width && address === operand.address + operand.accessed;
+
 const createFrame = (stage, transfers = null) => ({
     stage, vector: 0, nmi: false, software: false, stackAddress: 0, size: 0,
     transfers, readAddresses: [], reads: [], accessed: 0, writes: []
@@ -1194,31 +1197,51 @@ export class I80386DXBootCPU {
         const reject = () => {
             throw new CircuitFault('UNSUPPORTED_CPU_ACCESS', 'boot subset does not support this I/O operation');
         };
+        const read = address => {
+            if (this.#frame) return this.#readFrameByte(address);
+            const memory = this.#sourceOperand();
+            const index = this.#operandByte('memory-read', address, memory);
+            return memory.bytes[index];
+        };
+        const write = (address, value) => {
+            if (this.#frame) {
+                const frame = this.#frame;
+                if (frame.stage !== 'entry' || frame.writes.length >= 6 ||
+                    address !== frame.stackAddress + frame.writes.length) {
+                    throw new CircuitFault('BOOT_FRAME_MISMATCH', 'unexpected interrupt frame write');
+                }
+                frame.writes.push(value);
+                return;
+            }
+            const memory = this.#writeOperand ?? this.#memory;
+            const index = this.#operandByte('memory-write', address, memory);
+            memory.bytes[index] = value;
+        };
         this.#cpu = new ExperimentalI80386({
             stagedInstruction: this.#staged,
             fetch: () => {
                 throw new CircuitFault('BOOT_FETCH_MISMATCH', 'core requested a byte outside the wired instruction');
             },
-            read: address => {
-                if (this.#frame) return this.#readFrameByte(address);
-                const source = this.#comparison?.source;
-                const memory = source && source.accessed < source.width ? source : this.#memory;
-                const index = this.#operandByte('memory-read', address, memory);
-                return memory.bytes[index];
+            read,
+            write,
+            readWord: address => {
+                const memory = this.#frame ? null : this.#sourceOperand();
+                if (!holdsWord(memory, 'memory-read', address)) return read(address) | (read(address + 1) << 8);
+                const index = memory.accessed;
+                memory.accessed = index + 2;
+                return memory.bytes[index] | (memory.bytes[index + 1] << 8);
             },
-            write: (address, value) => {
-                if (this.#frame) {
-                    const frame = this.#frame;
-                    if (frame.stage !== 'entry' || frame.writes.length >= 6 ||
-                        address !== frame.stackAddress + frame.writes.length) {
-                        throw new CircuitFault('BOOT_FRAME_MISMATCH', 'unexpected interrupt frame write');
-                    }
-                    frame.writes.push(value);
+            writeWord: (address, value) => {
+                const memory = this.#frame ? null : this.#writeOperand ?? this.#memory;
+                if (!holdsWord(memory, 'memory-write', address)) {
+                    write(address, value & 0xff);
+                    write(address + 1, value >>> 8);
                     return;
                 }
-                const memory = this.#writeOperand ?? this.#memory;
-                const index = this.#operandByte('memory-write', address, memory);
-                memory.bytes[index] = value;
+                const index = memory.accessed;
+                memory.accessed = index + 2;
+                memory.bytes[index] = value & 0xff;
+                memory.bytes[index + 1] = value >>> 8;
             },
             inPort: (address, width) => {
                 const input = this.#pendingInput;
@@ -1906,6 +1929,12 @@ export class I80386DXBootCPU {
             this.#memory = null;
             this.#publish();
         }
+    }
+
+    // CMPS consumes its source before its destination.
+    #sourceOperand() {
+        const source = this.#comparison?.source;
+        return source && source.accessed < source.width ? source : this.#memory;
     }
 
     #operandByte(kind, address, memory = this.#memory) {
