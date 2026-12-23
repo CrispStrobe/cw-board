@@ -28,6 +28,16 @@ function byteWidthMask(width) {
     return 0xffffffff >>> (32 - 8 * width);
 }
 
+function statusControl(write, memory, data) {
+    return (write ? CONTROL_BITS.w_r : 0) | (memory ? CONTROL_BITS.m_io : 0) | (data ? CONTROL_BITS.d_c : 0);
+}
+
+/** Byte enables and status of a request, without ADS# and LOCK#. */
+function cycleControl({kind, address, width}) {
+    const enables = ((1 << width) - 1) << (address & 3);
+    return (~enables & BYTE_ENABLE_MASK) | statusControl(...CYCLES[kind]);
+}
+
 function mirrorUpperWord(word) {
     return (word & 0xffff0000) | (word >>> 16);
 }
@@ -52,8 +62,8 @@ export function decodeI80386DXInterruptAcknowledge(read) {
     return address === 1 ? 1 : 2;
 }
 
-export function describeI80386DXBus(id, hold) {
-    return {id, pins: [...INPUTS, ...(hold ? ['hold'] : []), ...OUTPUTS], outputs: [...OUTPUTS]};
+export function describeI80386DXBus(id, hold, pipelining = false) {
+    return {id, pins: [...INPUTS, ...(hold ? ['hold'] : []), ...(pipelining ? ['na_n'] : []), ...OUTPUTS], outputs: [...OUTPUTS]};
 }
 
 export function writeBusVector(target, address, data, controlValue, controlZ) {
@@ -64,7 +74,7 @@ export function writeBusVector(target, address, data, controlValue, controlZ) {
     return target;
 }
 
-/** Non-pipelined 32/16-bit bus phase model. See docs/I80386DX-BUS.md. */
+/** 32/16-bit bus phase model with optional address pipelining. See docs/I80386DX-BUS.md. */
 export class I80386DXBus {
     #state = 'reset-required';
     #phase = 1;
@@ -72,25 +82,39 @@ export class I80386DXBus {
     #cycle = null;
     #cycleBuffer = {
         kind: null, address: 0, width: 0, lane: 0, write: 0, word: 0,
-        waits: 0, secondBeat: false, lowerWord: 0, controlValue: 0, data: null
+        waits: 0, secondBeat: false, pipelined: false, lowerWord: 0, controlValue: 0, data: null
     };
     #writeHold = null;
     #interruptBeat = 0;
     #interruptGap = 0;
     #locked = false;
     #holdEnabled;
+    // The request whose address is out early, and whether NA# was sampled.
+    #nextCycle;
+    #next = null;
+    #addressRequested = false;
 
-    constructor({enabled = false, hold = false} = {}) {
+    /**
+     * `nextCycle` enables the NA# input. The bus calls it once NA# has been
+     * sampled, for the request which certainly follows the open one, or null.
+     */
+    constructor({enabled = false, hold = false, nextCycle = null} = {}) {
         if (enabled !== true) throw new CircuitFault('EXPERIMENT_DISABLED', 'enabled:true required');
         this.#holdEnabled = hold;
+        this.#nextCycle = nextCycle;
     }
 
     part(id = 'cpu') {
-        return describeI80386DXBus(id, this.#holdEnabled);
+        return describeI80386DXBus(id, this.#holdEnabled, this.#nextCycle !== null);
     }
 
     get canSubmit() {
         return this.#state === 'idle' && this.#phase === 1 && !this.#open;
+    }
+
+    /** The cycle which starts in this phase after its address went out early. */
+    get pipelinedCycle() {
+        return this.#state === 'T1P' && this.#phase === 1 && !this.#open ? this.#cycle : null;
     }
 
     /** An idle bus that only alternates its two clock phases. */
@@ -103,7 +127,8 @@ export class I80386DXBus {
         return structuredClone({
             state: this.#state, phase: this.#phase, cycle: this.#cycle,
             writeHold: this.#writeHold, interruptBeat: this.#interruptBeat,
-            interruptGap: this.#interruptGap, locked: this.#locked
+            interruptGap: this.#interruptGap, locked: this.#locked,
+            ...(this.#nextCycle ? {next: this.#next, addressRequested: this.#addressRequested} : {})
         });
     }
 
@@ -116,6 +141,8 @@ export class I80386DXBus {
         this.#interruptBeat = state.interruptBeat;
         this.#interruptGap = state.interruptGap;
         this.#locked = state.locked;
+        this.#next = state.next ?? null;
+        this.#addressRequested = state.addressRequested ?? false;
     }
 
     get locked() { return this.#locked; }
@@ -125,10 +152,14 @@ export class I80386DXBus {
         this.#locked = false;
     }
 
-    submit({kind, address, width, value, locked = false}) {
+    submit(request) {
         if (!this.canSubmit) {
             throw new CircuitFault('BUS_UNAVAILABLE', 'requires reset and the start of an idle bus period');
         }
+        this.#startRequest(request);
+    }
+
+    #startRequest({kind, address, width, value, locked = false}) {
         if (!Object.hasOwn(CYCLES, kind)) throw new RangeError('unsupported 386DX bus cycle');
         const [write, memory, data] = CYCLES[kind];
         if ((locked || this.#locked) && (!memory || !data)) {
@@ -143,9 +174,18 @@ export class I80386DXBus {
             throw new RangeError('write value does not fit the byte lanes');
         }
         if (locked) this.#locked = true;
-        const control = (write ? CONTROL_BITS.w_r : 0) |
-            (memory ? CONTROL_BITS.m_io : 0) | (data ? CONTROL_BITS.d_c : 0);
+        const control = statusControl(write, memory, data);
         this.#startCycle(kind, address, width, value, control);
+    }
+
+    /** Let the next address out if NA# was sampled and a request is pending. */
+    #issueNextAddress() {
+        const request = this.#nextCycle();
+        // LOCK# may rise only after the last locked cycle has ended.
+        if (!request || (this.#locked && !request.locked)) return;
+        const {kind, address, width, value, locked = false} = request;
+        this.#next = {kind, address, width, value, locked};
+        this.#state = 'T2P';
     }
 
     /**
@@ -188,6 +228,7 @@ export class I80386DXBus {
         cycle.word = word;
         cycle.waits = 0;
         cycle.secondBeat = false;
+        cycle.pipelined = false;
         cycle.lowerWord = 0;
         cycle.controlValue = (~enables & BYTE_ENABLE_MASK) | control;
         // Upper-only writes always mirror their bytes to the lower pins.
@@ -211,12 +252,13 @@ export class I80386DXBus {
         const held = this.#state === 'hold';
         const cycle = this.#cycle;
         // Hold the previous write through phase one of the following state.
-        const data = held ? null : this.#phase === 1 && this.#state !== 'T2'
+        const early = this.#state === 'T2P' ? this.#next : null;
+        const data = held ? null : this.#phase === 1 && this.#state !== 'T2' && !early
             ? this.#writeHold : cycle?.data ?? null;
-        const address = held || !cycle ? null : cycle.address >>> 2;
+        const address = held || !cycle ? null : (early ?? cycle).address >>> 2;
         const controlValue = held ? CONTROL_BITS.hlda :
-            (cycle?.controlValue ?? BYTE_ENABLE_MASK) |
-            (this.#state === 'T1' ? 0 : CONTROL_BITS.ads_n) |
+            (early ? cycleControl(early) : cycle?.controlValue ?? BYTE_ENABLE_MASK) |
+            (this.#state === 'T1' || early ? 0 : CONTROL_BITS.ads_n) |
             (!this.#locked && this.#interruptBeat === 0 ? CONTROL_BITS.lock_n : 0);
         // Vector callers bind this pin order once, including the HOLD release mask.
         if (packed === 'vector') {
@@ -239,22 +281,29 @@ export class I80386DXBus {
             if (this.#phase === 1) {
                 this.#phase = 2;
                 this.#writeHold = null;
+                if (this.#nextCycle && !this.#addressRequested && this.#interruptBeat === 0 &&
+                    (this.#state === 'T2' || this.#state === 'T1P')) {
+                    // BS16# has priority when both are asserted.
+                    this.#addressRequested = input(read, 'na_n') === 0 && input(read, 'bs16_n') === 1;
+                }
                 return null;
             }
             this.#phase = 1;
-            if (this.#state === 'T1') {
+            if (this.#state === 'T1' || this.#state === 'T1P') {
                 this.#state = 'T2';
+                if (this.#addressRequested) this.#issueNextAddress();
                 return null;
             }
             if (this.#state === 'inta-gap') {
                 if (--this.#interruptGap === 0) this.#startInterruptBeat(2);
                 return null;
             }
-            if (this.#state !== 'T2') return null;
+            if (this.#state !== 'T2' && this.#state !== 'T2P') return null;
 
             const cycle = this.#cycle;
             if (input(read, 'ready_n')) {
                 cycle.waits++;
+                if (this.#addressRequested && this.#state === 'T2') this.#issueNextAddress();
                 return null;
             }
             return this.#interruptBeat ? this.#acknowledgeInterrupt(read, cycle) : this.#acknowledge(read, cycle, readDataWord);
@@ -284,6 +333,9 @@ export class I80386DXBus {
         if (cycle.secondBeat && !narrow) {
             throw new CircuitFault('BUS_SIZE_MISMATCH', 'BS16# must remain asserted for the second beat');
         }
+        if (narrow && this.#addressRequested) {
+            throw new CircuitFault('BUS_SIZE_MISMATCH', 'BS16# must stay negated once NA# has been sampled');
+        }
 
         // Even when logical bytes are ignored, every read pin needs a defined level.
         const data = cycle.write ? 0 : readDataWord ? readDataWord() : readBits(DATA, pin => input(read, pin));
@@ -302,15 +354,25 @@ export class I80386DXBus {
         const word = upperWordRemapped ? (cycle.lowerWord | (data << 16)) >>> 0 : data;
         const value = cycle.write ? undefined :
             ((word >>> (8 * cycle.lane)) & byteWidthMask(cycle.width)) >>> 0;
-        this.#cycle = null;
+        const result = {kind: cycle.kind, address: cycle.address, width: cycle.width, waits: cycle.waits, value};
+        if (this.#nextCycle) result.pipelined = cycle.pipelined;
+        const next = this.#next;
+        this.#cycle = this.#next = null;
+        this.#addressRequested = false;
         this.#state = 'idle';
-        return {kind: cycle.kind, address: cycle.address, width: cycle.width, waits: cycle.waits, value};
+        if (next) {
+            this.#startRequest(next);
+            this.#cycle.pipelined = true;
+            this.#state = 'T1P';
+        }
+        return result;
     }
 
     #reset() {
         this.#state = 'reset';
         this.#phase = 1;
-        this.#cycle = null;
+        this.#cycle = this.#next = null;
+        this.#addressRequested = false;
         this.#writeHold = null;
         this.#interruptBeat = 0;
         this.#interruptGap = 0;

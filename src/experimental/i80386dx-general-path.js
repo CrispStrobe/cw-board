@@ -186,17 +186,32 @@ export class I80386DXGeneralPath {
 
     /** The bus cycle which the operation waits for. */
     get request() {
-        const entry = this.#log[this.#issued], transfer = this.#transfer;
+        const entry = this.#log[this.#issued];
+        return this.#transferAt(entry, entry.done);
+    }
+
+    /** The cycle after `request`, or null while that depends on its data. */
+    get followingRequest() {
+        const entry = this.#log[this.#issued];
+        if (entry.kind === 'page-update') return null;
+        const done = entry.done + this.request.width;
+        if (done < entry.width) return this.#transferAt(entry, done);
+        const next = this.#log[this.#issued + 1];
+        return next ? this.#transferAt(next, 0) : null;
+    }
+
+    #transferAt(entry, done) {
+        const transfer = this.#transfer;
         const {address, width} = entry;
         const updating = entry.kind === 'page-update';
         transfer.kind = updating ? (entry.reading ? 'memory-read' : 'memory-write') : entry.kind;
         const port = entry.kind === 'io-read' || entry.kind === 'io-write';
-        transfer.address = port ? (address + entry.done) & 0xffff : (address + entry.done) >>> 0;
-        transfer.width = port ? 1 : laneWidth(transfer.address, width - entry.done);
+        transfer.address = port ? (address + done) & 0xffff : (address + done) >>> 0;
+        transfer.width = port ? 1 : laneWidth(transfer.address, width - done);
         transfer.value = 0;
         if (transfer.kind === 'memory-write' || transfer.kind === 'io-write') {
             transfer.value = transfer.width === 4 ? entry.value :
-                (entry.value >>> (8 * entry.done)) & (2 ** (8 * transfer.width) - 1);
+                (entry.value >>> (8 * done)) & (2 ** (8 * transfer.width) - 1);
         }
         transfer.locked = entry.locked;
         return transfer;

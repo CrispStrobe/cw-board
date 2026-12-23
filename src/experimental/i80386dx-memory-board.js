@@ -62,6 +62,10 @@ const MEMORY_CYCLE_PHASES = 4;
 const FLOPPY_BYTE_PHASES = 8;
 const SHARED_FLOPPY_BYTE_PHASES = 10;
 const ISA_BUS_YIELD_PHASES = 3;
+// A cycle without an early address takes one wait state on the pipelined board.
+const PIPELINE_START_PHASES = 6;
+const PIPELINE_OUTPUTS = ['na_n', 'latch_enable'];
+const LATCHED = [...ADDRESS, ...ENABLE, 'w_r', 'm_io', 'd_c'];
 const IO_SELECT_PINS = [...ADDRESS, ...ENABLE, 'm_io'];
 const BYTE_IO_PINS = [...IO_SELECT_PINS, 'w_r', ...DATA];
 const BYTE_ENABLE_LANES = [0b1110, 0b1101, 0b1011, 0b0111];
@@ -565,6 +569,7 @@ export function createI80386DXMemoryBoard({
     isa8237 = atDMA || floppy,
     dma = isa8237,
     hold = dma,
+    pipelining = false,
     editWires = wires => wires,
     checkpoint,
     nativeBusModule,
@@ -578,6 +583,8 @@ export function createI80386DXMemoryBoard({
     if (interrupts && !pic) throw new RangeError('interrupts requires the wired PIC');
     if (typeof nmi !== 'boolean') throw new TypeError('nmi');
     if (typeof hold !== 'boolean' || typeof dma !== 'boolean') throw new TypeError('hold and dma must be boolean');
+    if (typeof pipelining !== 'boolean') throw new TypeError('pipelining');
+    if (pipelining && nativeBusModule !== undefined) throw new RangeError('pipelining requires the JavaScript bus');
     if (typeof isa8237 !== 'boolean' || typeof atDMA !== 'boolean') throw new TypeError('isa8237 and atDMA must be boolean');
     if (typeof floppy !== 'boolean' || typeof floppyWritable !== 'boolean') {
         throw new TypeError('floppy and floppyWritable must be boolean');
@@ -599,7 +606,7 @@ export function createI80386DXMemoryBoard({
             ? createI80386DXFloppyBootROM({cascade: atDMA, int13: true, floppyGeometry: diskette.geometry, serialTeletype, sramBytes, pit})
             : createI80386DXBootROM();
     }
-    const cpuOptions = {enabled, interrupts, nmi, hold, serialTeletype, floppyBIOS, nativeBusModule};
+    const cpuOptions = {enabled, interrupts, nmi, hold, serialTeletype, floppyBIOS, pipelining, nativeBusModule};
     const cpu = pga ? new I80386DXPGA(cpuOptions) : new I80386DXBootCPU(cpuOptions);
     if (!(rom instanceof Uint8Array) || rom.length !== ROM_SIZE) throw new RangeError('ROM must be a 64 KiB Uint8Array');
     if (typeof com1 !== 'boolean') throw new TypeError('com1');
@@ -672,12 +679,13 @@ export function createI80386DXMemoryBoard({
     if (interrupts) delete packageInputs.intr;
     if (nmi) delete packageInputs.nmi;
     if (hold) delete packageInputs.hold;
+    if (pipelining) delete packageInputs.na_n;
     const inputPins = ['reset', 'bs16_n', 'vcc', 'gnd', ...Object.keys(packageInputs)];
     const parts = [
         cpu.part(), create386DXMemoryDecoder({romLowAlias, sramBytes, textMemory: serialTeletype}),
         {id: 'control', pins: ['ads_n', 'w_r', 'ram_selected', 'post_selected', 'ready_n', 'ram_we_n',
-            ...(interrupts ? [...INTA_INPUTS, 'inta_n'] : [])],
-        outputs: ['ready_n', 'ram_we_n', ...(interrupts ? ['inta_n'] : [])]},
+            ...(interrupts ? [...INTA_INPUTS, 'inta_n'] : []), ...(pipelining ? PIPELINE_OUTPUTS : [])],
+        outputs: ['ready_n', 'ram_we_n', ...(interrupts ? ['inta_n'] : []), ...(pipelining ? PIPELINE_OUTPUTS : [])]},
         {id: 'post', pins: DATA.slice(0, 8)},
         {id: 'inputs', pins: inputPins, outputs: inputPins}
     ];
@@ -782,6 +790,20 @@ export function createI80386DXMemoryBoard({
             for (const [i, pin] of CHIP_ADDRESS.entries()) wires.push(wire('cpu', ADDRESS[i], id, pin));
             for (const [i, pin] of bitPins('d', 8).entries()) wires.push(wire('cpu', DATA[lane * 8 + i], id, pin));
         }
+    }
+
+    if (pipelining) {
+        // The next address may be out before a cycle ends, so everything which
+        // decodes one takes it from a transparent latch.
+        for (const link of wires) {
+            if (link.from !== 'cpu' || !LATCHED.includes(link.fromTerminal)) continue;
+            link.from = 'latch';
+            link.fromTerminal += '_q';
+        }
+        const latched = LATCHED.map(pin => `${pin}_q`);
+        parts.push({id: 'latch', pins: [...LATCHED, 'le', ...latched], outputs: latched});
+        wires.push(...LATCHED.map(pin => wire('cpu', pin, 'latch')),
+            wire('control', 'latch_enable', 'latch', 'le'), wire('control', 'na_n', 'cpu'));
     }
 
     const Circuit = compiled ? CompiledDigitalCircuit : DigitalCircuit;
@@ -999,6 +1021,10 @@ export function createI80386DXMemoryBoard({
     const dmaControlReleaseMask = (1 << dmaControlPins.length) - 1;
     const readDMA = dmaBinding?.require ?? (pin => circuit.require('dma', pin));
     const driveReady = bindOutput('control', 'ready_n');
+    const driveNextAddress = pipelining ? bindOutput('control', 'na_n') : null;
+    const driveLatchEnable = pipelining ? bindOutput('control', 'latch_enable') : null;
+    // The strobe of the next cycle came while this one was still open.
+    let addressIssued = false, pipelinedCycle = false;
     let releaseReady = true;
     const driveWriteEnable = bindOutput('control', 'ram_we_n');
     let writeEnableInitialized = false;
@@ -1226,6 +1252,13 @@ export function createI80386DXMemoryBoard({
         burstChannel = null;
     }
 
+    /** An open latch follows its inputs; a closed one keeps its outputs. */
+    function settleAddressLatch() {
+        if (circuit.require('latch', 'le') !== 1) return;
+        circuit.drive('latch', Object.fromEntries(LATCHED.map(pin => [`${pin}_q`, circuit.read('latch', pin)])));
+        circuit.settle();
+    }
+
     function finishDMA(transfer) {
         const channel = dmaJob.channel;
         if (transfer.kind === 'memory-read') dmaJob.readValue += transfer.value * 256 ** dmaJob.completed;
@@ -1276,6 +1309,10 @@ export function createI80386DXMemoryBoard({
             if (!writeEnableInitialized) {
                 inputsChanged = driveWriteEnable(1) || inputsChanged;
                 writeEnableInitialized = true;
+            }
+            if (pipelining) {
+                inputsChanged = driveLatchEnable(Number(reset || busPhase < 2)) || inputsChanged;
+                inputsChanged = driveNextAddress(1) || inputsChanged;
             }
             if (nmi) inputsChanged = driveNMI(Number(nmiLevel && !reset)) || inputsChanged;
             if (dma) {
@@ -1427,6 +1464,7 @@ export function createI80386DXMemoryBoard({
             busHeld = held;
             if (hold) holdAcknowledge = readHoldProbe ? readHoldProbe() : Number(held);
             const dmaDrive = dmaBus && (dmaJob || reset) ? beginDMA(held, reset) : false;
+            if (pipelining) settleAddressLatch();
             const verifyActive = dmaDrive === 'verify';
             // An active cycle can carry zero data or leave the lanes at Z.
             const dmaActive = dmaDrive !== false && !verifyActive;
@@ -1437,8 +1475,14 @@ export function createI80386DXMemoryBoard({
             posting = nextPosting;
             writingRam = nextWritingRam;
             if (reset || !busActive) busPhase = 0;
-            else if (busPhase || readAddressStrobe() === 0) busPhase++;
-            const acknowledge = !holdReady && busPhase >= 4 && busPhase % 2 === 0;
+            else if (busPhase || addressIssued || readAddressStrobe() === 0) busPhase++;
+            if (busPhase < 2) {
+                pipelinedCycle = addressIssued && busPhase === 1;
+                addressIssued = false;
+            }
+            // Memory which needs a wait state meets an early address without one.
+            const cyclePhases = pipelining && !pipelinedCycle ? PIPELINE_START_PHASES : MEMORY_CYCLE_PHASES;
+            const acknowledge = !holdReady && busPhase >= cyclePhases && busPhase % 2 === 0;
             let verifyComplete = false;
             if (verifyActive) {
                 dmaJob.verifyPhases = (dmaJob.verifyPhases ?? 0) + 1;
@@ -1466,6 +1510,8 @@ export function createI80386DXMemoryBoard({
                     else driveDeviceData('pic', bitDrives(DATA.slice(0, 8), wiredVector));
                 }
             }
+            if (pipelining && !dmaActive && intaBeat === null && busPhase >= (pipelinedCycle ? 1 : 3) &&
+                driveNextAddress(0)) circuit.settle();
             if (acknowledge) {
                 driveReady(0);
                 releaseReady = true;
@@ -1529,6 +1575,7 @@ export function createI80386DXMemoryBoard({
                 if (intaBeat === 2) wiredVector = null;
                 intaBeat = null;
                 busPhase = 0;
+                addressIssued = pipelining && !dmaActive && readAddressStrobe() === 0;
                 if (completed.kind === 'memory-write') directMemory?.noteWrite(completed.address, completed.width);
             }
             if (deviceAccess) {
@@ -1589,7 +1636,7 @@ export function createI80386DXMemoryBoard({
     // Authored wires may form those nets in any order, permute a memory chip's
     // address or data lines, or move a PIC request. Any other change keeps
     // every phase on the nets.
-    const memoryMap = compiled && !nmi && (!hold || dma) && nativeBusModule === undefined &&
+    const memoryMap = compiled && !nmi && !pipelining && (!hold || dma) && nativeBusModule === undefined &&
         nativePITModule === undefined && nativeUARTModule === undefined ? recoverMemoryMap({
             nets: circuit.parent, stock: stockNets,
             memories: [...memories].map(([id, chip]) => ({id, readOnly: chip.kind === '28c256'})),
@@ -2061,7 +2108,7 @@ export function createI80386DXMemoryBoard({
     // Bindings, net frontiers and pin readers belong to the newly built board.
     const checkpointTopology = JSON.stringify({
         netBackend, cpuPackage, romLowAlias, sramBytes, com1, pit, pic, interrupts,
-        nmi, atDMA, floppy, floppyBIOS, isa8237, dma, hold, floppyWritable,
+        nmi, atDMA, floppy, floppyBIOS, isa8237, dma, hold, floppyWritable, ...(pipelining ? {pipelining} : {}),
         wires: editedWires
     });
     const checkpointFormat = 'bw-wired-386dx-v1';

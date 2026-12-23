@@ -46,7 +46,7 @@ function level(read, pin) {
 // The CPU samples these signals every phase or bus cycle. Name them here
 // so that only the remaining pins need a lookup in the reader table.
 function phaseSignalReader(readers) {
-    const {reset, ready_n: ready, hold, intr, nmi, bs16_n: busSize} = readers;
+    const {reset, ready_n: ready, hold, intr, nmi, bs16_n: busSize, na_n: nextAddress} = readers;
     return signal => {
         switch (signal) {
             case 'reset': return reset();
@@ -55,6 +55,7 @@ function phaseSignalReader(readers) {
             case 'intr': return intr();
             case 'nmi': return nmi();
             case 'bs16_n': return busSize();
+            case 'na_n': return nextAddress();
             default: return readers[signal]();
         }
     };
@@ -72,7 +73,8 @@ export class I80386DXPGA {
     constructor(options) {
         this.#idleInputs = Object.entries(I80386DX_PGA_IDLE_INPUTS)
             .filter(([signal]) => !(signal === 'intr' && options?.interrupts === true) &&
-                !(signal === 'nmi' && options?.nmi === true) && !(signal === 'hold' && options?.hold === true))
+                !(signal === 'nmi' && options?.nmi === true) && !(signal === 'hold' && options?.hold === true) &&
+                !(signal === 'na_n' && options?.pipelining === true))
             .map(([signal, idle]) => ({signal, idle, pin: i80386DXPackagePin(signal)}));
         this.#cpu = new I80386DXBootCPU(options);
     }

@@ -1298,13 +1298,14 @@ export class I80386DXBootCPU {
     #nativePending = false;
     #nativePhases = 0;
 
-    constructor({enabled = false, interrupts = false, nmi = false, hold = false, serialTeletype = false, floppyBIOS = false, nativeBusModule} = {}) {
+    constructor({enabled = false, interrupts = false, nmi = false, hold = false, serialTeletype = false, floppyBIOS = false, pipelining = false, nativeBusModule} = {}) {
         this.#interrupts = interrupts;
         this.#serialTeletype = serialTeletype;
         this.#floppyBIOS = floppyBIOS;
         this.#hasNMI = nmi;
         this.#holdEnabled = hold;
-        this.#bus = nativeBusModule === undefined ? new I80386DXBus({enabled, hold}) :
+        this.#bus = nativeBusModule === undefined ? new I80386DXBus({
+            enabled, hold, nextCycle: pipelining ? () => this.#followingRequest() : null}) :
             new NativeI80386DXBus({enabled, hold, module: nativeBusModule});
         const reject = () => {
             throw new CircuitFault('UNSUPPORTED_CPU_ACCESS', 'boot subset does not support this I/O operation');
@@ -1471,6 +1472,13 @@ export class I80386DXBootCPU {
                 if (request) {
                     if (this.#bus.locked && !request.locked) this.#bus.releaseLock();
                     this.#bus.submit(request);
+                }
+            }
+            const issued = reset ? null : this.#bus.pipelinedCycle;
+            if (issued) {
+                const request = this.#nextRequest();
+                if (request?.kind !== issued.kind || request.address !== issued.address || request.width !== issued.width) {
+                    throw new CircuitFault('BOOT_OPERAND_MISMATCH', 'the instruction does not need the pipelined cycle');
                 }
             }
             return this.#bus.beginPhase(read, packed, vector);
@@ -1647,6 +1655,32 @@ export class I80386DXBootCPU {
         }
         // An instruction can end without a cycle, for example in a shutdown.
         return this.#general.busy ? this.#general.request : null;
+    }
+
+    /**
+     * The request after the open one, for address pipelining. It has to be
+     * certain: it never depends on data still to be read, and never crosses
+     * an instruction boundary, where an interrupt may come first.
+     */
+    #followingRequest() {
+        if (this.#general.busy) return this.#general.followingRequest;
+        if (this.#frame) return this.#frame.transfers?.[1] ?? null;
+        if (this.#pendingOutput || this.#pendingInput) return null;
+        const memory = this.#memory;
+        if (memory) {
+            const {completed} = memory;
+            const following = completed + this.#operandWidth(memory, this.#operandOffset(memory));
+            if (following >= memory.width) return null;
+            memory.completed = following;
+            try {
+                return this.#nextTransfer();
+            } finally {
+                memory.completed = completed;
+            }
+        }
+        const index = this.#byteCount + 1;
+        if (index >= this.#nextDecodeLength || this.#cpu.eip + index > this.#cpu.segmentCaches[SEG_CS].limit) return null;
+        return {kind: 'code-read', address: this.#codeAddress(index), width: 1};
     }
 
     #allowsPlannedForms() {
