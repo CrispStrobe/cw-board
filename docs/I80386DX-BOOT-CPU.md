@@ -2429,6 +2429,33 @@ branches and moving the byte that ends a sector gave no repeatable gain in
 both cold boots and were dropped.
 [Device batch receipt](receipts/2026-12-23-wired-device-batches.json)
 
+Much of a short boot is the JavaScript engine's own warm-up: four identical
+shell-only boots in one process took 3.3 s, 2.3 s, 1.9 s and 1.6 s. V8
+optimized the instruction loop and the core's step function early, then
+discarded that code each time the guest first used another kind of
+instruction. The first compiled board of a process now runs each kind four
+times on a spare CPU, whole and cycle by cycle, and restores the RAM and write
+counts it touched. In a stock boot, V8 then compiles the step function 5 times
+instead of 17. Medians of ten alternated rounds, host CPU to `A:\>`:
+
+| Cold boot | Before | After | Paired saving | Faster rounds |
+| --- | ---: | ---: | ---: | ---: |
+| Stock | 8.93 s | 8.10 s | 8.5% | 10/10 |
+| Shell-only | 2.73 s | 2.19 s | 21.7% | 10/10 |
+
+Rehearsing only whole instructions saved 13.4% on the shell-only boot, but its
+stock saving, 4.8% in one session and 0.2% in the next, did not repeat. The
+runs shared a host with other work. All result fields except timing matched.
+A very short run may not earn the rehearsal back. Only Node was measured.
+[Rehearsal receipt](receipts/2026-12-23-wired-rehearsal.json)
+
+Generating a JavaScript function per hot block of guest code was tried and
+dropped. Small loops ran up to 13 times faster. Whole boots, timed once or
+twice per setting, did not: the shell-only one took 3.0 s to 3.8 s against
+2.8 s, depending on when a block was compiled, and the stock one stayed within
+4% either way. Blocks were also slower in a fourth boot of the same process,
+so warm-up alone does not explain it.
+
 Larger batches can run until the next
 observable READY#, interrupt, DMA, or debugger boundary. The
 functional PC route can retain CPU, RAM, and devices in a single

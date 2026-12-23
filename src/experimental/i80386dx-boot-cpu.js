@@ -10,6 +10,16 @@ const ZERO_OPCODE_TAG = 0x10000;
 // Two acknowledge cycles and the idle clocks between them, in memory cycles.
 const INTERRUPT_ACKNOWLEDGE_CYCLES = 4;
 
+const REHEARSAL_CODE = 0x1000;
+// Between them: each arithmetic flag both ways, both string directions, counts
+// which end or repeat, aligned and split operands, and values past 31 bits.
+const REHEARSALS = [
+    {high: 0, odd: 0, count: 2, flags: 0x002, value: 0x11001100},
+    {high: 0x80010000, odd: 3, count: 1, flags: 0x8d7, value: 0x11001100},
+    {high: 0, odd: 3, count: 0, flags: 0x402, value: 0x80008001},
+    {high: 0x90000000, odd: 3, count: 3, flags: 0x083, value: 0x80008001}
+];
+
 const SEGMENT_OVERRIDES = new Int8Array(256).fill(-1);
 SEGMENT_OVERRIDES[0x26] = SEG_ES;
 SEGMENT_OVERRIDES[0x2e] = SEG_CS;
@@ -1198,6 +1208,79 @@ export class I80386DXBootCPU {
         admits: vector => this.#admitsSoftwareInterrupt(vector),
         entered: () => { this.#softwareInterruptCount++; }
     };
+
+    /**
+     * Run each kind of admitted instruction on this spare CPU, both whole and
+     * cycle by cycle. An engine which optimizes these paths before it has seen
+     * them all has to discard that code at the first use of each. The caller
+     * restores the RAM this writes.
+     */
+    rehearse(store) {
+        const cpu = this.#cpu, forms = new Map();
+        for (let opcode = 0; opcode < 256; opcode++) {
+            // The devices behind the ports are real.
+            if ((opcode & 0xf4) === 0xe4) continue;
+            for (let second = 0; second < (opcodeNeedsSecondByte[opcode] ? 256 : 1); second++) {
+                const form = formFor(opcode, second);
+                if (!form) continue;
+                const {operation, detail, width, memory, base, repeat, shiftByCL} = form.plan ?? {};
+                const key = form.plan ? [operation, detail, width, memory, base < 0, repeat, shiftByCL].join() :
+                    [opcode, second >>> 3].join();
+                if (!forms.has(key)) forms.set(key, [opcode, second]);
+            }
+        }
+        for (let reset = 1; !this.#bus.canSubmit; reset = 0) {
+            const read = pin => pin === 'reset' ? reset : 1;
+            this.#bus.beginPhase(read);
+            this.#bus.endPhase(read);
+        }
+        const host = {admits: () => true, entered() {}};
+        for (const values of REHEARSALS) {
+            this.#reset();
+            for (const [opcode, second] of forms.values()) {
+                this.#prepareRehearsal(store, opcode, second, values);
+                // Only one instruction can start within 11 cycles.
+                runDirectInstructions(cpu, store, 11, false, formFor, host);
+                this.#prepareRehearsal(store, opcode, second, values);
+                this.#status = 'running';
+                try {
+                    do {
+                        store.begin();
+                        this.runMemoryCycles(1, 0, store);
+                    } while (store.completed && !this.#atInstructionBoundary());
+                } catch {
+                    // Some forms fault with these operands, such as a division by zero.
+                }
+                if (this.#status !== 'running' || !this.#atInstructionBoundary()) this.#reset();
+            }
+        }
+    }
+
+    #prepareRehearsal(store, opcode, second, {high, odd, count, flags, value}) {
+        const cpu = this.#cpu;
+        store.begin();
+        cpu.eax = high + 0x1234;
+        cpu.ecx = high + count;
+        cpu.edx = high + 1;
+        cpu.ebx = high + 0x600 + odd;
+        cpu.esp = high + 0x800 + odd;
+        cpu.ebp = high + 0x700 + odd;
+        cpu.esi = high + 0x600 + odd;
+        cpu.edi = high + 0x620 + odd;
+        cpu.eflags = flags;
+        cpu._interruptShadow = cpu._nmiShadow = 0;
+        cpu._repeatContext = null;
+        for (const id of [SEG_ES, SEG_CS, SEG_SS, SEG_DS]) cpu._loadSeg(id, 0);
+        for (const address of [0x600, 0x604, 0x700, 0x704, 0x800, 0x804]) store.write(address, 4, value);
+        // The handler of INT 3.
+        store.write(0x0c, 4, 0x1100);
+        store.write(REHEARSAL_CODE, 1, opcode);
+        const more = opcodeNeedsSecondByte[opcode];
+        store.write(REHEARSAL_CODE + 1, 1, more ? second : 3);
+        store.write(REHEARSAL_CODE + 2, 2, more ? 0x600 + odd : 0);
+        store.write(REHEARSAL_CODE + 4, 4, 3);
+        cpu.eip = REHEARSAL_CODE;
+    }
 
     #nativeRegion = null;
     #nativePending = false;

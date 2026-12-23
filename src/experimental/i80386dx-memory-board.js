@@ -39,6 +39,7 @@ const DATA = bitPins('d', 32);
 const ENABLE = bitPins('be', 4).map(pin => `${pin}_n`);
 const DECODE_INPUTS = [...ADDRESS, ...ENABLE, 'w_r', 'm_io'];
 const ROM_SIZE = 0x10000;
+let instructionsRehearsed = false;
 const SRAM_BANK_BYTES = 0x20000;
 export const I80386DX_SRAM_BYTES = Object.freeze([0x10000, 0x20000, 0x40000, 0xa0000]);
 const WIRED_MEMORY_SIZE_ENTRY = 0x220;
@@ -1747,6 +1748,18 @@ export function createI80386DXMemoryBoard({
                 return true;
             }
         };
+    }
+
+    // Once is enough for every later board in this process.
+    if (directMemory?.available && !instructionsRehearsed) {
+        instructionsRehearsed = true;
+        const saved = chips.map(chip => ({chip, writes: chip.writes, bytes: chip.state.mem.slice()}));
+        new I80386DXBootCPU({enabled}).rehearse(directMemory);
+        for (const {chip, writes, bytes} of saved) {
+            chip.state.mem.set(bytes);
+            chip.writes = writes;
+        }
+        directMemory.begin();
     }
 
     // Levels which the previous phase left to be driven or sampled, and any
