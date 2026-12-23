@@ -1578,8 +1578,8 @@ export function createI80386DXMemoryBoard({
 
     // On the unedited board the decoder, controller and memory banks give an
     // unwaited memory cycle a fixed result: four phases, one word, no device
-    // access except a COM1 line-status poll without effect or a byte sent by
-    // COM1. Batches carry out such cycles directly and publish the closing
+    // access except those which move no interrupt or DMA request: COM1 line-status
+    // polls and sent bytes, floppy command and result bytes, and a lone EOI. Batches carry out such cycles directly and publish the closing
     // levels of the last one.
     // Any wiring change keeps every phase on the nets.
     const stockTopology = compiled && JSON.stringify(editedWires) === stockWires;
@@ -1676,10 +1676,24 @@ export function createI80386DXMemoryBoard({
             },
             // Polling COM1's line status changes nothing without an overrun.
             pollPort(address) {
+                if (diskette && (address & ~7) === FDC_PORT_BASE) {
+                    return diskette.readsQuietly(address & 7) ? diskette.read(address & 7) : -1;
+                }
                 return address === COM1_BASE + 5 && uart && !uart.overrun ? uart.peek(5) : -1;
             },
             // Nor does a byte sent by COM1 raise an interrupt while that source is off.
             sendPort(address, value) {
+                if (diskette && address === FDC_PORT_BASE + 5) {
+                    if (!diskette.extendsCommand(value)) return false;
+                    diskette.write(5, value);
+                    return true;
+                }
+                if (controller && address === PIC_BASE) {
+                    // With no other request, an EOI leaves INT low.
+                    if (value !== 0x20 || controller.irr || !picInitialized(controller)) return false;
+                    controller.write(0, value);
+                    return true;
+                }
                 if (address !== COM1_BASE || !uart || (uart.lcr & 0x80) || (uart.mcr & 0x10) || (uart.ier & 2)) return false;
                 uart.write(0, value);
                 this.paused = this.pauseOnSend;
@@ -1828,7 +1842,8 @@ export function createI80386DXMemoryBoard({
         releaseReady = true;
         settleMemory();
         if (last.kind === 'io-read') {
-            driveDeviceWord('com1', (last.value * 256 ** (last.address & 3)) >>> 0);
+            const id = (last.address & ~7) === FDC_PORT_BASE ? 'fdc' : 'com1';
+            driveDeviceWord(id, (last.value * 256 ** (last.address & 3)) >>> 0);
             circuit.settle();
         }
         posting = false;

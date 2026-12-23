@@ -27,6 +27,19 @@ export class Wired386DXFloppy extends PinTransferFDC {
         this.setWriteProtect(0, !writable);
     }
 
+    /** Whether a FIFO write only adds to a command, with more bytes to follow. */
+    extendsCommand(value) {
+        if (this.phase !== 'command' || !(this.dor & DOR.NRESET)) return false;
+        if (this.cmdBuf.length) return this.cmdBuf.length + 1 < this.cmdLen;
+        return [5, 6, 0x0d].includes(value & 0x1f) ? !this.nonDma : [3, 4, 7, 15].includes(value);
+    }
+
+    /** Whether a read leaves IRQ6 and the DMA request as they are. */
+    readsQuietly(register) {
+        return register === 4 || register === 7 ||
+            (register === 5 && this.phase === 'result' && (this.resultIdx > 0 || !this.intPending));
+    }
+
     get geometry() {
         return this.drives[0].geom;
     }

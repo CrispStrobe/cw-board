@@ -532,6 +532,115 @@ test('serial input, EOP# and edited wiring interrupt whole floppy bytes', () => 
             i & 3 ? byte : (byte & 0xfc) | ((byte & 1) << 1) | ((byte >> 1) & 1)));
 });
 
+const out = (port, ...values) => `mov dx,0${port.toString(16)}h\n` + values.map(value => `mov al,${value}\nout dx,al\n`).join('');
+const seen = port => `mov dx,0${port.toString(16)}h\nin al,dx\nout 80h,al\n`;
+
+test('floppy, DMA and interrupt controller setup joins a batch until it has another effect', () => {
+    const base = {floppy: true, atDMA: true, pic: true, pit: true, com1: true, ...createI80386DXFloppyDemoImage()};
+    const source = [
+        out(0x20, 0x13), out(0x21, 8, 1, 0xff),
+        out(0x3f2, 0x0c), seen(0x3f7),
+        'mov dx,03f4h\nmov cx,40\nready:\nin al,dx\ndec cx\njnz ready\n',
+        // Leaving reset queued four statuses and IRQ6. Each command returns one.
+        ...Array.from({length: 4}, () => out(0x3f5, 8) + seen(0x3f5) + seen(0x3f5)),
+        out(0x3f5, 3, 0xdf, 2), out(0x3f5, 4, 0), seen(0x3f4), seen(0x3f5),
+        out(0xd6, 0xc0), out(0xd4, 0),
+        out(0x0c, 0), out(0x0b, 0x46), out(0x04, 0, 6), out(0x05, 0xff, 1), out(0x81, 0), out(0x0a, 2), seen(0x08),
+        // One sector to 600h, with the channel masked until the controller requests it.
+        out(0x0a, 6), out(0x3f5, 0x46, 0, 0, 0, 1, 2, 1, 0x1b, 0xff), out(0x0c, 0), out(0x0a, 2),
+        'mov dx,03f4h\nbusy:\nin al,dx\ntest al,40h\njz busy\n',
+        ...Array.from({length: 7}, () => seen(0x3f5)), seen(0x08), out(0x20, 0x20), 'cli\nhlt'
+    ].join('');
+    let ended = 0;
+    for (const [stepped, budgets] of [['reference', [1000]], ['compiled', [4, 9]], ['compiled', [5, 7, 13, 90]], ['compiled', [4096]]]) {
+        const {state, direct, polls, checkpoints, batched} = compare({...base, rom: program(source)}, {limit: 60000, stepped, budgets});
+        assert.equal(state.fault, null);
+        assert.equal(state.cpu.status, 'halted');
+        assert.equal(state.isa8237.transferred, 512);
+        assert.deepEqual(sram(batched, 0x600, 512), base.floppyImage.slice(0, 512));
+        ended += polls;
+        assert.ok(direct > 100);
+        if (stepped === 'compiled') assert.ok(checkpoints > 0);
+    }
+    // Batches which end on a read leave the controller's data drivers to release.
+    assert.ok(ended > 10, `${ended} reads`);
+});
+
+test('an EOI with another interrupt waiting raises INTR on the same phase', () => {
+    // COM1's handler polls until the timer has also asked, then ends its own service.
+    const source = `
+        mov ax,0
+        mov ds,ax
+        mov ss,ax
+        mov sp,08000h
+        mov ax,0200h
+        mov [020h],ax
+        mov [030h],ax
+        mov ax,0f000h
+        mov [022h],ax
+        mov [032h],ax
+        ${out(0x20, 0x13)}${out(0x21, 8, 1, 0xee)}${out(0x3fc, 8)}${out(0x3f9, 1)}${out(0x43, 0x36)}${out(0x40, 100, 0)}
+        sti
+    idle:
+        nop
+        jmp idle
+    `;
+    const rom = program(source);
+    rom.set(assembleRaw(`
+        push ax
+        push dx
+        push cx
+        mov cx,60
+    linger:
+        dec cx
+        jnz linger
+        mov dx,03f8h
+        in al,dx
+        mov al,20h
+        out 20h,al
+        out 80h,al
+        pop cx
+        pop dx
+        pop ax
+        iret
+    `, 0x200), 0x200);
+    for (const [stepped, budgets] of [['reference', [1000]], ['compiled', [4, 9]], ['compiled', [13, 250]], ['compiled', [4096]]]) {
+        const {state, direct} = compare({com1: true, pic: true, pit: true, interrupts: true, rom}, {limit: 20000, stepped, budgets,
+            before: (board, turn) => { if (turn % 9 === 2) board.serialIn(0x40 + turn % 9); }});
+        assert.ok(state.cpu.interruptCount > 3);
+        assert.ok(state.postWrites > 2);
+        assert.ok(direct > 100);
+    }
+});
+
+test('a rejected controller write faults on the same phase', () => {
+    const leave = out(0x3f2, 0x0c);
+    for (const [code, source] of [
+        ['FDC_HELD_RESET', out(0x3f5, 3)],
+        ['UNSUPPORTED_FDC_COMMAND', leave + out(0x3f5, 0x10)],
+        ['UNSUPPORTED_FDC_PIO', leave + out(0x3f5, 3, 0xdf, 3) + out(0x3f5, 0x46)],
+        ['FDC_FIFO_DIRECTION', leave + out(0x3f5, 4, 0, 3)],
+        ['FDC_FIFO_DIRECTION', leave + seen(0x3f5)],
+        ['UNSUPPORTED_DMA_MODE', out(0x0b, 0x66)],
+        ['UNSUPPORTED_DMA_MODE', out(0x0a, 1)],
+        ['UNSUPPORTED_DMA_CHANNEL', out(0x02, 1)],
+        ['UNSUPPORTED_DMA_PAGE', out(0x81, 1)],
+        ['PIC_NOT_INITIALIZED', out(0x20, 0x20)],
+        ['UNSUPPORTED_PIC_COMMAND', out(0x20, 0x13) + out(0x21, 8, 1) + out(0x20, 0xa0)]
+    ]) {
+        const options = {floppy: true, atDMA: true, pic: true, pit: true, ...createI80386DXFloppyDemoImage(), rom: program(`${source}cli\nhlt`)};
+        const stepped = boot('reference', options);
+        assert.throws(() => { for (let i = 0; i < 4000; i++) stepped.stepPhase(); }, {code});
+        for (const budget of [4, 13, 4000]) {
+            const batched = boot('compiled', options);
+            direct = 0;
+            assert.throws(() => { for (let i = 0; i < 4000; i += budget) batched.runPhases(budget); }, {code});
+            assert.ok(budget < 9 || direct > 0, code);
+            assert.deepEqual(batched.snapshot(), stepped.snapshot(), code);
+        }
+    }
+});
+
 test('rewritten code runs in its new form at every distance from the store', () => {
     // MOV AX,imm16 and RETF, moved over a line boundary and patched in place.
     const source = `
