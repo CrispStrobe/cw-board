@@ -40,13 +40,19 @@ line-status polls and settled halted phases in direct batches (`48661986` to
 session and from 83.6 s to 61.4 s in the next, with matching digests. See the
 [direct cycle receipt](docs/receipts/2026-12-22-wired-direct-cycles.json).
 
-**Next.** A 90,000,000-phase stock profile on `19514420` puts most remaining
-time in the CPU model: 17% in garbage collection, 12% in the core's
-instruction dispatch, 15% in the adapter's cycle loop and 7% in its decoder.
-Half of the sampled allocation comes from address decoding in
-[`i80386.js`](src/experimental/i80386.js), so that is the next target. Fetching
-the rest of an instruction through one store call gained nothing and was
-dropped. Take one change at a time, and use
+The core now dispatches through switches and takes its instruction bytes and
+word operands directly from the adapter (`523b0411` to `78506e9a`). The stock
+cold boot fell from a median 61.9 s to 57.2 s in one session and from 54.0 s
+to 51.0 s in the next. See the
+[core dispatch receipt](docs/receipts/2026-12-23-wired-core-dispatch.json).
+
+**Next.** A 90,000,000-phase stock profile on `78506e9a` is flat. The adapter's
+cycle loop and what is inlined into it take about 39%, the core's instruction
+dispatch 9%, and garbage collection under 2%. Everything else is at 7% or less.
+The [core dispatch receipt](docs/receipts/2026-12-23-wired-core-dispatch.json)
+lists small changes which were dropped. More of them are unlikely to add up to
+much. The larger duplication left is that the adapter and the core each decode
+every instruction, so try sharing one decoded form next. Take one change at a time, and use
 cold boots to judge gains below about 3%. Preserve the existing generic path
 when wires gain a consumer, change driver, float or contend. Add a regression
 with edited wiring and compare the candidate against the reference solver.

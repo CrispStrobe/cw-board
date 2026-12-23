@@ -2291,6 +2291,38 @@ decoded prompt checkpoint. Do not compare raw checkpoint files across
 revisions: equal numbers can be serialized with different tags.
 [Direct cycle receipt](receipts/2026-12-22-wired-direct-cycles.json)
 
+### Core dispatch and operand handoff
+
+With most net settlement gone, the remaining time is in the CPU model:
+
+- The core selects opcodes, conditions, address forms and byte and segment
+  registers through switches, without temporary arrays.
+- The adapter keeps reading a direct instruction until the decoder has all of
+  it, then hands the core those bytes. They came over the wired bus and passed
+  the CS limit check already, so the core does not request them again.
+- A word operand is checked against its planned transfer once. Split words
+  and interrupt frames keep the ordered byte callbacks. The core ignores the
+  word write callback when its translation cache is on, because that cache
+  has to see each byte written to a page table.
+
+Two more sessions on the same kind of worker measured this in median host
+CPU. Again, each session is its own comparison.
+
+| Workload | `19514420` | `3eb41d63` | Saving | `3eb41d63` | `78506e9a` | Saving |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Stock floppy, reset to `A:\>` | 61.9 s | 57.2 s | 7.7% | 54.0 s | 51.0 s | 5.6% |
+| Shell-only floppy, reset to `A:\>` | 16.2 s | 15.0 s | 7.7% | 14.6 s | 14.0 s | 3.9% |
+| Stock prompt, `DIR /B` | 3.82 s | 3.60 s | 3.9% | 3.07 s | 2.99 s | 3.2% |
+| Stock prompt, `VER` | 0.92 s | 0.84 s | 7.7% | 0.67 s | 0.59 s | 12.2% |
+| Stock prompt, `COPY FDCONFIG.SYS NUL` | 3.80 s | 3.58 s | 5.0% | 3.18 s | 3.11 s | 2.5% |
+
+Savings are medians of the paired rounds. Command timings are noisy: single
+pairs ranged from 4.7% slower to 21.9% faster. On `78506e9a` the stock boot
+took 48.1 to 48.2 s elapsed. Phase counts and digests matched in every run.
+A comparison of 4.9 million random instructions against the earlier core
+found no difference.
+[Core dispatch receipt](receipts/2026-12-23-wired-core-dispatch.json)
+
 Larger batches can run until the next
 observable READY#, interrupt, DMA, or debugger boundary. The
 functional PC route can retain CPU, RAM, and devices in a single

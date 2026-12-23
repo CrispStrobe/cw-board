@@ -1,0 +1,1213 @@
+{
+  "date": "2026-12-23",
+  "revisions": {
+    "19514420": "19514420e598516a6a2850ae19b5bf866b3800c2",
+    "3eb41d63": "3eb41d63bb434d736305da0451e643049e860967",
+    "78506e9a": "78506e9a99a4d3532322de1b3d66fa9f744259d1"
+  },
+  "host": {
+    "cpu": "Intel Xeon 2.20 GHz, 4 virtual CPUs",
+    "node": "v24.22.1",
+    "note": "Cloud batch workers without other load of ours. One run at a time, revisions alternated each round. Each session is its own comparison; do not subtract times across sessions."
+  },
+  "board": "PGA132, 640 KiB SRAM, COM1, PIT, PIC, AT DMA, floppy, compiled JavaScript scheduler",
+  "fixtures": {
+    "stockImageSha256": "552f7cbb0625960c050a3e682a4d2121cc2ffdfa9dc9d592ccd49edf179333dc",
+    "shellImageSha256": "3af1d6dfa9e8e3bc1fc37246fe09dbace71f25e6f79614580b5560ca552a3230"
+  },
+  "stockPrompt": "COM1 replies: 1 at the language menu, N at the install question. Timed to the A:\\> marker.",
+  "sessions": [
+    {
+      "revisions": {
+        "prev": "19514420",
+        "cand": "3eb41d63"
+      },
+      "bundleSha256": "b32ac37bb28a16c9d833dc5e43137de03c207688eb89abf0760c71e656969850",
+      "workloads": [
+        {
+          "workload": "stock-5m-3m",
+          "phases": 3000000,
+          "rounds": 8,
+          "cpuMs": {
+            "19514420": [
+              687,
+              692,
+              784,
+              664,
+              685,
+              666,
+              690,
+              656
+            ],
+            "3eb41d63": [
+              584,
+              585,
+              572,
+              585,
+              609,
+              620,
+              587,
+              570
+            ]
+          },
+          "wallMs": {
+            "19514420": [
+              366,
+              370,
+              457,
+              363,
+              375,
+              359,
+              375,
+              357
+            ],
+            "3eb41d63": [
+              309,
+              304,
+              296,
+              302,
+              315,
+              327,
+              311,
+              295
+            ]
+          },
+          "medianCpuMs": {
+            "19514420": 686,
+            "3eb41d63": 585
+          },
+          "pairedSavingPercent": {
+            "median": 14.0,
+            "range": [
+              6.9,
+              27.0
+            ]
+          },
+          "digest": "f29e11670961ad96f770"
+        },
+        {
+          "workload": "cold shell",
+          "phases": 73020416,
+          "rounds": 4,
+          "cpuMs": {
+            "19514420": [
+              16138,
+              16247,
+              16324,
+              16240
+            ],
+            "3eb41d63": [
+              14977,
+              14973,
+              15049,
+              15009
+            ]
+          },
+          "wallMs": {
+            "19514420": [
+              13766,
+              13847,
+              13931,
+              13891
+            ],
+            "3eb41d63": [
+              12702,
+              12669,
+              12644,
+              12684
+            ]
+          },
+          "medianCpuMs": {
+            "19514420": 16243,
+            "3eb41d63": 14993
+          },
+          "pairedSavingPercent": {
+            "median": 7.7,
+            "range": [
+              7.2,
+              7.8
+            ]
+          },
+          "digest": "f4e87d0e28bb1a1267c4"
+        },
+        {
+          "workload": "shell DIR /B",
+          "phases": 1143808,
+          "rounds": 6,
+          "cpuMs": {
+            "19514420": [
+              985,
+              1162,
+              988,
+              1012,
+              1147,
+              1060
+            ],
+            "3eb41d63": [
+              980,
+              952,
+              1008,
+              984,
+              1026,
+              1025
+            ]
+          },
+          "wallMs": {
+            "19514420": [
+              379,
+              418,
+              387,
+              387,
+              404,
+              389
+            ],
+            "3eb41d63": [
+              358,
+              357,
+              357,
+              347,
+              395,
+              365
+            ]
+          },
+          "medianCpuMs": {
+            "19514420": 1036,
+            "3eb41d63": 996
+          },
+          "pairedSavingPercent": {
+            "median": 3.0,
+            "range": [
+              -2.0,
+              18.1
+            ]
+          },
+          "digest": "f679a15ccafbc3ac46be"
+        },
+        {
+          "workload": "shell VER",
+          "phases": 548864,
+          "rounds": 6,
+          "cpuMs": {
+            "19514420": [
+              802,
+              839,
+              808,
+              803,
+              812,
+              827
+            ],
+            "3eb41d63": [
+              786,
+              775,
+              752,
+              743,
+              739,
+              684
+            ]
+          },
+          "wallMs": {
+            "19514420": [
+              273,
+              293,
+              277,
+              275,
+              281,
+              281
+            ],
+            "3eb41d63": [
+              265,
+              260,
+              249,
+              249,
+              253,
+              243
+            ]
+          },
+          "medianCpuMs": {
+            "19514420": 810,
+            "3eb41d63": 748
+          },
+          "pairedSavingPercent": {
+            "median": 7.6,
+            "range": [
+              2.0,
+              17.3
+            ]
+          },
+          "digest": "4ae02125796d19e3bd5c"
+        },
+        {
+          "workload": "shell COPY FDCONFIG.SYS NUL",
+          "phases": 1890304,
+          "rounds": 6,
+          "cpuMs": {
+            "19514420": [
+              1878,
+              1663,
+              1732,
+              1600,
+              1610,
+              1576
+            ],
+            "3eb41d63": [
+              1580,
+              1609,
+              1663,
+              1672,
+              1445,
+              1563
+            ]
+          },
+          "wallMs": {
+            "19514420": [
+              770,
+              671,
+              709,
+              636,
+              629,
+              627
+            ],
+            "3eb41d63": [
+              573,
+              597,
+              609,
+              607,
+              552,
+              571
+            ]
+          },
+          "medianCpuMs": {
+            "19514420": 1636,
+            "3eb41d63": 1594
+          },
+          "pairedSavingPercent": {
+            "median": 3.6,
+            "range": [
+              -4.5,
+              15.9
+            ]
+          },
+          "digest": "6e03d554dd10d68f0f5c"
+        },
+        {
+          "workload": "cold stock",
+          "phases": 388004864,
+          "rounds": 2,
+          "cpuMs": {
+            "19514420": [
+              62086,
+              61811
+            ],
+            "3eb41d63": [
+              57424,
+              56983
+            ]
+          },
+          "wallMs": {
+            "19514420": [
+              58754,
+              58605
+            ],
+            "3eb41d63": [
+              54292,
+              53735
+            ]
+          },
+          "medianCpuMs": {
+            "19514420": 61948,
+            "3eb41d63": 57203
+          },
+          "pairedSavingPercent": {
+            "median": 7.7,
+            "range": [
+              7.5,
+              7.8
+            ]
+          },
+          "digest": "40d3acbb2ab6ab94166f"
+        },
+        {
+          "workload": "stock DIR /B",
+          "phases": 4902912,
+          "rounds": 6,
+          "cpuMs": {
+            "19514420": [
+              3526,
+              3541,
+              3825,
+              3819,
+              3900,
+              3891
+            ],
+            "3eb41d63": [
+              3503,
+              3424,
+              3599,
+              3707,
+              3593,
+              3715
+            ]
+          },
+          "wallMs": {
+            "19514420": [
+              2247,
+              2232,
+              2506,
+              2456,
+              2518,
+              2549
+            ],
+            "3eb41d63": [
+              2197,
+              2125,
+              2273,
+              2386,
+              2292,
+              2416
+            ]
+          },
+          "medianCpuMs": {
+            "19514420": 3822,
+            "3eb41d63": 3596
+          },
+          "pairedSavingPercent": {
+            "median": 3.9,
+            "range": [
+              0.7,
+              7.9
+            ]
+          },
+          "digest": "8c12a935d7738d0b7c29"
+        },
+        {
+          "workload": "stock VER",
+          "phases": 636928,
+          "rounds": 6,
+          "cpuMs": {
+            "19514420": [
+              929,
+              926,
+              904,
+              921,
+              919,
+              835
+            ],
+            "3eb41d63": [
+              850,
+              808,
+              842,
+              719,
+              902,
+              831
+            ]
+          },
+          "wallMs": {
+            "19514420": [
+              362,
+              360,
+              353,
+              363,
+              354,
+              317
+            ],
+            "3eb41d63": [
+              331,
+              320,
+              315,
+              265,
+              406,
+              315
+            ]
+          },
+          "medianCpuMs": {
+            "19514420": 920,
+            "3eb41d63": 836
+          },
+          "pairedSavingPercent": {
+            "median": 7.7,
+            "range": [
+              0.5,
+              21.9
+            ]
+          },
+          "digest": "e6dbfe49037aeb0406af"
+        },
+        {
+          "workload": "stock COPY FDCONFIG.SYS NUL",
+          "phases": 5379072,
+          "rounds": 6,
+          "cpuMs": {
+            "19514420": [
+              3802,
+              3794,
+              4038,
+              3917,
+              3502,
+              3531
+            ],
+            "3eb41d63": [
+              3609,
+              3541,
+              4007,
+              4103,
+              3314,
+              3360
+            ]
+          },
+          "wallMs": {
+            "19514420": [
+              2375,
+              2399,
+              2600,
+              2454,
+              2204,
+              2236
+            ],
+            "3eb41d63": [
+              2228,
+              2192,
+              2570,
+              2576,
+              2054,
+              2161
+            ]
+          },
+          "medianCpuMs": {
+            "19514420": 3798,
+            "3eb41d63": 3575
+          },
+          "pairedSavingPercent": {
+            "median": 5.0,
+            "range": [
+              -4.7,
+              6.7
+            ]
+          },
+          "digest": "3a01c85e2f4218b68dfa"
+        }
+      ],
+      "focusedTests": {
+        "revision": "3eb41d63",
+        "pass": 992,
+        "fail": 0,
+        "skipped": 25
+      },
+      "coreTests": {
+        "files": 285,
+        "identicalPerFileCountsOnBothRevisions": true,
+        "filesNotPassingOnEitherRevision": 52
+      }
+    },
+    {
+      "revisions": {
+        "prev": "3eb41d63",
+        "cand": "78506e9a"
+      },
+      "bundleSha256": "bf363a101213e303c1dec367ed9d46ee8803afd0dff4197790fdc44fc4491f2c",
+      "workloads": [
+        {
+          "workload": "stock-5m-3m",
+          "phases": 3000000,
+          "rounds": 8,
+          "cpuMs": {
+            "3eb41d63": [
+              656,
+              715,
+              638,
+              667,
+              655,
+              625,
+              632,
+              640
+            ],
+            "78506e9a": [
+              598,
+              602,
+              714,
+              609,
+              573,
+              586,
+              588,
+              599
+            ]
+          },
+          "wallMs": {
+            "3eb41d63": [
+              341,
+              360,
+              317,
+              339,
+              319,
+              310,
+              322,
+              321
+            ],
+            "78506e9a": [
+              292,
+              307,
+              386,
+              305,
+              292,
+              292,
+              292,
+              299
+            ]
+          },
+          "medianCpuMs": {
+            "3eb41d63": 648,
+            "78506e9a": 598
+          },
+          "pairedSavingPercent": {
+            "median": 7.8,
+            "range": [
+              -11.9,
+              15.8
+            ]
+          },
+          "digest": "f29e11670961ad96f770"
+        },
+        {
+          "workload": "cold shell",
+          "phases": 73020416,
+          "rounds": 4,
+          "cpuMs": {
+            "3eb41d63": [
+              14485,
+              14567,
+              14601,
+              14566
+            ],
+            "78506e9a": [
+              13942,
+              14417,
+              14017,
+              13824
+            ]
+          },
+          "wallMs": {
+            "3eb41d63": [
+              12259,
+              12348,
+              12381,
+              12348
+            ],
+            "78506e9a": [
+              11792,
+              12098,
+              11821,
+              11736
+            ]
+          },
+          "medianCpuMs": {
+            "3eb41d63": 14566,
+            "78506e9a": 13980
+          },
+          "pairedSavingPercent": {
+            "median": 3.9,
+            "range": [
+              1.0,
+              5.1
+            ]
+          },
+          "digest": "f4e87d0e28bb1a1267c4"
+        },
+        {
+          "workload": "shell DIR /B",
+          "phases": 1143808,
+          "rounds": 6,
+          "cpuMs": {
+            "3eb41d63": [
+              928,
+              942,
+              900,
+              936,
+              898,
+              950
+            ],
+            "78506e9a": [
+              786,
+              824,
+              799,
+              815,
+              817,
+              795
+            ]
+          },
+          "wallMs": {
+            "3eb41d63": [
+              339,
+              333,
+              331,
+              335,
+              342,
+              347
+            ],
+            "78506e9a": [
+              297,
+              313,
+              299,
+              306,
+              311,
+              302
+            ]
+          },
+          "medianCpuMs": {
+            "3eb41d63": 932,
+            "78506e9a": 807
+          },
+          "pairedSavingPercent": {
+            "median": 12.7,
+            "range": [
+              9.0,
+              16.3
+            ]
+          },
+          "digest": "f679a15ccafbc3ac46be"
+        },
+        {
+          "workload": "shell VER",
+          "phases": 548864,
+          "rounds": 6,
+          "cpuMs": {
+            "3eb41d63": [
+              626,
+              722,
+              618,
+              629,
+              635,
+              692
+            ],
+            "78506e9a": [
+              554,
+              555,
+              565,
+              609,
+              625,
+              619
+            ]
+          },
+          "wallMs": {
+            "3eb41d63": [
+              227,
+              245,
+              227,
+              227,
+              227,
+              244
+            ],
+            "78506e9a": [
+              210,
+              212,
+              217,
+              220,
+              218,
+              211
+            ]
+          },
+          "medianCpuMs": {
+            "3eb41d63": 632,
+            "78506e9a": 587
+          },
+          "pairedSavingPercent": {
+            "median": 9.6,
+            "range": [
+              1.6,
+              23.1
+            ]
+          },
+          "digest": "4ae02125796d19e3bd5c"
+        },
+        {
+          "workload": "shell COPY FDCONFIG.SYS NUL",
+          "phases": 1890304,
+          "rounds": 6,
+          "cpuMs": {
+            "3eb41d63": [
+              1478,
+              1480,
+              1555,
+              1474,
+              1534,
+              1486
+            ],
+            "78506e9a": [
+              1222,
+              1234,
+              1272,
+              1379,
+              1369,
+              1385
+            ]
+          },
+          "wallMs": {
+            "3eb41d63": [
+              529,
+              545,
+              548,
+              545,
+              557,
+              547
+            ],
+            "78506e9a": [
+              472,
+              486,
+              499,
+              513,
+              498,
+              528
+            ]
+          },
+          "medianCpuMs": {
+            "3eb41d63": 1483,
+            "78506e9a": 1320
+          },
+          "pairedSavingPercent": {
+            "median": 13.7,
+            "range": [
+              6.4,
+              18.2
+            ]
+          },
+          "digest": "6e03d554dd10d68f0f5c"
+        },
+        {
+          "workload": "cold stock",
+          "phases": 388004864,
+          "rounds": 2,
+          "cpuMs": {
+            "3eb41d63": [
+              53633,
+              54435
+            ],
+            "78506e9a": [
+              51029,
+              51010
+            ]
+          },
+          "wallMs": {
+            "3eb41d63": [
+              50648,
+              51551
+            ],
+            "78506e9a": [
+              48088,
+              48219
+            ]
+          },
+          "medianCpuMs": {
+            "3eb41d63": 54034,
+            "78506e9a": 51019
+          },
+          "pairedSavingPercent": {
+            "median": 5.6,
+            "range": [
+              4.9,
+              6.3
+            ]
+          },
+          "digest": "40d3acbb2ab6ab94166f"
+        },
+        {
+          "workload": "stock DIR /B",
+          "phases": 4902912,
+          "rounds": 6,
+          "cpuMs": {
+            "3eb41d63": [
+              3079,
+              3055,
+              2989,
+              3127,
+              3031,
+              3081
+            ],
+            "78506e9a": [
+              2965,
+              3032,
+              3037,
+              3021,
+              2938,
+              2930
+            ]
+          },
+          "wallMs": {
+            "3eb41d63": [
+              1940,
+              1931,
+              1893,
+              1982,
+              1887,
+              1956
+            ],
+            "78506e9a": [
+              1869,
+              1908,
+              1918,
+              1885,
+              1849,
+              1849
+            ]
+          },
+          "medianCpuMs": {
+            "3eb41d63": 3067,
+            "78506e9a": 2993
+          },
+          "pairedSavingPercent": {
+            "median": 3.2,
+            "range": [
+              -1.6,
+              4.9
+            ]
+          },
+          "digest": "8c12a935d7738d0b7c29"
+        },
+        {
+          "workload": "stock VER",
+          "phases": 636928,
+          "rounds": 6,
+          "cpuMs": {
+            "3eb41d63": [
+              671,
+              677,
+              672,
+              629,
+              671,
+              670
+            ],
+            "78506e9a": [
+              599,
+              598,
+              586,
+              591,
+              557,
+              580
+            ]
+          },
+          "wallMs": {
+            "3eb41d63": [
+              247,
+              252,
+              250,
+              235,
+              245,
+              242
+            ],
+            "78506e9a": [
+              223,
+              224,
+              221,
+              227,
+              209,
+              213
+            ]
+          },
+          "medianCpuMs": {
+            "3eb41d63": 671,
+            "78506e9a": 588
+          },
+          "pairedSavingPercent": {
+            "median": 12.2,
+            "range": [
+              6.0,
+              17.0
+            ]
+          },
+          "digest": "e6dbfe49037aeb0406af"
+        },
+        {
+          "workload": "stock COPY FDCONFIG.SYS NUL",
+          "phases": 5379072,
+          "rounds": 6,
+          "cpuMs": {
+            "3eb41d63": [
+              3203,
+              3225,
+              3251,
+              3157,
+              3162,
+              3146
+            ],
+            "78506e9a": [
+              3035,
+              3151,
+              3171,
+              3036,
+              3162,
+              3069
+            ]
+          },
+          "wallMs": {
+            "3eb41d63": [
+              2001,
+              1995,
+              2003,
+              1976,
+              1952,
+              1961
+            ],
+            "78506e9a": [
+              1885,
+              1965,
+              2008,
+              1906,
+              1974,
+              1919
+            ]
+          },
+          "medianCpuMs": {
+            "3eb41d63": 3182,
+            "78506e9a": 3110
+          },
+          "pairedSavingPercent": {
+            "median": 2.5,
+            "range": [
+              0.0,
+              5.2
+            ]
+          },
+          "digest": "3a01c85e2f4218b68dfa"
+        }
+      ],
+      "focusedTests": {
+        "revision": "78506e9a",
+        "pass": 992,
+        "fail": 0,
+        "skipped": 25
+      },
+      "coreTests": {
+        "files": 285,
+        "identicalPerFileCountsOnBothRevisions": true,
+        "filesNotPassingOnEitherRevision": 52
+      }
+    }
+  ],
+  "parity": "Windows and commands compare a digest of the board snapshot, serial output, SRAM bytes and write counts, and floppy image. Cold boots compare a canonical digest of the decoded prompt checkpoint. Raw checkpoint files can differ between revisions because the serializer tags equal numbers differently.",
+  "steps": {
+    "host": "Shared host, stock floppy after phase 5000001, 90000000 phases, host CPU ms, revisions rotated each round.",
+    "results": [
+      {
+        "change": "Fetch an instruction without leaving the loop",
+        "runs": [
+          {
+            "3eb41d63": [
+              8516,
+              8634,
+              8383,
+              8826,
+              8221,
+              8385,
+              8296
+            ],
+            "916a22e8": [
+              8022,
+              8205,
+              8116,
+              8053,
+              8727,
+              8209,
+              8221
+            ],
+            "fasterRounds": "6/7",
+            "digest": "c13cc83ed7b0a28ef0bf"
+          },
+          {
+            "3eb41d63": [
+              8216,
+              8473,
+              8577,
+              8354,
+              8441,
+              8345,
+              8196,
+              8469,
+              8117
+            ],
+            "916a22e8": [
+              8047,
+              8690,
+              8340,
+              7956,
+              8143,
+              7973,
+              7845,
+              8273,
+              7968
+            ],
+            "fasterRounds": "8/9",
+            "digest": "c13cc83ed7b0a28ef0bf"
+          }
+        ]
+      },
+      {
+        "change": "Hand the core its fetched bytes",
+        "runs": [
+          {
+            "916a22e8": [
+              7745,
+              7876,
+              7986,
+              7893,
+              7761,
+              8247,
+              7912,
+              7953,
+              8697
+            ],
+            "f60e9ae4": [
+              7318,
+              7437,
+              7477,
+              7392,
+              7745,
+              7730,
+              7681,
+              7668,
+              7339
+            ],
+            "fasterRounds": "9/9",
+            "digest": "c13cc83ed7b0a28ef0bf"
+          }
+        ]
+      },
+      {
+        "change": "Word operand callbacks",
+        "runs": [
+          {
+            "f60e9ae4": [
+              7870,
+              7566,
+              7896,
+              7467,
+              7643,
+              7510,
+              7825,
+              7609,
+              7525
+            ],
+            "78506e9a": [
+              7494,
+              7434,
+              7547,
+              7506,
+              7324,
+              7260,
+              7552,
+              7312,
+              7731
+            ],
+            "fasterRounds": "7/9",
+            "digest": "c13cc83ed7b0a28ef0bf"
+          },
+          {
+            "f60e9ae4": [
+              7518,
+              7454,
+              7534,
+              7885,
+              7630,
+              7786,
+              7940,
+              7923,
+              7849
+            ],
+            "78506e9a": [
+              7425,
+              7813,
+              7497,
+              7705,
+              7391,
+              7803,
+              7801,
+              7523,
+              7753
+            ],
+            "fasterRounds": "7/9",
+            "digest": "c13cc83ed7b0a28ef0bf"
+          }
+        ]
+      }
+    ]
+  },
+  "fuzz": {
+    "comparison": "Random instructions, registers and memory, compared with the core of 19514420",
+    "cases": {
+      "3eb41d63 (seeds 101, 102, 103)": 4500000,
+      "78506e9a (seed 201)": 400000
+    },
+    "mismatches": 0
+  },
+  "localCoreTests": "34 core files which cannot run on the cloud worker passed locally on 78506e9a, and 3 more passed in a worktree which provides their avr8js package. The other 15 files also fail or time out locally on 19514420.",
+  "dropped": [
+    {
+      "change": "Reuse one operand record per step",
+      "result": "About 1.3% less CPU, 8 of 9 rounds. Not worth the aliasing risk of shared mutable state."
+    },
+    {
+      "change": "Narrow multiply and divide without BigInt",
+      "result": "0.7%, 6 of 9 rounds. Noise."
+    },
+    {
+      "change": "Reuse the rollback snapshot",
+      "result": "Slower in 9 of 11 rounds."
+    },
+    {
+      "change": "Advance frame transfers with a cursor instead of shifting",
+      "result": "About 1.0%, 6 of 9 rounds. Noise.",
+      "cpuMs": {
+        "916a22e8": [
+          8047,
+          8690,
+          8340,
+          7956,
+          8143,
+          7973,
+          7845,
+          8273,
+          7968
+        ],
+        "candidate": [
+          7967,
+          8208,
+          7896,
+          8129,
+          7936,
+          8049,
+          8198,
+          7802,
+          7907
+        ],
+        "fasterRounds": "6/9",
+        "digest": "c13cc83ed7b0a28ef0bf"
+      }
+    },
+    {
+      "change": "Move uncommon instruction forms into their own method",
+      "result": "Slower than 916a22e8 in 5 of 7 rounds.",
+      "cpuMs": {
+        "916a22e8": [
+          8022,
+          8205,
+          8116,
+          8053,
+          8727,
+          8209,
+          8221
+        ],
+        "candidate": [
+          8595,
+          7812,
+          8339,
+          8176,
+          8080,
+          8291,
+          8237
+        ],
+        "fasterRounds": "2/7",
+        "digest": "c13cc83ed7b0a28ef0bf"
+      }
+    }
+  ],
+  "gaps": [
+    "Native Wasm cases are among the skipped tests because no Wasm build was present.",
+    "Checkpoint restore and process startup are excluded from windows and commands and were not timed."
+  ]
+}
