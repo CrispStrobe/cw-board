@@ -31,6 +31,7 @@ import {
     assembleWiredVideo, assembleWiredVideoData, WIRED_TEXT_BASE, WIRED_TEXT_PAGE_BYTES, WIRED_VIDEO_ENTRY
 } from './i80386dx-video-rom.js';
 import {I80386DXPGA, I80386DX_PGA132, I80386DX_PGA_IDLE_INPUTS, i80386DXPackagePin} from './i80386dx-pga.js';
+import {joinNets, recoverMemoryMap} from './i80386dx-wiring.js';
 import {createMaskedBusMemorySettlement, DigitalBusMemoryAdapter, settleBusMemories} from './latched-memory-components.js';
 
 const ADDRESS = bitPins('a', 32).slice(2);
@@ -802,7 +803,7 @@ export function createI80386DXMemoryBoard({
         id,
         terminals: pins.filter(pin => !pga || id !== 'cpu' || I80386DX_PGA132[pin] !== null)
     }));
-    const stockWires = JSON.stringify(pinWires);
+    const stockNets = compiled ? joinNets(parts, pinWires) : null;
     const authoredWires = editWires(pinWires, describeParts());
     if (!Array.isArray(authoredWires)) throw new TypeError('editWires must return an array');
     const editedWires = authoredWires.map(({from, fromTerminal, to, toTerminal}) =>
@@ -1579,23 +1580,50 @@ export function createI80386DXMemoryBoard({
         }
     }
 
-    // On the unedited board the decoder, controller and memory banks give an
+    // On the board's own nets the decoder, controller and memory banks give an
     // unwaited memory cycle a fixed result: four phases, one word, no device
     // access except those which move no interrupt or DMA request: COM1 line-status
     // polls and sent bytes, floppy command and result bytes, DMA channel setup
     // and a lone EOI. An interrupt acknowledge is as regular. Batches carry out
     // such cycles directly and publish the closing levels of the last one.
-    // Any wiring change keeps every phase on the nets.
-    const stockTopology = compiled && JSON.stringify(editedWires) === stockWires;
-    const directMemory = stockTopology && !nmi && (!hold || dma) && nativeBusModule === undefined &&
-        nativePITModule === undefined && nativeUARTModule === undefined ? createDirectMemory() : null;
+    // Authored wires may form those nets in any order, permute a memory chip's
+    // address or data lines, or move a PIC request. Any other change keeps
+    // every phase on the nets.
+    const memoryMap = compiled && !nmi && (!hold || dma) && nativeBusModule === undefined &&
+        nativePITModule === undefined && nativeUARTModule === undefined ? recoverMemoryMap({
+            nets: circuit.parent, stock: stockNets,
+            memories: [...memories].map(([id, chip]) => ({id, readOnly: chip.kind === '28c256'})),
+            banks: [
+                {bank: 'ram', readOnly: false, count: ramChips, addressBits: sramBytes === 0x10000 ? 14 : 15,
+                    selects: Array.from({length: ramChips}, (_, chip) => `decode.${ramSelect(chip)}`)},
+                {bank: 'rom', readOnly: true, count: ENABLE.length, addressBits: 14, selects: ['decode.rom_cs_n']},
+                ...(serialTeletype ? [{bank: 'text', readOnly: false, count: ENABLE.length, addressBits: 14,
+                    selects: ENABLE.map((_, lane) => `decode.${textSelect(lane)}`)}] : [])
+            ],
+            address: ADDRESS.slice(0, 15).map(pin => `cpu.${cpuTerminal(pin).toLowerCase()}`),
+            data: DATA.map(pin => `cpu.${cpuTerminal(pin).toLowerCase()}`),
+            requests: controller ? PIC_IRQ.map(pin => `pic.${pin}`) : [],
+            requestSources: ['inputs.gnd', 'inputs.vcc', ...(timer ? ['pit.out0'] : []),
+                ...(uartIRQ ? ['com1.irq'] : []), ...(floppyIRQ ? ['fdc.irq6'] : [])],
+            powerHigh: 'inputs.vcc', powerLow: 'inputs.gnd',
+            outputEnable: 'decode.ram_oe_n', writeEnable: 'control.ram_we_n'
+        }) : null;
+    const directMemory = memoryMap ? createDirectMemory() : null;
     const readCPUHold = directMemory && hold ? bindInput('cpu', cpuTerminal('hold')) : null;
     const readCPUInterrupt = directMemory && interrupts ? bindInput('cpu', cpuTerminal('intr')) : null;
 
     function createDirectMemory() {
-        const lanes = (prefix, count) => Array.from({length: count}, (_, index) => memories.get(`${prefix}${index}`));
-        const ram = lanes('ram', ramChips), romChips = lanes('rom', ENABLE.length);
-        const text = serialTeletype ? lanes('text', ENABLE.length) : null;
+        const lanes = bank => memoryMap[bank].map(({id}) => memories.get(id));
+        const ram = lanes('ram'), romChips = lanes('rom');
+        const text = serialTeletype ? lanes('text') : null;
+        // A chip with permuted lines gets a copy of its bytes in address order.
+        // The chip keeps the bits as wired; writes reach both.
+        const permuted = Object.entries(memoryMap).flatMap(([bank, places]) => places.flatMap(({id, order}, index) =>
+            order ? [{bank, index, order, chip: memories.get(id), bytes: new Uint8Array(order.offsets.length)}] : []));
+        const inAddressOrder = new Map(permuted.map(entry => [entry.chip, entry]));
+        const copyFromChip = ({chip: {state: {mem}}, order: {offsets, load}, bytes}) => {
+            for (let i = 0; i < bytes.length; i++) bytes[i] = load[mem[offsets[i]]];
+        };
         // Each byte lane's array. A restored chip may replace its array.
         const ramCells = ram.map(() => null), romCells = romChips.map(() => null), textCells = ENABLE.map(() => null);
         const models = [...new Map(chips.map(chip => [chip.model, chip])).values()];
@@ -1617,7 +1645,7 @@ export function createI80386DXMemoryBoard({
             // An instruction may start in the line before.
             stamps[stampOf(address - 8)] = stamp;
         };
-        return {
+        const direct = {
             ramBytes: sramBytes,
             decoded: createDecodedInstructions(),
             stamps,
@@ -1748,6 +1776,53 @@ export function createI80386DXMemoryBoard({
                 return true;
             }
         };
+        return permuted.length ? withPermutedChips() : direct;
+
+        function withPermutedChips() {
+            const {begin, noteWrite, write} = direct;
+            const cells = {ram: ramCells, rom: romCells, text: textCells};
+            const copyWrite = (address, width, transfer) => {
+                const ramWrite = address < sramBytes;
+                const bank = ramWrite ? ram : text;
+                const first = ramWrite ? ramLane(address) : address & 3;
+                const offset = (address & (ramWrite ? SRAM_BANK_BYTES - 1 : 0xffff)) >>> 2;
+                for (let lane = first; lane < first + width; lane++) {
+                    const entry = inAddressOrder.get(bank[lane]);
+                    if (entry) transfer(entry, offset);
+                }
+            };
+            const toChip = ({chip, order: {offsets, store}, bytes}, offset) => {
+                chip.state.mem[offsets[offset]] = store[bytes[offset]];
+            };
+            const fromChip = ({chip, order: {offsets, load}, bytes}, offset) => {
+                bytes[offset] = load[chip.state.mem[offsets[offset]]];
+            };
+            let arrays = permuted.map(() => null);
+            direct.begin = function() {
+                let writes = 0;
+                for (const chip of chips) writes += chip.writes;
+                if (writes !== knownWrites || permuted.some(({chip}, i) => chip.state.mem !== arrays[i])) {
+                    arrays = permuted.map(({chip}) => chip.state.mem);
+                    permuted.forEach(copyFromChip);
+                    // Let the shared part renew every stamp.
+                    knownWrites = -1;
+                }
+                // The shared part compares each chip's array with its last one.
+                permuted.forEach(({bank, index}, i) => { cells[bank][index] = arrays[i]; });
+                begin.call(this);
+                for (const {bank, index, bytes} of permuted) cells[bank][index] = bytes;
+            };
+            direct.noteWrite = (address, width) => {
+                noteWrite(address, width);
+                if (address < sramBytes || isText(address)) copyWrite(address, width, fromChip);
+            };
+            direct.write = function(address, width, value) {
+                if (!write.call(this, address, width, value)) return false;
+                copyWrite(address, width, toChip);
+                return true;
+            };
+            return direct;
+        }
     }
 
     // Once is enough for every later board in this process.

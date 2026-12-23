@@ -72,6 +72,11 @@ instruction, so that V8 does not discard optimized code at each new one. The
 stock cold boot fell by 8.5% and the shell-only one by 21.7%. See the
 [rehearsal receipt](docs/receipts/2026-12-23-wired-rehearsal.json).
 
+Direct batches now depend on the resolved nets instead of the wire list. A
+board with the same nets in any order, permuted memory lines, traded memory
+chips or a moved PIC request keeps the full speed. See
+[authored wiring](docs/I80386DX-BOOT-CPU.md#authored-wiring-on-the-direct-path).
+
 **Next.** Whole instructions now take most of a stock boot's CPU time. The
 phases which still settle the nets one at a time, about 81,000 of 388 million,
 take roughly a twentieth. They are mainly the last command byte, the last byte

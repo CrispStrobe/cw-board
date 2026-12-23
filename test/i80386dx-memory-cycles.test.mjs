@@ -153,7 +153,7 @@ test('line-status polls join a batch until a read has an effect', () => {
         mov al,3
         out dx,al
         mov dx,03fdh
-        mov cx,40
+        mov cx,20
     empty:
         in al,dx
         mov [0600h],al
@@ -260,35 +260,172 @@ test('code running from SRAM sees its own stores', () => {
     assert.equal(state.postByte, 0x77);
 });
 
-test('edited wiring never bypasses the nets', () => {
-    const rom = program(`
-        mov ax,0
-        mov ds,ax
-        mov al,1
-        mov [0603h],al
-        mov al,[0603h]
-        out 80h,al
-        hlt
-    `);
-    // Swap two data pins on one SRAM. The program reads its value back,
-    // but the byte in the chip shows whether the wires carried it.
-    const swapped = wires => wires.map(link => link.to === 'ram3' && /^d[01]$/.test(link.toTerminal) ?
-        {...link, toTerminal: link.toTerminal === 'd0' ? 'd1' : 'd0'} : link);
-    for (const [editWires, byte, bypassed] of [[wires => wires, 1, true], [swapped, 2, false]]) {
-        const {state, direct, batched} = compare({rom, editWires}, {limit: 1000, stepped: 'reference'});
+const WIRING_ROM = program(`
+    mov ax,0
+    mov ds,ax
+    mov al,1
+    mov [0603h],al
+    mov al,[0603h]
+    out 80h,al
+    hlt
+`);
+
+// Move the chip ends of some wires, as an author would when redrawing them.
+const rewire = (part, pins) => wires => wires.map(link => link.to === part && Object.hasOwn(pins, link.toTerminal) ?
+    {...link, toTerminal: pins[link.toTerminal]} : link);
+const reversedPins = (prefix, count) => Object.fromEntries(Array.from({length: count}, (_, i) =>
+    [`${prefix}${i}`, `${prefix}${count - 1 - i}`]));
+
+test('wires forming the same nets run directly in any order', () => {
+    const chained = wires => {
+        // Run the chip select lines and one data line from chip to chip.
+        const last = new Map();
+        return wires.map(link => {
+            if (!/^(ram|rom)\d$/.test(link.to) || !/^(a\d+|oeb)$/.test(link.toTerminal)) return link;
+            const net = `${link.from}.${link.fromTerminal}`, previous = last.get(net) ?? {};
+            last.set(net, {from: link.to, fromTerminal: link.toTerminal});
+            return {...link, ...previous};
+        });
+    };
+    for (const editWires of [
+        wires => [...wires].reverse(),
+        wires => wires.map(({from, fromTerminal, to, toTerminal}) =>
+            ({from: to, fromTerminal: toTerminal.toUpperCase(), to: from, toTerminal: fromTerminal})),
+        wires => [...wires, ...wires.slice(0, 40), {from: 'ram0', fromTerminal: 'a3', to: 'ram2', toTerminal: 'a3'}],
+        chained
+    ]) {
+        const {state, direct} = compare({rom: WIRING_ROM, editWires}, {limit: 1000, stepped: 'reference'});
         assert.equal(state.postByte, 1);
-        assert.equal(batched.inspectMemory('ram3').bytes[0x603 >>> 2], byte);
-        assert.equal(direct > 0, bypassed);
+        assert.ok(direct > 10, String(direct));
     }
-    // Edits made in place on the supplied wires count as edits too.
-    const {direct, batched} = compare({rom, editWires: wires => {
+});
+
+test('permuted memory lines run directly and leave each bit where its wire goes', () => {
+    const swapped = rewire('ram3', {d0: 'd1', d1: 'd0'});
+    const inPlace = wires => {
         for (const link of wires) if (link.to === 'ram3' && /^d[01]$/.test(link.toTerminal)) {
             link.toTerminal = link.toTerminal === 'd0' ? 'd1' : 'd0';
         }
         return wires;
-    }}, {limit: 1000, stepped: 'reference'});
-    assert.equal(batched.inspectMemory('ram3').bytes[0x603 >>> 2], 2);
-    assert.equal(direct, 0);
+    };
+    for (const editWires of [swapped, inPlace]) {
+        const {state, direct, batched} = compare({rom: WIRING_ROM, editWires}, {limit: 1000, stepped: 'reference'});
+        assert.equal(state.postByte, 1);
+        assert.equal(batched.inspectMemory('ram3').bytes[0x603 >>> 2], 2);
+        assert.ok(direct > 10, String(direct));
+    }
+    // A14 joins the reversal once the banks are large enough to use it.
+    const rom = program(`
+        mov ax,2000h
+        mov ds,ax
+        mov es,ax
+        mov cx,20
+        mov bx,0
+        next:
+        mov ax,bx
+        mov [bx+0ffe0h],ax
+        mov ax,[bx+0ffe0h]
+        add dx,ax
+        inc bx
+        inc bx
+        loop next
+        mov ax,dx
+        out 80h,al
+        hlt
+    `);
+    for (const sramBytes of [0x20000, 0x40000, 0xa0000]) {
+        const lane = rewire('ram2', {...reversedPins('d', 8), ...reversedPins('a', 15)});
+        const bank = sramBytes > 0x20000 ? rewire('ram5', reversedPins('a', 15)) : wires => wires;
+        const source = sramBytes > 0x20000 ? rom : WIRING_ROM;
+        const {direct} = compare({rom: source, sramBytes, editWires: wires => bank(lane(wires))}, {limit: 9000});
+        assert.ok(direct > 10, String(direct));
+    }
+});
+
+test('a permuted ROM, traded chips and a high A14 keep their wired contents', () => {
+    const trade = (a, b) => wires => wires.map(link => ({...link, to: link.to === a ? b : link.to === b ? a : link.to}));
+    const highA14 = wires => wires.map(link => link.to === 'ram1' && link.toTerminal === 'a14' ?
+        {...link, fromTerminal: 'vcc'} : link);
+    for (const [editWires, check] of [
+        [trade('ram0', 'ram3'), board => assert.equal(board.inspectMemory('ram0').bytes[0x180], 1)],
+        [highA14, () => {}]
+    ]) {
+        const {state, direct, batched} = compare({rom: WIRING_ROM, editWires}, {limit: 1000, stepped: 'reference'});
+        assert.equal(state.postByte, 1);
+        check(batched);
+        assert.ok(direct > 10);
+    }
+    // Burn the ROM for its wiring, then read it back through that wiring.
+    const burned = WIRING_ROM.slice();
+    for (let i = 1; i < burned.length; i += 4) burned[i] = (WIRING_ROM[i] & 0x7e) | (WIRING_ROM[i] >> 7) | ((WIRING_ROM[i] & 1) << 7);
+    const {state, direct} = compare({rom: burned, editWires: rewire('rom1', {d0: 'd7', d7: 'd0'})}, {limit: 1000, stepped: 'reference'});
+    assert.equal(state.postByte, 1);
+    assert.ok(direct > 10);
+});
+
+test('a permuted bank follows floppy DMA and writes carried by the nets', () => {
+    const editWires = wires => rewire('ram1', reversedPins('d', 8))(rewire('ram2', reversedPins('a', 14))(wires));
+    const {state, direct} = compare({
+        floppy: true, atDMA: true, pic: true, pit: true, com1: true, editWires,
+        rom: createI80386DXFloppyROM({count: 4, pic: true}), ...createI80386DXFloppyDemoImage()
+    });
+    assert.equal(state.cpu.status, 'halted');
+    assert.equal(state.isa8237.transferred, 4);
+    assert.ok(direct > 100);
+    const dma = compare({dma: true, rom: WIRING_ROM, editWires}, {limit: 900, before: (board, turn) => {
+        if (turn % 3 === 0) board.requestDMA({kind: 'memory-write', address: 0x600, width: 4, value: 0x01020304 * (turn + 1)});
+    }});
+    assert.ok(dma.direct > 5);
+});
+
+test('a moved timer request still arrives on its own wire', () => {
+    const moved = wires => wires.map(link => link.to !== 'pic' ? link :
+        link.toTerminal === 'ir0' ? {...link, toTerminal: 'ir1'} : link.toTerminal === 'ir1' ? {...link, toTerminal: 'ir0'} : link);
+    const rom = createI80386DXTimerInterruptROM();
+    rom[0x10d - 2] = 0x24; // Install vector 9 in place of vector 8.
+    const {state, direct} = compare({pit: true, pic: true, interrupts: true, rom, editWires: moved}, {limit: 1500});
+    assert.equal(state.cpu.interruptCount, 1);
+    assert.equal(state.cpu.status, 'halted');
+    assert.ok(direct > 20);
+});
+
+test('wiring without a proven memory map never bypasses the nets', () => {
+    const cut = (part, pin) => wires => wires.filter(link => link.to !== part || link.toTerminal !== pin);
+    const join = (from, fromTerminal, to, toTerminal) => wires => [...wires, {from, fromTerminal, to, toTerminal}];
+    const from = (part, pin, source) => wires => wires.map(link => link.to === part && link.toTerminal === pin ?
+        {...link, fromTerminal: source} : link);
+    for (const [name, editWires] of Object.entries({
+        'data line cut': cut('ram3', 'd0'),
+        'select cut': cut('ram0', 'csb'),
+        'two data lines joined': join('ram3', 'd0', 'ram3', 'd1'),
+        'address lines joined': join('ram3', 'a0', 'ram3', 'a1'),
+        'address line held low': from('ram3', 'a13', 'a17'),
+        'data line taken from another lane': wires => wires.map(link => link.to === 'ram3' && link.toTerminal === 'd0' ?
+            {...link, fromTerminal: wires.find(other => other.to === 'ram0' && other.toTerminal === 'd0').fromTerminal} : link),
+        'two chips on one select': from('ram1', 'csb', 'ram0_cs_n'),
+        'write enable tied high': wires => wires.map(link => link.to === 'ram3' && link.toTerminal === 'web' ?
+            {...link, from: 'inputs', fromTerminal: 'vcc'} : link),
+        'output enable tied low': wires => wires.map(link => link.to === 'ram3' && link.toTerminal === 'oeb' ?
+            {...link, from: 'inputs', fromTerminal: 'gnd'} : link),
+        'POST on other data lines': wires => wires.map(link => link.to === 'post' && /^d[01]$/.test(link.toTerminal) ?
+            {...link, toTerminal: link.toTerminal === 'd0' ? 'd1' : 'd0'} : link)
+    })) {
+        const run = (netBackend, step) => {
+            let board;
+            try {
+                board = boot(netBackend, {rom: WIRING_ROM, editWires});
+                step(board);
+            } catch (error) { return {code: error.code, message: error.message, state: board?.snapshot()}; }
+            return {state: board.snapshot(), memory: memory(board)};
+        };
+        direct = 0;
+        const batched = run('compiled', board => { for (let i = 0; i < 10; i++) board.runPhases(60); });
+        const expected = run('reference', board => {
+            for (let i = 0; i < 600 && board.snapshot().cpu.status !== 'halted'; i++) board.stepPhase();
+        });
+        assert.equal(direct, 0, name);
+        assert.deepEqual(batched, expected, name);
+    }
 });
 
 test('a batch reports the same fault on the same phase', () => {

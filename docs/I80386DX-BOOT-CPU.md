@@ -2363,7 +2363,7 @@ takes about 22% less host CPU with them.
 
 Floppy bytes also move whole. Beside a halted CPU each takes eight phases.
 A running CPU completes one memory cycle before it grants the bus, which
-makes ten. The byte ending a sector or the count, edited wiring, EOP# and
+makes ten. The byte ending a sector or the count, unproven wiring, EOP# and
 pending serial input keep the phase-by-phase path. One session compared
 bytes beside a halted CPU:
 
@@ -2463,6 +2463,28 @@ observable READY#, interrupt, DMA, or debugger boundary. The
 functional PC route can retain CPU, RAM, and devices in a single
 native or WASM worker and publish display and debugger snapshots
 at bounded intervals.
+
+## Authored wiring on the direct path
+
+The compiled board follows its resolved nets, not its list of wires. Any
+order, direction, duplicate or pin-to-pin chain that forms the board's own
+nets runs in direct batches. So does a board where memory chips have traded
+places, a chip takes its address lines or its lane's data lines in another
+order, or a PIC request comes from another single source. Each chip keeps its
+bits where the wires put them, and `inspectMemory` shows them that way.
+Anything else, such as a cut, a short, a shared select or a data line from
+another lane, still settles every phase on the nets.
+[`i80386dx-wiring.js`](../src/experimental/i80386dx-wiring.js) makes that decision.
+
+| Shell-only floppy, reset to `A:\>` | Median host CPU, 3 runs |
+| --- | ---: |
+| Stock wires | 2.48 s |
+| The same wires in reverse order | 2.42 s |
+| Reversed order, every SRAM address and data line reversed | 2.61 s |
+
+All three took 73,020,417 phases. A small loop on rewired boards rose from
+about 40,000 to 5.9 million instructions a second. Seven interleaved pairs
+showed no cost for the stock board.
 
 ## FreeCOM executable handoff
 
