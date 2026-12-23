@@ -116,9 +116,22 @@ read-modify-write cycles, and exceptions through the guest's own vectors.
 Sections below which name an instruction "outside the wired subset" record
 where a boot stopped at the time.
 
-Paging, protected and 32-bit code do not run in direct batches. A test program
-with paging, ring 3 code and timer interrupts ran about 60,000 instructions a
-second, against several million for planned real-mode loops.
+On wiring with a proven memory map, protected-mode code runs in direct batches,
+paged or not. An instruction which memory and the TLB answer completely runs
+once, and its writes, locked ones included, follow when it has ended. A TLB miss,
+a fault, a task switch, a port access or a batch without room for the whole
+instruction takes it back and starts it again cycle by cycle, so its transfers
+and phases stay the same. Other wiring still settles every phase on the nets,
+as do address pipelining and NMI.
+
+| Protected-mode code, median host CPU of 5 runs | Before | After |
+|---|---:|---:|
+| 32-bit loop without paging | 499,000 | 1,442,000 |
+| The same loop, paged | 433,000 | 1,236,000 |
+| Paged ring 3 loop with `LOCK INC` and timer interrupts | 69,000 | 386,000 |
+
+The figures are instructions a second. Planned real-mode loops reach several
+million. See the [receipt](receipts/2026-12-23-wired-protected-mode.json).
 
 Some details are approximate:
 

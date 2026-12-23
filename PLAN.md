@@ -82,25 +82,30 @@ The full instruction set, address pipelining and drawn circuits left both cold
 boots within noise, with the same phases. See the
 [circuit receipt](docs/receipts/2026-12-23-wired-circuit-board.json).
 
-**Next.** Protected and 32-bit code runs at about 60,000 instructions a second,
-far below planned real-mode code. Profile it first; planning its common forms is
-the obvious candidate. For real mode, whole instructions now take most of a stock boot's CPU time. The
-phases which still settle the nets one at a time, about 81,000 of 388 million,
-take roughly a twentieth. They are mainly the last command byte, the last byte
-of each sector and interrupts that wake a halted CPU. Code generated
-per basic block sped up small loops but no real boot, and was dropped. V8 still
-recompiles the instruction loop 7 to 11 times in a stock boot. Rehearsing the
-segment-cache and CPU object shapes of a fresh CPU, and more forms, gave no
-gain in either boot and was dropped.
-Short paths for plain branches and for the byte ending a sector were dropped.
-Writing the flags once per arithmetic instruction gave no gain and was
-dropped, as was skipping the copy of an unchanged segment cache.
-Take one change at a time, and use
-cold boots to judge gains below about 3%. Preserve the existing generic path
+Protected-mode code now runs whole instructions against proven memory, which
+took a paged ring 3 loop with locked cycles from about 69,000 to 386,000
+instructions a second and ordinary 32-bit loops to more than a million. See the
+[protected mode receipt](docs/receipts/2026-12-23-wired-protected-mode.json).
+
+**Next.** Most of the time in protected code is now the shared core's own
+execution, so planned 32-bit forms would have to replace that. Code which uses
+address pipelining or NMI still runs on the nets, at about 4,000 instructions a
+second for the pipelined test program. For real mode, whole instructions now
+take most of a stock boot's CPU time. The phases which still settle the nets one
+at a time, about 81,000 of 388 million, take roughly a twentieth. They are
+mainly the last command byte, the last byte of each sector and interrupts that
+wake a halted CPU. Code generated per basic block sped up small loops but no
+real boot, and was dropped. V8 still recompiles the instruction loop 7 to 11
+times in a stock boot. Rehearsing the segment-cache and CPU object shapes of a
+fresh CPU, and more forms, gave no gain in either boot and was dropped. Short
+paths for plain branches and for the byte ending a sector were dropped. Writing
+the flags once per arithmetic instruction gave no gain and was dropped, as was
+skipping the copy of an unchanged segment cache. Take one change at a time, and
+use cold boots to judge gains below about 3%. Preserve the existing generic path
 when wires gain a consumer, change driver, float or contend. Add a regression
-with edited wiring and compare the candidate against the reference solver.
-The lane is done when interleaved full-board runs confirm a repeatable CPU-time
-gain with matching wired behavior.
+with edited wiring and compare the candidate against the reference solver. The
+lane is done when interleaved full-board runs confirm a repeatable CPU-time gain
+with matching wired behavior.
 
 ### W386-P2 · Native ROM/SRAM region · Targeted follow-up
 

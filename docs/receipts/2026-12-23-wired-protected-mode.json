@@ -1,0 +1,243 @@
+{
+  "date": "2026-12-23",
+  "revisions": {
+    "baseline": "4ae45003",
+    "candidate": "adaef1bc"
+  },
+  "host": {
+    "cpus": 4,
+    "cpu": "Intel Xeon (Skylake)",
+    "node": "v24.22.1",
+    "note": "Shared server, load average 8 to 16. One run at a time, revisions interleaved. Host CPU time only."
+  },
+  "fixtures": {
+    "stockImageSha256": "552f7cbb0625960c050a3e682a4d2121cc2ffdfa9dc9d592ccd49edf179333dc",
+    "shellImageSha256": "3af1d6dfa9e8e3bc1fc37246fe09dbace71f25e6f79614580b5560ca552a3230"
+  },
+  "protectedMode": {
+    "note": "Same instructions and phases on both revisions. Loops have loads, stores, stack, calls and branches. Measured before the core initialised its new field in the constructor; nothing else differs from the candidate.",
+    "flat": {
+      "instructions": 1439394,
+      "phases": 20000000,
+      "cpuMs": {
+        "baseline": [
+          2887,
+          3062,
+          2824,
+          2880,
+          2949
+        ],
+        "candidate": [
+          1052,
+          998,
+          982,
+          972,
+          1100
+        ]
+      }
+    },
+    "paged": {
+      "instructions": 1439394,
+      "phases": 20000000,
+      "cpuMs": {
+        "baseline": [
+          3326,
+          3284,
+          3326,
+          3362,
+          3301
+        ],
+        "candidate": [
+          1112,
+          1152,
+          1380,
+          1205,
+          1165
+        ]
+      }
+    },
+    "locked": {
+      "instructions": 264500,
+      "phases": 4510206,
+      "cpuMs": {
+        "baseline": [
+          3860,
+          3782,
+          3841,
+          3732,
+          4002
+        ],
+        "candidate": [
+          685,
+          655,
+          697,
+          644,
+          749
+        ]
+      },
+      "workload": "test/helpers/i80386dx-protected-rom.mjs with a loop count of 65535, first run of each process"
+    },
+    "pipelined": {
+      "instructions": 15814,
+      "phases": 404692,
+      "cpuMs": {
+        "baseline": [
+          4134,
+          4027,
+          3975,
+          4121,
+          4602
+        ],
+        "candidate": [
+          4314,
+          4054,
+          4171,
+          4105,
+          4180
+        ]
+      },
+      "note": "Runs on the nets on both revisions."
+    }
+  },
+  "coldStock": {
+    "phases": 388004865,
+    "note": "The candidate, 12 rounds in rotating order.",
+    "baseline": [
+      8203,
+      8638,
+      8191,
+      8216,
+      8730,
+      8446,
+      9556,
+      8200,
+      8538,
+      8474,
+      8464,
+      8482
+    ],
+    "candidate": [
+      8131,
+      8510,
+      8389,
+      8167,
+      8472,
+      8778,
+      9266,
+      8318,
+      8873,
+      8231,
+      8730,
+      8134
+    ],
+    "pairedSavingPercent": {
+      "median": 0.7,
+      "range": [
+        -3.9,
+        4.1
+      ],
+      "faster": "7/12"
+    }
+  },
+  "coldStockEarlier": {
+    "note": "Before the core initialised its new field in the constructor. This difference did not repeat: the same tree was 1.0 percent faster in the 12 rounds above.",
+    "baseline": [
+      8454,
+      8747,
+      8733,
+      9039,
+      9043,
+      7942,
+      8289,
+      8863,
+      8458,
+      8414,
+      8549,
+      8393
+    ],
+    "candidate": [
+      8997,
+      8732,
+      9180,
+      8630,
+      8410,
+      8664,
+      8704,
+      9175,
+      8651,
+      8656,
+      8470,
+      8332
+    ],
+    "pairedSavingPercent": {
+      "median": -2.6,
+      "range": [
+        -9.1,
+        7.0
+      ],
+      "faster": "5/12"
+    }
+  },
+  "coldShell": {
+    "phases": 73020417,
+    "note": "The ranges overlap; a cost of about 2 percent is not excluded.",
+    "baseline": [
+      2215,
+      2189,
+      2353,
+      2176,
+      2046,
+      2227,
+      2229,
+      2087,
+      2095,
+      2311,
+      2349,
+      2431
+    ],
+    "candidate": [
+      2081,
+      2275,
+      2324,
+      2359,
+      2147,
+      2305,
+      2130,
+      2119,
+      2265,
+      2370,
+      2338,
+      2331
+    ],
+    "pairedSavingPercent": {
+      "median": -2.0,
+      "range": [
+        -8.4,
+        6.0
+      ],
+      "faster": "5/12"
+    }
+  },
+  "tests": {
+    "boardAndCircuit": {
+      "command": "node --test --test-concurrency=2 test/i80386dx-*.test.mjs test/eng-22-386dx-board.test.mjs",
+      "tests": 1062,
+      "passed": 1036,
+      "failed": 0,
+      "skipped": 26
+    },
+    "sharedCore": {
+      "command": "node --test --test-concurrency=2 test/i80386-*.test.mjs",
+      "tests": 2262,
+      "passed": 2227,
+      "failed": 29,
+      "skipped": 6,
+      "note": "Run with uncommitted source, which many of these tests refuse. The 27 files with failures were run again from clean checkouts: 229 of 238 passed on the candidate and on the baseline, with the same nine failures."
+    },
+    "batchesAgainstPins": {
+      "runsPerMode": 400,
+      "modes": 6,
+      "failed": 0
+    }
+  }
+}
