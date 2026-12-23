@@ -872,6 +872,8 @@ export class ExperimentalI80386 {
     this.read32 = bus.read32 ?? null;
     this.fetch = bus.fetch ?? this.read;
     this.fetchRam32 = bus.fetchRam32 ?? null;
+    // Bytes at CS:EIP which the host has already fetched and limit-checked.
+    this._stagedInstruction = bus.stagedInstruction ?? null;
     this._rawWrite = bus.write ?? (() => {});
     this._translationCacheEnabled = !!options.translationCache;
     this.write = this._translationCacheEnabled && !options.translationCacheWritesTrackedExternally
@@ -2002,6 +2004,11 @@ export class ExperimentalI80386 {
     this._writeLinear(this._linear(seg, off, width >>> 3), width >>> 3, v);
   }
   _fetch8() {
+    const staged = this._stagedInstruction;
+    if (staged !== null && this._instructionBytes < staged.count) {
+      this.eip += 1;
+      return staged.bytes[this._instructionBytes++];
+    }
     if ((this._instructionBytes ?? 0) >= 15)
       throw new I80386Fault(13, 0, "instruction exceeds 15-byte limit");
     const a = this._linear(SEG_CS, this.eip, 1),
@@ -2011,6 +2018,15 @@ export class ExperimentalI80386 {
     return v;
   }
   _fetchN(size) {
+    const staged = this._stagedInstruction;
+    if (staged !== null && size !== 1 && this._instructionBytes + size <= staged.count) {
+      const bytes = staged.bytes, first = this._instructionBytes;
+      this._instructionBytes = first + size;
+      this.eip += size;
+      const low = bytes[first] | (bytes[first + 1] << 8);
+      return size === 2 ? low
+        : (low | (bytes[first + 2] << 16) | (bytes[first + 3] << 24)) >>> 0;
+    }
     // Keep the bytewise path for instruction-length, segment, and page
     // boundaries so a later fault sees the same partially consumed EIP.
     const cache = this.segmentCaches[SEG_CS];

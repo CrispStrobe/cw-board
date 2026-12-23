@@ -1151,6 +1151,7 @@ export class I80386DXBootCPU {
     #visibleState = {cs: 0, eip: 0, csBase: 0, eax: 0, edx: 0, eflags: 0, retired: 0, sp: 0};
     // One instruction's fetched bytes, and its form once the length is known.
     #bytes = new Uint8Array(16);
+    #staged = {bytes: this.#bytes, count: 0};
     #byteCount = 0;
     #form = null;
     #override = -1;
@@ -1161,8 +1162,6 @@ export class I80386DXBootCPU {
     #visibleInterrupts = 0;
     #visibleVector = null;
     #nextDecodeLength = 0;
-    #instructionAddress = 0;
-    #fetchIndex = 0;
     #pendingOutput = null;
     #pendingInput = null;
     #memory = null;
@@ -1196,7 +1195,10 @@ export class I80386DXBootCPU {
             throw new CircuitFault('UNSUPPORTED_CPU_ACCESS', 'boot subset does not support this I/O operation');
         };
         this.#cpu = new ExperimentalI80386({
-            fetch: address => this.#takeByte(address),
+            stagedInstruction: this.#staged,
+            fetch: () => {
+                throw new CircuitFault('BOOT_FETCH_MISMATCH', 'core requested a byte outside the wired instruction');
+            },
             read: address => {
                 if (this.#frame) return this.#readFrameByte(address);
                 const source = this.#comparison?.source;
@@ -1915,10 +1917,10 @@ export class I80386DXBootCPU {
     }
 
     #execute() {
-        this.#instructionAddress = this.#codeAddress(0);
-        this.#fetchIndex = 0;
+        this.#codeAddress(0);
+        this.#staged.count = this.#byteCount;
         this.#cpu.step();
-        if (this.#fetchIndex !== this.#byteCount) {
+        if (this.#cpu._instructionBytes !== this.#byteCount) {
             throw new CircuitFault('BOOT_FETCH_MISMATCH', 'core did not consume the wired instruction');
         }
         if (this.#memory && this.#memory.accessed !== this.#memory.width) {
@@ -1951,15 +1953,6 @@ export class I80386DXBootCPU {
         if (this.#pendingOutput || this.#memory?.kind === 'memory-write') return;
         this.#memory = null;
         this.#publish();
-    }
-
-    #takeByte(address) {
-        const index = this.#fetchIndex;
-        if (index >= this.#byteCount || address !== ((this.#instructionAddress + index) >>> 0)) {
-            throw new CircuitFault('BOOT_FETCH_MISMATCH', 'core requested a byte outside the wired instruction');
-        }
-        this.#fetchIndex++;
-        return this.#bytes[index];
     }
 
     #publish() {

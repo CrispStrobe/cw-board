@@ -2,13 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {ExperimentalI80386} from '../src/experimental/i80386.js';
 
-function machine(code) {
+function machine(code, bus = {}) {
     const memory = new Uint8Array(0x20000);
     memory.set(code, 0x1000);
     const writes = [];
     const cpu = new ExperimentalI80386({
         read: address => memory[address],
-        write: (address, value) => { writes.push([address, value]); memory[address] = value; }
+        write: (address, value) => { writes.push([address, value]); memory[address] = value; },
+        ...bus
     }, {cpuProfile: 'strict386'});
     cpu.reset();
     Object.assign(cpu, {cs: 0, ds: 0x100, es: 0x200, ss: 0x300, eip: 0x1000});
@@ -58,4 +59,43 @@ test('16-bit addressing forms keep their base registers and default segments', (
         cpu.step();
         assert.deepEqual(writes, [[forms[rm] - 2, 0x34], [forms[rm] - 1, 0x12]], `rm ${rm}`);
     }
+});
+
+test('an instruction staged by the host runs like one fetched bytewise', () => {
+    let seed = 0x386;
+    const random = limit => {
+        seed = (Math.imul(seed, 1103515245) + 12345) >>> 0;
+        return Math.floor(seed / 0x100000000 * limit);
+    };
+    const run = ({cpu, writes}) => {
+        let outcome;
+        try { outcome = cpu.step(); } catch (error) { outcome = `${error.name}: ${error.message}`; }
+        return {outcome, writes, bytes: cpu._instructionBytes, state: cpu._snapshotInstruction()};
+    };
+    const prefixes = [[], [], [], [0x66], [0x67], [0x66, 0x67], [0x2e], [0xf3]];
+    let retired = 0, staged = 0;
+    for (let round = 0; round < 40; round++) {
+        for (let opcode = 0; opcode < 256; opcode++) {
+            const code = [...prefixes[random(prefixes.length)], opcode];
+            while (code.length < 15) code.push(random(256));
+            const registers = Object.fromEntries(['eax', 'ecx', 'edx', 'ebx', 'esp', 'ebp', 'esi', 'edi']
+                .map(name => [name, random(0x8000)]));
+            const plain = machine(code);
+            // A stage may also end early and leave the rest to the fetch callback.
+            const count = random(4) ? 15 : random(15);
+            const fetched = [];
+            const fast = machine(code, {
+                stagedInstruction: {bytes: Uint8Array.from(code), count},
+                fetch: address => { fetched.push(address); return fast.memory[address]; }
+            });
+            for (const {cpu} of [plain, fast]) Object.assign(cpu, registers);
+            const expected = run(plain);
+            assert.deepEqual(run(fast), expected, code.map(byte => byte.toString(16)).join(' '));
+            // An operand which crosses the end of the stage is fetched whole.
+            assert.ok(fetched.every(address => address > 0x1000 + count - 4), 'staged bytes are not fetched again');
+            if (expected.outcome) retired++;
+            if (!fetched.length) staged++;
+        }
+    }
+    assert.ok(retired > 5000 && staged > 5000, `${retired} retired, ${staged} fully staged`);
 });
