@@ -1366,26 +1366,31 @@ export class I80386DXBootCPU {
                         (cpu.eflags & 0x200) && !cpu._interruptShadow) return;
                     const cache = cpu.segmentCaches[SEG_CS];
                     const offset = cpu.eip;
-                    // Fetch up to the next byte that the decoder has to see.
-                    const stop = Math.min(Math.max(this.#nextDecodeLength, index + 1), index + limit - store.completed);
-                    const first = index;
-                    let address = 0, value = 0;
-                    while (index < stop && offset + index <= cache.limit) {
-                        const next = (cache.base + offset + index) >>> 0;
-                        const byte = store.read(next, 1);
-                        if (byte < 0) break;
-                        address = next;
-                        value = byte;
-                        this.#bytes[index++] = byte;
-                    }
-                    if (index === first) return;
-                    this.#byteCount = index;
-                    store.completed += index - first;
-                    last.kind = 'code-read';
-                    last.address = address;
-                    last.width = 1;
-                    last.value = value;
-                    if (index >= this.#nextDecodeLength) this.#decode();
+                    // Only a complete instruction changes the state tested above.
+                    let decoded = false;
+                    do {
+                        // Fetch up to the next byte that the decoder has to see.
+                        const stop = Math.min(Math.max(this.#nextDecodeLength, index + 1),
+                            index + limit - store.completed);
+                        const first = index;
+                        let address = 0, value = 0;
+                        while (index < stop && offset + index <= cache.limit) {
+                            const next = (cache.base + offset + index) >>> 0;
+                            const byte = store.read(next, 1);
+                            if (byte < 0) break;
+                            address = next;
+                            value = byte;
+                            this.#bytes[index++] = byte;
+                        }
+                        if (index === first) return;
+                        this.#byteCount = index;
+                        store.completed += index - first;
+                        last.kind = 'code-read';
+                        last.address = address;
+                        last.width = 1;
+                        last.value = value;
+                        if (index >= this.#nextDecodeLength) decoded = this.#decode();
+                    } while (!decoded && store.completed < limit);
                     continue;
                 }
                 let kind, address, width, value = 0;
@@ -1682,15 +1687,16 @@ export class I80386DXBootCPU {
         if (this.#byteCount >= this.#nextDecodeLength) this.#decode();
     }
 
+    /** Start the instruction once all its bytes are present; false asks for more. */
     #decode() {
         const bytes = this.#bytes;
         if (this.#nextDecodeLength === 0) {
             const override = SEGMENT_OVERRIDES[bytes[0]];
             const opcodeIndex = override < 0 ? 0 : 1;
-            if (this.#byteCount <= opcodeIndex) return;
+            if (this.#byteCount <= opcodeIndex) return false;
             let opcode = bytes[opcodeIndex];
             if (opcodeNeedsSecondByte[opcode]) {
-                if (this.#byteCount === opcodeIndex + 1) return;
+                if (this.#byteCount === opcodeIndex + 1) return false;
                 opcode = (opcode << 8) | bytes[opcodeIndex + 1];
             }
             const form = formsByOpcode[bytes[opcodeIndex] === 0 ? ZERO_OPCODE_TAG | opcode : opcode];
@@ -1705,11 +1711,15 @@ export class I80386DXBootCPU {
             // byte through the bus, then continue only when all have arrived.
             if (this.#byteCount < opcodeIndex + form.length) {
                 this.#nextDecodeLength = opcodeIndex + form.length;
-                return;
+                return false;
             }
         }
         this.#nextDecodeLength = 0;
-        const form = this.#form;
+        this.#begin(this.#form);
+        return true;
+    }
+
+    #begin(form) {
         if (form.ordinary) {
             if (form.kind !== null) {
                 this.#memory = this.#resolveOperand(form, form.kind);
