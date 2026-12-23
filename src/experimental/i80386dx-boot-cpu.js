@@ -1,7 +1,8 @@
 import {CircuitFault} from './digital-circuit.js';
 import {TEXT_COLUMNS, TEXT_ROWS} from './i80386dx-video-rom.js';
-import {ExperimentalI80386, SEG_CS, SEG_DS, SEG_ES, SEG_SS} from './i80386.js';
+import {ExperimentalI80386, I80386Fault, SEG_CS, SEG_DS, SEG_ES, SEG_SS} from './i80386.js';
 import {I80386DXBus} from './i80386dx-bus.js';
+import {I80386DXGeneralPath} from './i80386dx-general-path.js';
 import {directPlan, runDirectInstructions} from './i80386dx-direct-instructions.js';
 import {NativeI80386DXBus} from './wired-kernel/i80386dx-bus.js';
 
@@ -26,8 +27,14 @@ SEGMENT_OVERRIDES[0x2e] = SEG_CS;
 SEGMENT_OVERRIDES[0x36] = SEG_SS;
 const isDOSInterrupt = vector => vector >= 0x20 && vector <= 0x3f;
 
-// Admit only the instruction forms whose external accesses this adapter can
-// schedule. The core decodes and executes them once from the fetched bytes.
+// Thrown where the planned forms end; the general path takes the instruction.
+const NEEDS_GENERAL_PATH = Object.freeze({name: 'needs-general-path'});
+const PAGING_OR_PROTECTED = 0x80000001;
+const TRAP_RESUME_OR_VIRTUAL = 0x30100;
+
+// The instruction forms whose external accesses are planned in advance. The
+// core decodes and executes them once from the fetched bytes. Everything else
+// runs on the general path.
 const FORMS = new Map([
     [0x0306, {length: 4, kind: 'memory-read', width: 2}], // ADD AX, [disp16]
     [0x01c9, {length: 2}], // ADD CX, CX
@@ -1192,6 +1199,8 @@ export class I80386DXBootCPU {
     #memory = null;
     #comparison = null;
     #writeOperand = null;
+    // Its services are a subset, so a call outside them is reported.
+    get #projectBIOS() { return this.#serialTeletype || this.#floppyBIOS; }
     #interrupts;
     #serialTeletype;
     #floppyBIOS;
@@ -1200,6 +1209,9 @@ export class I80386DXBootCPU {
     #nmiLevel = 0;
     #nmiPending = false;
     #frame = null;
+    #general = new I80386DXGeneralPath();
+    // Real mode with ordinary segments, which the planned forms assume.
+    #planned = true;
     #interruptCount = 0;
     #softwareInterruptCount = 0;
     #lastVector = null;
@@ -1297,13 +1309,16 @@ export class I80386DXBootCPU {
         const reject = () => {
             throw new CircuitFault('UNSUPPORTED_CPU_ACCESS', 'boot subset does not support this I/O operation');
         };
+        const general = this.#general;
         const read = address => {
+            if (general.active) return general.read(address, 1);
             if (this.#frame) return this.#readFrameByte(address);
             const memory = this.#sourceOperand();
             const index = this.#operandByte('memory-read', address, memory);
             return memory.bytes[index];
         };
         const write = (address, value) => {
+            if (general.active) return general.write(address, 1, value);
             if (this.#frame) {
                 const frame = this.#frame;
                 if (frame.stage !== 'entry' || frame.writes.length >= 6 ||
@@ -1319,12 +1334,23 @@ export class I80386DXBootCPU {
         };
         this.#cpu = new ExperimentalI80386({
             stagedInstruction: this.#staged,
-            fetch: () => {
+            fetch: address => {
+                if (general.active) return general.fetch(address);
                 throw new CircuitFault('BOOT_FETCH_MISMATCH', 'core requested a byte outside the wired instruction');
             },
             read,
             write,
+            read32: address => {
+                if (general.active) return general.read(address, 4);
+                return (read(address) | (read(address + 1) << 8) | (read(address + 2) << 16) | (read(address + 3) << 24)) >>> 0;
+            },
+            write32: (address, value) => {
+                if (general.active) return general.write(address, 4, value);
+                for (let i = 0; i < 4; i++) write(address + i, (value >>> (8 * i)) & 255);
+            },
+            writeFrame: (physical, bytes, values) => general.active && general.writeFrame(physical, bytes, values),
             readWord: address => {
+                if (general.active) return general.read(address, 2);
                 const memory = this.#frame ? null : this.#sourceOperand();
                 if (!holdsWord(memory, 'memory-read', address)) return read(address) | (read(address + 1) << 8);
                 const index = memory.accessed;
@@ -1332,6 +1358,7 @@ export class I80386DXBootCPU {
                 return memory.bytes[index] | (memory.bytes[index + 1] << 8);
             },
             writeWord: (address, value) => {
+                if (general.active) return general.write(address, 2, value);
                 const memory = this.#frame ? null : this.#writeOperand ?? this.#memory;
                 if (!holdsWord(memory, 'memory-write', address)) {
                     write(address, value & 0xff);
@@ -1344,16 +1371,19 @@ export class I80386DXBootCPU {
                 memory.bytes[index + 1] = value >>> 8;
             },
             inPort: (address, width) => {
+                if (general.active) return general.inPort(address, width);
                 const input = this.#pendingInput;
                 if (width !== 8 || input?.address !== address || input.value === undefined) reject();
                 this.#pendingInput = null;
                 return input.value;
             },
             outPort: (address, value, width) => {
+                if (general.active) return general.outPort(address, value, width);
                 if (width !== 8 || this.#pendingOutput) reject();
                 this.#pendingOutput = {kind: 'io-write', address, width: 1, value};
             }
         }, {hardwareReset: true, cpuProfile: 'strict386'});
+        general.attach(this.#cpu, this.#staged);
         this.#publish();
     }
 
@@ -1378,7 +1408,7 @@ export class I80386DXBootCPU {
             bus: this.#bus.saveState(), status: this.#status,
             nmiLevel: this.#nmiLevel, nmiPending: this.#nmiPending,
             interruptCount: this.#interruptCount, softwareInterruptCount: this.#softwareInterruptCount,
-            lastVector: this.#lastVector
+            lastVector: this.#lastVector, tlb: this.#general.saveState()
         });
     }
 
@@ -1386,7 +1416,8 @@ export class I80386DXBootCPU {
         const {instruction, cycles, cr0, cr2, cr3, cr4, gdtr, idtr, shutdown} = state;
         this.#cpu._restoreInstruction(instruction);
         Object.assign(this.#cpu, {cycles, cr0, cr2, cr3, cr4, gdtr, idtr, shutdown});
-        this.#cpu.invalidateTranslationCache();
+        this.#general.restoreState(state.tlb);
+        this.#planned = this.#allowsPlannedForms();
         this.#bus.restoreState(state.bus);
         this.#status = state.status;
         this.#nmiLevel = state.nmiLevel;
@@ -1397,10 +1428,13 @@ export class I80386DXBootCPU {
         this.#publish();
     }
 
-    get nmiPending() { return this.#nmiPending || this.#frame?.nmi === true; }
+    get nmiPending() {
+        return this.#nmiPending || this.#frame?.nmi === true || (this.#general.busy && this.#general.operation.nmi === true);
+    }
 
     get haltedWithoutWake() {
-        return this.#status === 'halted' && !this.nmiPending &&
+        // Only RESET ends a shutdown.
+        return this.#status === 'shutdown' || this.#status === 'halted' && !this.nmiPending &&
             !(this.#interrupts && (this.#visibleState.eflags & 0x200));
     }
 
@@ -1433,8 +1467,11 @@ export class I80386DXBootCPU {
             }
             if (!reset && this.#bus.canSubmit && (this.#bus.locked || !(this.#holdEnabled && read('hold') === 1))) {
                 if (this.#atInstructionBoundary()) this.#acceptInterrupt(read);
-                if (this.#frame?.transfers?.length) this.#bus.submit(this.#frame.transfers[0]);
-                else if (!this.#frame && this.#status === 'running') this.#bus.submit(this.#nextTransfer());
+                const request = this.#nextRequest();
+                if (request) {
+                    if (this.#bus.locked && !request.locked) this.#bus.releaseLock();
+                    this.#bus.submit(request);
+                }
             }
             return this.#bus.beginPhase(read, packed, vector);
         } catch (error) {
@@ -1468,16 +1505,24 @@ export class I80386DXBootCPU {
         const cpu = this.#cpu;
         const last = store.last;
         try {
+            this.#general.runOn(store, limit);
             while (store.completed < limit && !store.paused) {
+                if (this.#general.busy) {
+                    const {completed} = store;
+                    if (this.#general.advance()) this.#retireGeneral();
+                    else if (store.completed === completed) return;
+                    continue;
+                }
                 const frame = this.#frame;
                 const memory = this.#memory;
                 if (interruptLevel === 1 && this.#interrupts && (cpu.eflags & 0x200) && !cpu._interruptShadow &&
                     this.#atInstructionBoundary()) {
                     // The vector read closes the batch at the earliest.
-                    if (limit - store.completed <= INTERRUPT_ACKNOWLEDGE_CYCLES || !this.#interruptFrameFits()) return;
-                    this.#startInterruptEntry(store.acknowledgeInterrupt());
+                    if (limit - store.completed <= INTERRUPT_ACKNOWLEDGE_CYCLES || (this.#planned && !this.#interruptFrameFits())) return;
+                    const vector = store.acknowledgeInterrupt();
                     store.completed += INTERRUPT_ACKNOWLEDGE_CYCLES;
                     interruptLevel = store.interruptLevel;
+                    this.#startInterruptEntry(vector);
                     continue;
                 }
                 // An interrupt frame also wakes a halted CPU.
@@ -1506,6 +1551,12 @@ export class I80386DXBootCPU {
                         store.completed++;
                         input.value = value;
                         this.#execute();
+                        continue;
+                    }
+                    if (this.#fetchesOnGeneralPath()) {
+                        const {completed} = store;
+                        this.#startGeneral({type: 'step'});
+                        if (store.completed === completed) return;
                         continue;
                     }
                     let index = this.#byteCount;
@@ -1572,19 +1623,80 @@ export class I80386DXBootCPU {
         } catch (error) {
             this.#status = 'faulted';
             throw error;
+        } finally {
+            this.#general.runOn(null, 0);
         }
     }
 
-    /** Whether HLT keeps an already released bus idle at this INTR level. */
+    /** Whether HLT or a shutdown keeps an already released bus idle at this INTR level. */
     haltedAt(interruptLevel) {
-        return this.#status === 'halted' && this.#bus.quiescent && !this.#frame && !this.nmiPending &&
+        if (this.#status === 'shutdown') return this.#bus.quiescent;
+        return this.#status === 'halted' && this.#bus.quiescent && !this.#frame && !this.#general.busy && !this.nmiPending &&
             !(this.#interrupts && interruptLevel === 1 && (this.#cpu.eflags & 0x200));
     }
 
     closeCompletedCycle(request, vector) { return this.#bus.closeCompletedCycle(request, vector); }
 
+    /** The next cycle of the instruction or interrupt; null leaves the bus idle. */
+    #nextRequest() {
+        if (this.#frame) return this.#frame.transfers?.[0] ?? null;
+        if (!this.#general.busy) {
+            if (this.#status !== 'running') return null;
+            if (this.#fetchesOnGeneralPath()) this.#startGeneral({type: 'step'});
+            else return this.#nextTransfer();
+        }
+        // An instruction can end without a cycle, for example in a shutdown.
+        return this.#general.busy ? this.#general.request : null;
+    }
+
+    #allowsPlannedForms() {
+        const {cr0, segmentCaches} = this.#cpu;
+        if ((cr0 & PAGING_OR_PROTECTED) || segmentCaches[SEG_CS].default32 || segmentCaches[SEG_SS].default32) {
+            return false;
+        }
+        for (let id = 0; id < 6; id++) {
+            const cache = segmentCaches[id];
+            if (!cache.present || cache.null || cache.expandDown) return false;
+        }
+        return true;
+    }
+
+    /** At a code fetch: whether the planned forms cannot continue. */
+    #fetchesOnGeneralPath() {
+        if (this.#memory || this.#pendingOutput || this.#pendingInput) return false;
+        const cpu = this.#cpu;
+        return (this.#byteCount === 0 && (!this.#planned || (cpu.eflags & TRAP_RESUME_OR_VIRTUAL) !== 0)) ||
+            cpu.eip + this.#byteCount > cpu.segmentCaches[SEG_CS].limit;
+    }
+
+    /** Hand over at an instruction boundary, or with only code bytes fetched. */
+    #startGeneral(operation) {
+        const count = operation.type === 'step' ? this.#byteCount : 0;
+        this.#memory = this.#writeOperand = this.#comparison = this.#frame = null;
+        this.#pendingInput = this.#pendingOutput = this.#form = null;
+        this.#byteCount = this.#nextDecodeLength = 0;
+        if (this.#general.start(operation, count)) this.#retireGeneral();
+    }
+
+    #retireGeneral() {
+        const cpu = this.#cpu, {operation, enteredSoftwareInterrupt} = this.#general;
+        if (this.#bus.locked) this.#bus.releaseLock();
+        if (this.#projectBIOS && cpu.cs === 0 && cpu.eip === 0 && !cpu.protectedMode) {
+            throw new CircuitFault('UNINITIALIZED_BOOT_VECTOR', 'interrupt or exception without a handler');
+        }
+        if (operation.type === 'interrupt') {
+            this.#lastVector = operation.vector;
+            this.#interruptCount++;
+        } else if (enteredSoftwareInterrupt) this.#softwareInterruptCount++;
+        this.#planned = this.#allowsPlannedForms();
+        this.#status = cpu.shutdown ? 'shutdown' : 'running';
+        this.#publish();
+    }
+
     #acceptReceipt(result) {
-        if (result.kind === 'interrupt-acknowledge') {
+        if (this.#general.busy) {
+            if (this.#general.accept(result)) this.#retireGeneral();
+        } else if (result.kind === 'interrupt-acknowledge') {
             if (result.beat === 2) this.#startInterruptEntry(result.value);
         } else if (this.#frame) this.#acceptFrameTransfer(result);
         else if (result.kind === 'code-read') this.#acceptByte(result.value);
@@ -1659,7 +1771,8 @@ export class I80386DXBootCPU {
                 }
                 let result;
                 if (!this.#nativePending) {
-                    const request = this.#frame?.transfers[0] ?? this.#nextTransfer();
+                    const request = this.#nextRequest();
+                    if (!request) break;
                     if (request.locked) throw new CircuitFault('UNSUPPORTED_NATIVE_REGION', 'LOCK# requires the complete board scheduler');
                     if (this.#nativeRegion.submitAndRun) result = this.#nativeRegion.submitAndRun(request, remaining, holdReady);
                     else this.#nativeRegion.submitMemory(request);
@@ -1687,12 +1800,13 @@ export class I80386DXBootCPU {
     }
 
     #atInstructionBoundary() {
-        return (this.#status === 'running' || this.#status === 'halted') &&
-            !this.#frame && !this.#byteCount && !this.#memory && !this.#pendingOutput && !this.#pendingInput;
+        return (this.#status === 'running' || this.#status === 'halted' || this.#status === 'shutdown') &&
+            !this.#frame && !this.#general.busy && !this.#byteCount && !this.#memory && !this.#pendingOutput && !this.#pendingInput;
     }
 
     #acceptInterrupt(read) {
         const cpu = this.#cpu;
+        if (cpu.shutdown) return;
         if (this.#nmiPending && !cpu._nmiActive && !cpu._nmiShadow) {
             this.#nmiPending = false;
             this.#startInterruptEntry(2, true);
@@ -1710,24 +1824,15 @@ export class I80386DXBootCPU {
             ((cpu.sp - 6) & 0xffff) + 5 <= stack.limit;
     }
 
-    #realModeStack() {
-        const stack = this.#cpu.segmentCaches[SEG_SS];
-        if (this.#cpu.protectedMode || stack.default32) {
-            throw new CircuitFault('UNSUPPORTED_BOOT_STACK', 'requires a 16-bit real-mode stack');
-        }
-        return stack;
-    }
-
     #startInterruptEntry(vector, nmi = false, software = false) {
         const table = this.#cpu.idtr;
         const address = (table.base + 4 * vector) >>> 0;
-        if (4 * vector + 3 > table.limit || (address & 3)) {
-            throw new CircuitFault('UNSUPPORTED_BOOT_IVT', 'requires an aligned real-mode IVT entry');
-        }
-        const stack = this.#realModeStack();
+        const stack = this.#cpu.segmentCaches[SEG_SS];
         const offset = (this.#cpu.sp - 6) & 0xffff;
-        if (offset + 5 > stack.limit) {
-            throw new CircuitFault('UNSUPPORTED_BOOT_STACK', 'interrupt frame exceeds the SS limit');
+        if (!this.#planned || 4 * vector + 3 > table.limit || (address & 3) || offset + 5 > stack.limit) {
+            if (software) throw NEEDS_GENERAL_PATH;
+            this.#startGeneral({type: 'interrupt', vector, nmi});
+            return;
         }
         const frame = createFrame('entry', [{kind: 'memory-read', address, width: 4, value: 0}]);
         frame.vector = vector;
@@ -1738,13 +1843,11 @@ export class I80386DXBootCPU {
     }
 
     #startStackReturn(words) {
-        const stack = this.#realModeStack();
+        const stack = this.#cpu.segmentCaches[SEG_SS];
         const transfers = [];
         for (let word = 0; word < words; word++) {
             const offset = (this.#cpu.sp + word * 2) & 0xffff;
-            if (offset + 1 > stack.limit) {
-                throw new CircuitFault('UNSUPPORTED_BOOT_STACK', 'saved return word exceeds the SS limit');
-            }
+            if (offset + 1 > stack.limit) throw NEEDS_GENERAL_PATH;
             transfers.push(...stackWordTransfers('memory-read', (stack.base + offset) >>> 0));
         }
         this.#frame = createFrame('return', transfers);
@@ -1774,7 +1877,7 @@ export class I80386DXBootCPU {
         }
         if (frame.transfers.length) return;
         if (frame.stage === 'entry') {
-            if (frame.software && isDOSInterrupt(frame.vector) && frame.reads.every(value => value === 0)) {
+            if (this.#projectBIOS && frame.software && isDOSInterrupt(frame.vector) && frame.reads.every(value => value === 0)) {
                 throw new CircuitFault('UNINITIALIZED_BOOT_VECTOR',
                     `INT ${frame.vector.toString(16)}h requires a guest-installed handler`);
             }
@@ -1859,9 +1962,8 @@ export class I80386DXBootCPU {
             }
             const form = formsByOpcode[bytes[opcodeIndex] === 0 ? ZERO_OPCODE_TAG | opcode : opcode];
             if (!form || (override >= 0 && !form.allowsOverride)) {
-                const prefix = override < 0 ? '' : ` with ${['ES', 'CS', 'SS'][override]} override`;
-                throw new CircuitFault('UNSUPPORTED_BOOT_OPCODE',
-                    `opcode 0x${opcode.toString(16).padStart(2, '0')}${prefix}`);
+                this.#startGeneral({type: 'step'});
+                return true;
             }
             this.#form = form;
             this.#override = override;
@@ -1873,7 +1975,12 @@ export class I80386DXBootCPU {
             }
         }
         this.#nextDecodeLength = 0;
-        this.#begin(this.#form);
+        try {
+            this.#begin(this.#form);
+        } catch (error) {
+            if (error !== NEEDS_GENERAL_PATH) throw error;
+            this.#startGeneral({type: 'step'});
+        }
         return true;
     }
 
@@ -1938,7 +2045,6 @@ export class I80386DXBootCPU {
         }
 
         if (form.stack) {
-            this.#realModeStack();
             const push = form.stack === 'push';
             const width = form.stackWidth;
             const offset = push ? (this.#cpu.sp - width) & 0xffff : this.#cpu.sp;
@@ -1957,7 +2063,6 @@ export class I80386DXBootCPU {
         }
 
         if (form.farCall) {
-            this.#realModeStack();
             const offset = (this.#cpu.sp - 4) & 0xffff;
             this.#writeOperand = this.#memoryOperand('memory-write', SEG_SS, offset, 4);
             this.#writeOperand.farCallFrame = true;
@@ -1996,7 +2101,7 @@ export class I80386DXBootCPU {
         const guestInterrupt = isDOSInterrupt(vector);
         const clockService = this.#floppyBIOS &&
             (vector === 0x1c || (vector === 0x1a && functionNumber <= 0x05));
-        return vector === 0x11 || vector === 0x12 || vector === 0x13 || guestInterrupt || clockService ||
+        return !this.#projectBIOS || vector === 0x11 || vector === 0x12 || vector === 0x13 || guestInterrupt || clockService ||
             (this.#serialTeletype && (video || keyboard || serial));
     }
 
@@ -2040,9 +2145,7 @@ export class I80386DXBootCPU {
 
     #memoryOperand(kind, segment, offset, width, locked = false) {
         const cache = this.#cpu.segmentCaches[segment];
-        if (offset + width - 1 > cache.limit) {
-            throw new CircuitFault('DATA_LIMIT', 'operand exceeds the real-mode segment limit');
-        }
+        if (offset + width - 1 > cache.limit) throw NEEDS_GENERAL_PATH;
         const operand = this.#operands[this.#nextOperand];
         this.#nextOperand = (this.#nextOperand + 1) & 3;
         operand.kind = kind;
@@ -2090,7 +2193,14 @@ export class I80386DXBootCPU {
     #execute() {
         this.#codeAddress(0);
         this.#staged.count = this.#byteCount;
-        this.#cpu.step();
+        try {
+            this.#cpu.step();
+        } catch (error) {
+            if (!(error instanceof I80386Fault)) throw error;
+            // The core is back at the start of the instruction.
+            this.#startGeneral({type: 'fault', fault: error, eip: this.#cpu.eip});
+            return false;
+        }
         if (this.#cpu._instructionBytes !== this.#byteCount) {
             throw new CircuitFault('BOOT_FETCH_MISMATCH', 'core did not consume the wired instruction');
         }
@@ -2141,10 +2251,13 @@ export class I80386DXBootCPU {
         this.#visibleInterrupts = this.#interruptCount;
         this.#visibleVector = this.#lastVector;
         if (cpu.halted) this.#status = 'halted';
+        else if (cpu.shutdown) this.#status = 'shutdown';
     }
 
     #reset() {
         if (this.#status === 'reset') return;
+        this.#general.reset();
+        this.#planned = true;
         this.#cpu.hardwareReset();
         this.#status = 'reset';
         this.#byteCount = 0;

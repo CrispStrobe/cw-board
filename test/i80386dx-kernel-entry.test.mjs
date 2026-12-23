@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {assembleRaw} from '../src/i8086-asm.js';
+import {runToException} from './i80386dx-fault-entry.mjs';
 import {createI80386DXBootROM, createI80386DXMemoryBoard} from '../src/experimental/i80386dx-memory-board.js';
 
 function boot(netBackend, program, payload) {
@@ -188,9 +189,9 @@ for (const backend of ['reference', 'compiled']) {
 }
 
 for (const backend of ['reference', 'compiled']) {
-    test(`${backend}: far return refuses a saved word that straddles the segment limit`, () => {
+    test(`${backend}: far return raises exception 12 for a saved word that straddles the segment limit`, () => {
         const board = boot(backend, 'mov ax,0100h\nmov ss,ax\nmov sp,0ffffh\ndb 0cbh');
-        assert.throws(() => board.runPhases(240), {code: 'UNSUPPORTED_BOOT_STACK'});
+        assert.deepEqual(runToException(() => board.stepPhase()), {vector: 12, before: []});
         assert.equal(board.snapshot().cpu.sp, 0xffff);
         assert.equal(board.snapshot().cpu.cs, 0xf000);
     });

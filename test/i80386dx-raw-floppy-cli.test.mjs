@@ -71,11 +71,11 @@ test('raw floppy CLI rejects a budget that would put the phase count outside the
     assert.equal(result.stdout, '');
 });
 
-test('raw floppy CLI reports an unsupported guest opcode at the boot entry point', context => {
+test('raw floppy CLI reports a breakpoint without a handler at the boot entry point', context => {
     const {status, report} = runImage(context, raw => { raw[0] = 0xcc; });
     assert.equal(status, 1);
     assert.equal(report.outcome, 'fault');
-    assert.equal(report.fault.code, 'UNSUPPORTED_BOOT_OPCODE');
+    assert.equal(report.fault.code, 'UNINITIALIZED_BOOT_VECTOR');
     assert.equal(report.cpu.cs, 0);
     assert.equal(report.cpu.eip, 0x7c00);
     assert.equal(report.isa8237.transferred, 512);
@@ -90,7 +90,7 @@ test('raw floppy CLI keeps BIOS teletype output when guest execution later fault
     assert.equal(status, 1);
     assert.equal(report.outcome, 'fault');
     assert.equal(report.serial, '.');
-    assert.equal(report.fault.code, 'UNSUPPORTED_BOOT_OPCODE');
+    assert.equal(report.fault.code, 'UNINITIALIZED_BOOT_VECTOR');
     assert.equal(report.cpu.softwareInterruptCount, 1);
     assert.equal(report.cpu.eip, 0x7c05);
     assert.equal(report.isa8237.transferred, 512);

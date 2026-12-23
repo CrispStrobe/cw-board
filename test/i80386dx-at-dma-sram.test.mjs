@@ -129,14 +129,15 @@ for (const backend of ['reference', 'compiled']) {
         assert.equal(readPhysicalByte(board, 0), 0);
     });
 
-    test(`${backend}: MOV DS rejects unmodeled memory operand forms`, () => {
+    test(`${backend}: MOV DS loads its selector from SRAM`, () => {
         const rom = createI80386DXBootROM();
-        rom.set([0x8e, 0x1f], 0x100); // MOV DS, [BX] is outside the wired subset
-        const board = boot(backend, {rom});
-        assert.throws(() => board.runPhases(240), {
-            code: 'UNSUPPORTED_BOOT_OPCODE',
-            message: /opcode 0x8e/
-        });
-        assert.equal(board.snapshot().cpu.retired, 1);
+        rom.set([
+            0xbb, 0x03, 0x06,                   // MOV BX,0603h
+            0xc7, 0x07, 0x34, 0x12,             // MOV WORD [BX],1234h
+            0x8e, 0x1f, 0x8c, 0xd8, 0xf4        // MOV DS,[BX] / MOV AX,DS / HLT
+        ], 0x100);
+        const {cpu} = boot(backend, {rom}).runPhases(400);
+        assert.equal(cpu.status, 'halted');
+        assert.equal(cpu.eax & 0xffff, 0x1234);
     });
 }

@@ -431,11 +431,9 @@ test('wiring without a proven memory map never bypasses the nets', () => {
 test('a batch reports the same fault on the same phase', () => {
     const outside = 'mov ax,0a000h\nmov ds,ax\n';
     for (const [name, source] of [
-        ['unsupported opcode', 'mov al,1\ndb 0fh,0ffh\nhlt'],
-        ['uninitialized vector', 'mov ax,0\nmov ss,ax\nmov sp,0700h\nint 21h\nhlt'],
+        ['unsupported test register', 'mov al,1\ndb 0fh,24h,0f0h\nhlt'],
         ['unmapped write', `${outside}mov [0],ax\nhlt`],
-        ['floating read', `${outside}mov al,[0]\nhlt`],
-        ['operand limit', 'mov ax,0\nmov ds,ax\nmov ax,[0ffffh]\nhlt']
+        ['floating read', `${outside}mov al,[0]\nhlt`]
     ]) {
         const options = {rom: program(source), pit: true, pic: true};
         const catchFault = run => {
@@ -807,23 +805,23 @@ test('interrupt frames join a batch from running code and from HLT', () => {
     }
 });
 
-test('an interrupt without room for its frame faults on the same phase', () => {
+test('an interrupt without room for its frame shuts down on the same phase', () => {
     const rom = program(`
         mov ax,0
         mov ds,ax
         mov ss,ax
-        mov sp,4
+        mov sp,3
         ${out(0x20, 0x13)}${out(0x21, 8, 1, 0xfe)}${out(0x43, 0x36)}${out(0x40, 100, 0)}
         sti
     idle:
         jmp idle
     `);
-    const options = {pic: true, pit: true, interrupts: true, rom}, code = 'UNSUPPORTED_BOOT_STACK';
-    const stepped = boot('reference', options);
-    assert.throws(() => { for (let i = 0; i < 4000; i++) stepped.stepPhase(); }, {code});
-    for (const budget of [4, 13, 4000]) {
-        const batched = boot('compiled', options);
-        assert.throws(() => { for (let i = 0; i < 4000; i += budget) batched.runPhases(budget); }, {code});
+    const options = {pic: true, pit: true, interrupts: true, rom};
+    for (const budget of [4, 13, 4160]) {
+        const batched = boot('compiled', options), stepped = boot('reference', options);
+        for (let i = 0; i < 4160; i += budget) batched.runPhases(budget);
+        assert.equal(batched.snapshot().cpu.status, 'shutdown');
+        while (stepped.snapshot().phases < batched.snapshot().phases) stepped.stepPhase();
         assert.deepEqual(batched.snapshot(), stepped.snapshot());
     }
 });

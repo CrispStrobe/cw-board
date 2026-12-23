@@ -1,5 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
+import {runToException} from './i80386dx-fault-entry.mjs';
 import {createI80386DXMemoryBoard, createI80386DXTimerInterruptROM} from '../src/experimental/i80386dx-memory-board.js';
 
 const boot = (netBackend, options) => {
@@ -99,11 +100,11 @@ for (const backend of ['reference', 'compiled']) {
         assert.equal(result.cpu.eip, 0x305);
     });
 
-    test(`${backend}: a return word straddling the end of SS faults before the stack read`, () => {
+    test(`${backend}: a return word straddling the end of SS raises exception 12 before the stack read`, () => {
         const rom = createI80386DXTimerInterruptROM();
         rom.set([0xbc, 0xff, 0xff, 0xcf], 0x100);
         const board = boot(backend, {rom});
-        assert.throws(() => board.runPhases(100), /UNSUPPORTED_BOOT_STACK/);
+        assert.deepEqual(runToException(() => board.stepPhase()), {vector: 12, before: []});
         assert.equal(board.snapshot().cpu.sp, 0xffff);
         assert.equal(board.snapshot().cpu.eip, 0x103);
     });

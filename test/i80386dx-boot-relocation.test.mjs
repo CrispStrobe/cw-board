@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {assembleRaw} from '../src/i8086-asm.js';
+import {runToException} from './i80386dx-fault-entry.mjs';
 import {createI80386DXFloppyBootImage, createI80386DXFloppyBootROM, createI80386DXMemoryBoard} from '../src/experimental/i80386dx-memory-board.js';
 
 function boot(netBackend, source, sramBytes = 0x10000) {
@@ -99,7 +100,7 @@ test('compiled: zero-count REP MOVSW leaves out-of-limit pointers untouched', ()
     assert.equal(result.postByte, 0xff);
 });
 
-test('compiled: nonempty REP MOVSW refuses a destination that crosses the segment limit', () => {
+test('compiled: nonempty REP MOVSW faults on a destination that crosses the segment limit', () => {
     const {board} = boot('compiled', `
         mov si,0600h
         mov di,0ffffh
@@ -107,7 +108,9 @@ test('compiled: nonempty REP MOVSW refuses a destination that crosses the segmen
         rep movsw
         hlt
     `);
-    assert.throws(() => board.runPhases(12000), {code: 'DATA_LIMIT'});
+    for (let receipt; receipt?.kind !== 'code-read' || receipt.address !== 0x7c00;) receipt = board.stepPhase();
+    const {vector, before} = runToException(() => board.stepPhase());
+    assert.equal(vector, 13);
+    assert.ok(before.every(([kind]) => kind === 'memory-read'));
     assert.equal(read(board, 0xffff, 1)[0], 0);
-    assert.equal(board.snapshot().cpu.status, 'faulted');
 });

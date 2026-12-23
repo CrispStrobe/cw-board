@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {assembleRaw} from '../src/i8086-asm.js';
+import {runToException} from './i80386dx-fault-entry.mjs';
 import {
     createI80386DXBootROM,
     createI80386DXMemoryBoard
@@ -105,9 +106,16 @@ test('a disconnected ROM lane faults on reset and removing the alias faults afte
     assert.deepEqual(alias.output, []);
 });
 
-test('the boot adapter refuses unadmitted opcodes before they can have a bus effect', () => {
-    const f = fixture({opcode: 0x66});
-    assert.throws(() => f.run(), /UNSUPPORTED_BOOT_OPCODE: opcode 0x66/);
+test('an opcode outside the planned forms retires with its operand bytes', () => {
+    const f = fixture({opcode: 0x66}); // An operand-size prefix before MOV AL
+    f.run();
+    assert.equal(f.snapshot().retired, 4);
+    assert.deepEqual(f.output, [0xa5]);
+});
+
+test('the unmodeled 386 test registers are refused before they can have a bus effect', () => {
+    const f = fixture({program: [0x0f, 0x24, 0xf0, 0xe6, 0x80]});
+    assert.throws(() => f.run(), {code: 'UNSUPPORTED_CPU_STATE'});
     assert.equal(f.snapshot().retired, 1);
     assert.equal(f.snapshot().status, 'faulted');
     assert.deepEqual(f.output, []);
@@ -172,8 +180,7 @@ test('byte and word moves preserve the accumulator bits outside the operand', ()
 
 test('a direct memory operand that exceeds the DS limit issues no data cycle', () => {
     const f = fixture({program: [0xa1, 0xff, 0xff, 0xf4]});
-    assert.throws(() => f.run(), /DATA_LIMIT/);
-    assert.ok(f.completed.every(cycle => cycle.kind === 'code-read'));
+    assert.deepEqual(runToException(f.phase), {vector: 13, before: []});
     assert.equal(f.snapshot().retired, 1);
 });
 
@@ -225,10 +232,9 @@ for (const netBackend of ['reference', 'compiled']) {
     });
 }
 
-test('a BP-relative read-modify-write past the segment limit issues no data cycle', () => {
+test('a BP-relative read-modify-write past the segment limit raises exception 12 without a data cycle', () => {
     const f = fixture({program: assembleRaw('mov bp,0ffffh\ndb 83h,46h,0,1\nhlt', 0x100)});
-    assert.throws(() => f.run(), /DATA_LIMIT/);
-    assert.ok(f.completed.every(cycle => cycle.kind === 'code-read'));
+    assert.deepEqual(runToException(f.phase), {vector: 12, before: []});
 });
 
 for (const netBackend of ['reference', 'compiled']) {
@@ -287,10 +293,9 @@ for (const netBackend of ['reference', 'compiled']) {
         assert.ok(f.completed.every(cycle => cycle.kind === 'code-read'));
     });
 
-    test(`${netBackend}: a word compare preflights both segments before reading either operand`, () => {
+    test(`${netBackend}: a word compare reads its source before the destination limit raises exception 13`, () => {
         const f = fixture({netBackend, program: assembleRaw('mov si,0600h\nmov di,0ffffh\ndb 0a7h\nhlt', 0x100)});
-        assert.throws(() => f.run(), {code: 'DATA_LIMIT'});
-        assert.ok(f.completed.every(cycle => cycle.kind === 'code-read'));
+        assert.deepEqual(runToException(f.phase), {vector: 13, before: [['memory-read', 0x600, 2]]});
     });
 
     test(`${netBackend}: directory entry loads and sentinel checks use the ES override`, () => {
@@ -1132,20 +1137,31 @@ for (const netBackend of ['reference', 'compiled']) {
             [0x2043, 0x2044]);
     });
 
-    for (const [instruction, source] of [
-        ['a word load', 'mov si,0ffffh\nlodsw'],
-        ['a word store', 'mov di,0ffffh\nstosw'],
-        ['a far pointer', 'mov bp,0fffdh\ndb 0ffh,6eh,0'],
-        ['a far CALL pointer', 'mov sp,0700h\nmov bp,0fffdh\ndb 0ffh,5eh,0'],
-        ['a far CALL frame', 'mov sp,2\nmov bp,0600h\ndb 0ffh,5eh,0'],
-        ['an indexed PUSH destination', 'mov sp,1\nmov bx,0600h\ndb 0ffh,77h,3'],
-        ['an indexed POP destination', 'mov sp,0700h\nmov bx,0fffdh\ndb 8fh,47h,2'],
-        ['an indexed POP source', 'mov sp,0ffffh\nmov bx,0600h\ndb 8fh,47h,2']
+    for (const [instruction, vector, source, before = []] of [
+        ['a word load', 13, 'mov si,0ffffh\nlodsw'],
+        ['a word store', 13, 'mov di,0ffffh\nstosw'],
+        ['a far pointer', 12, 'mov bp,0fffdh\ndb 0ffh,6eh,0'],
+        ['a far CALL pointer', 12, 'mov sp,0700h\nmov bp,0fffdh\ndb 0ffh,5eh,0'],
+        ['an indexed POP destination', 13, 'mov sp,0700h\nmov bx,0fffdh\ndb 8fh,47h,2', [['memory-read', 0x700, 2]]],
+        ['an indexed POP source', 12, 'mov sp,0ffffh\nmov bx,0600h\ndb 8fh,47h,2']
     ]) {
-        test(`${netBackend}: ${instruction} crossing the segment limit issues no data cycle`, () => {
+        test(`${netBackend}: ${instruction} crossing the segment limit raises exception ${vector}`, () => {
             const f = fixture({netBackend, program: assembleRaw(`${source}\nhlt`, 0x100)});
-            assert.throws(() => f.run(), {code: 'DATA_LIMIT'});
-            assert.ok(f.completed.every(cycle => cycle.kind === 'code-read'));
+            assert.deepEqual(runToException(f.phase), {vector, before});
+        });
+    }
+
+    for (const [instruction, source] of [
+        ['a PUSH', 'mov bx,0600h\nmov sp,1\ndb 0ffh,77h,3'],
+        ['a far CALL', 'mov sp,1\ndb 9ah\ndw 0100h,0f000h'],
+        ['a dword PUSH', 'mov sp,1\ndb 66h,50h']
+    ]) {
+        test(`${netBackend}: ${instruction} with SP=1 shuts the CPU down without a write`, () => {
+            const f = fixture({netBackend, program: assembleRaw(`${source}\nhlt`, 0x100)});
+            f.runUntil(() => f.snapshot().status === 'shutdown');
+            assert.deepEqual(f.writesByLane(), [0, 0, 0, 0]);
+            f.phase({reset: true});
+            assert.equal(f.snapshot().status, 'reset');
         });
     }
 }
@@ -1310,15 +1326,17 @@ for (const netBackend of ['reference', 'compiled']) {
         assert.deepEqual(f.output, [0x91]);
     });
 
-    test(`${netBackend}: an immediate far CALL with a wrapping stack issues no data cycle`, () => {
+    test(`${netBackend}: an immediate far CALL wraps SP between its two words`, () => {
         const f = fixture({netBackend, program: assembleRaw(`
             mov sp,2
             db 9ah
-            dw 0100h,0f000h
+            dw 0108h,0f000h
+            hlt
         `, 0x100)});
-        assert.throws(f.run, {code: 'DATA_LIMIT'});
-        assert.ok(f.completed.every(cycle => cycle.kind === 'code-read'));
-        assert.equal(f.snapshot().cs, 0xf000);
+        f.run();
+        assert.deepEqual(f.completed.filter(({kind}) => kind === 'memory-write')
+            .map(({address, width}) => [address, width]), [[0, 2], [0xfffe, 2]]);
+        assert.deepEqual([0, 1, 0xfffe, 0xffff].map(f.readRam), [0, 0xf0, 8, 1]);
     });
 
     test(`${netBackend}: a driver link can push a CS-relative absolute word onto SS`, () => {
@@ -3424,13 +3442,13 @@ for (const netBackend of ['reference', 'compiled']) {
         assert.equal(f.snapshot().retired, before.retired + 2);
     });
 
-    test(`${netBackend}: a dword push that crosses the SS limit leaves the bus untouched`, () => {
+    test(`${netBackend}: a dword push that crosses the SS limit raises exception 12`, () => {
         const f = fixture({netBackend, program: assembleRaw(`
             mov sp,2
             db 66h,50h          ; PUSH EAX
             hlt
         `, 0x100)});
-        assert.throws(f.run, {code: 'DATA_LIMIT'});
+        assert.deepEqual(runToException(f.phase), {vector: 12, before: []});
         assert.deepEqual(f.writesByLane(), [0, 0, 0, 0]);
         assert.equal(f.snapshot().eip, 0x103);
     });
@@ -3658,8 +3676,7 @@ for (const netBackend of ['reference', 'compiled']) {
 
     test(`${netBackend}: a word XCHG at FFFFh faults before accessing memory`, () => {
         const f = fixture({netBackend, program: assembleRaw('xchg ax,[0ffffh]\nhlt', 0x100)});
-        assert.throws(f.run, {code: 'DATA_LIMIT'});
-        assert.ok(f.completed.every(({kind}) => kind === 'code-read'));
+        assert.deepEqual(runToException(f.phase), {vector: 13, before: []});
         assert.deepEqual(f.writesByLane(), [0, 0, 0, 0]);
     });
 }

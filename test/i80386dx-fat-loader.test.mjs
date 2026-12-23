@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {assembleRaw} from '../src/i8086-asm.js';
+import {runToException} from './i80386dx-fault-entry.mjs';
 import {createI80386DXBootROM, createI80386DXMemoryBoard} from '../src/experimental/i80386dx-memory-board.js';
 
 test('8086 assembler encodes explicit FAR memory JMP and CALL through segment:offset', () => {
@@ -71,15 +72,15 @@ for (const backend of ['reference', 'compiled']) {
     });
 }
 
-test('compiled: STOSW rejects an out-of-limit destination before writing either byte', () => {
+test('compiled: STOSW faults on an out-of-limit destination before writing either byte', () => {
     const board = boot('compiled', 'mov di,0ffffh\nmov ax,1234h\nstosw\nhlt');
-    assert.throws(() => board.runPhases(2400), {code: 'DATA_LIMIT'});
+    assert.deepEqual(runToException(() => board.stepPhase()), {vector: 13, before: []});
     assert.equal(board.inspectMemory('ram3').bytes[0xffff >>> 2], 0);
 });
 
-test('compiled: an indirect far jump rejects a pointer crossing the SS limit', () => {
+test('compiled: an indirect far jump faults on a pointer crossing the SS limit', () => {
     const board = boot('compiled', 'mov bp,0fffch\njmp far [bp+1]');
-    assert.throws(() => board.runPhases(2400), {code: 'DATA_LIMIT'});
+    assert.deepEqual(runToException(() => board.stepPhase()), {vector: 12, before: []});
 });
 
 for (const backend of ['reference', 'compiled']) {

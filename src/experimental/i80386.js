@@ -874,6 +874,10 @@ export class ExperimentalI80386 {
     // The translation cache has to see each byte written to a page table.
     this._readWord = bus.readWord ?? null;
     this._writeWord = options.translationCache ? null : bus.writeWord ?? null;
+    // Optional whole-value forms for a host which schedules bus cycles. They
+    // carry the same bytes; a stack frame then goes out in push order.
+    this._write32 = options.translationCache ? null : bus.write32 ?? null;
+    this._writeFrame = options.translationCache ? null : bus.writeFrame ?? null;
     this.fetch = bus.fetch ?? this.read;
     this.fetchRam32 = bus.fetchRam32 ?? null;
     // Bytes at CS:EIP which the host has already fetched and limit-checked.
@@ -1990,6 +1994,10 @@ export class ExperimentalI80386 {
         this.write((physical + 1) >>> 0, (v >>> 8) & 255);
         return;
       }
+      if (this._write32 !== null) {
+        this._write32(physical >>> 0, v >>> 0);
+        return;
+      }
       for (let i = 0; i < size; i++)
         this.write((physical + i) >>> 0, (v >>> (8 * i)) & 255);
       return;
@@ -1999,6 +2007,17 @@ export class ExperimentalI80386 {
       physical[i] = this._translate((a + i) >>> 0, access);
     for (let i = 0; i < size; i++)
       this.write(physical[i], (v >>> (8 * i)) & 255);
+  }
+  /** Write a value whose bytes are already translated. */
+  _writeTranslated(physical, size, v, first = 0) {
+    const start = physical[first];
+    if (this._write32 !== null && physical[first + size - 1] === start + size - 1) {
+      if (size === 4) return this._write32(start, v >>> 0);
+      if (size === 2 && this._writeWord !== null)
+        return this._writeWord(start, v & 0xffff);
+    }
+    for (let i = 0; i < size; i++)
+      this.write(physical[first + i], (v >>> (8 * i)) & 255);
   }
   _read(seg, off, width) {
     const cache = this.segmentCaches[seg];
@@ -2090,12 +2109,18 @@ export class ExperimentalI80386 {
     if (offset + 7 > table.limit)
       throw new I80386Fault(13, errorCode, "selector outside descriptor table");
     const address = (table.base + offset) >>> 0;
-    return {
-      address,
-      bytes: Array.from({ length: 8 }, (_, index) =>
+    return { address, bytes: this._readDescriptor(address) };
+  }
+  _readDescriptor(address) {
+    if (this._write32 === null)
+      return Array.from({ length: 8 }, (_, index) =>
         this._readLinear((address + index) >>> 0, 1, { supervisor: true }),
-      ),
-    };
+      );
+    const low = this._readLinear(address, 4, { supervisor: true }),
+      high = this._readLinear((address + 4) >>> 0, 4, { supervisor: true });
+    return Array.from({ length: 8 }, (_, index) =>
+      ((index < 4 ? low : high) >>> (8 * (index & 3))) & 255,
+    );
   }
   _descriptor(selector) {
     if (!(selector & 0xfffc))
@@ -2668,8 +2693,7 @@ export class ExperimentalI80386 {
       this._translate((linear + index) >>> 0, { write: true }),
     );
     const selector = this._segValue(segment);
-    this.write(physical[0], selector & 255);
-    this.write(physical[1], selector >>> 8);
+    this._writeTranslated(physical, 2, selector);
     if (stack32) this.esp = next;
     else this.sp = next;
   }
@@ -3159,7 +3183,8 @@ export class ExperimentalI80386 {
     const imageEnd = incoming.format === 16 ? 0x2b : 0x67;
     if (incoming.limit < imageEnd)
       throw new I80386Fault(10, incoming.selector & 0xfffc, "incoming TSS limit");
-    if ((this.cr0 & 0x80000000) && (incoming.base & 0xfff) + imageEnd >= 0x1000)
+    // The strict profile reads the whole image, page by page, before any commit.
+    if (!this._strict386 && (this.cr0 & 0x80000000) && (incoming.base & 0xfff) + imageEnd >= 0x1000)
       throw new UnsupportedI80386(
         "page-straddling incoming TSS images are outside the bounded task profile",
       );
@@ -3637,8 +3662,7 @@ export class ExperimentalI80386 {
         this._translate((linear + index) >>> 0, { write: true }),
       );
       const value = this.inPort(port, ioWidth) >>> 0;
-      for (let index = 0; index < bytes; index++)
-        this.write(physical[index], (value >>> (index * 8)) & 0xff);
+      this._writeTranslated(physical, bytes, value);
       const delta = this.eflags & DF ? -bytes : bytes;
       if (address32) this.edi = (this.edi + delta) >>> 0;
       else this.di = (this.di + delta) & 0xffff;
@@ -3810,20 +3834,30 @@ export class ExperimentalI80386 {
       next = stack32
         ? (old - bytes * values.length) >>> 0
         : (old - bytes * values.length) & 0xffff;
-    const address = this._linear(SEG_SS, next, bytes * values.length);
     const physical = new Array(bytes * values.length);
+    if (this._strict386 && !stack32 && next + physical.length > 0x10000) {
+      // SP wraps between pushes; only a single value may not cross the limit.
+      for (let i = 0; i < physical.length; i += bytes) {
+        const slot = this._linear(SEG_SS, (next + i) & 0xffff, bytes);
+        for (let byte = 0; byte < bytes; byte++)
+          physical[i + byte] = this._translate((slot + byte) >>> 0, WRITE_ACCESS);
+      }
+      return { bytes, stack32, next, physical, values };
+    }
+    const address = this._linear(SEG_SS, next, bytes * values.length);
     for (let i = 0; i < physical.length; i++)
       physical[i] = this._translate((address + i) >>> 0, WRITE_ACCESS);
     return { bytes, stack32, next, physical, values };
   }
 
+  _writeFrameValues({ physical, bytes, values }) {
+    if (this._writeFrame !== null && this._writeFrame(physical, bytes, values)) return;
+    for (let i = 0; i < values.length; i++)
+      this._writeTranslated(physical, bytes, values[i], i * bytes);
+  }
+
   _commitStackFrame(frame) {
-    for (let i = 0; i < frame.values.length; i++)
-      for (let byte = 0; byte < frame.bytes; byte++)
-        this.write(
-          frame.physical[i * frame.bytes + byte],
-          (frame.values[i] >>> (8 * byte)) & 255,
-        );
+    this._writeFrameValues(frame);
     if (frame.stack32) this.esp = frame.next;
     else this.sp = frame.next;
   }
@@ -3843,9 +3877,7 @@ export class ExperimentalI80386 {
         "handler selector outside descriptor table",
       );
     const a = (table.base + off) >>> 0;
-    const b = Array.from({ length: 8 }, (_, i) =>
-      this._readLinear((a + i) >>> 0, 1, { supervisor: true }),
-    );
+    const b = this._readDescriptor(a);
     const access = b[5],
       flags = b[6];
     if (!(access & 0x10) || !(access & 8))
@@ -4024,12 +4056,7 @@ export class ExperimentalI80386 {
   }
 
   _commitInnerInterruptStack(frame) {
-    for (let index = 0; index < frame.values.length; index++)
-      for (let byte = 0; byte < frame.bytes; byte++)
-        this.write(
-          frame.physical[index * frame.bytes + byte],
-          (frame.values[index] >>> (8 * byte)) & 0xff,
-        );
+    this._writeFrameValues(frame);
     this.ss = frame.ss;
     this.segmentCaches[SEG_SS] = frame.descriptor;
     this.esp = frame.esp;
@@ -4040,8 +4067,15 @@ export class ExperimentalI80386 {
     if (entry + 3 > this.idtr.limit)
       throw new I80386Fault(13, 0, "real-mode interrupt outside IDT");
     const address = (this.idtr.base + entry) >>> 0;
-    const ip = this._readLinear(address, 2, { supervisor: true }),
+    let ip, cs;
+    if (this._write32 !== null) {
+      const vectorEntry = this._readLinear(address, 4, { supervisor: true });
+      ip = vectorEntry & 0xffff;
+      cs = vectorEntry >>> 16;
+    } else {
+      ip = this._readLinear(address, 2, { supervisor: true });
       cs = this._readLinear(address + 2, 2, { supervisor: true });
+    }
     this._stackFrame(16, [returnEip & 0xffff, this.cs, this.eflags]);
     this.eflags &= ~(IF | TF);
     this._loadSeg(SEG_CS, cs);
@@ -4063,9 +4097,7 @@ export class ExperimentalI80386 {
     if (entry + 7 > this.idtr.limit)
       throw new I80386Fault(13, idtCode, "interrupt outside IDT");
     const a = (this.idtr.base + entry) >>> 0;
-    const b = Array.from({ length: 8 }, (_, i) =>
-      this._readLinear((a + i) >>> 0, 1, { supervisor: true }),
-    );
+    const b = this._readDescriptor(a);
     const access = b[5],
       type = access & 31,
       dpl = (access >>> 5) & 3;
@@ -5880,7 +5912,9 @@ export class ExperimentalI80386 {
         else this._protectedFarTransfer(sel, off, width, false);
       } else {
         if (off > 0xffff)
-          throw new UnsupportedI80386("real-mode far target exceeds CS limit");
+          throw this._strict386
+            ? new I80386Fault(13, 0, "real far target exceeds CS limit")
+            : new UnsupportedI80386("real-mode far target exceeds CS limit");
         this._loadSeg(SEG_CS, sel);
         this.eip = off;
       }
@@ -6138,16 +6172,8 @@ export class ExperimentalI80386 {
           this._translate((linear + index) >>> 0, { write: true }),
         );
         const table = ea.reg === 0 ? this.gdtr : this.idtr;
-        const bytes = [
-          table.limit & 0xff,
-          (table.limit >>> 8) & 0xff,
-          table.base & 0xff,
-          (table.base >>> 8) & 0xff,
-          (table.base >>> 16) & 0xff,
-          (table.base >>> 24) & 0xff,
-        ];
-        for (let index = 0; index < bytes.length; index++)
-          this.write(physical[index], bytes[index]);
+        this._writeTranslated(physical, 2, table.limit);
+        this._writeTranslated(physical, 4, table.base, 2);
         return;
       }
       if (ea.reg === 4) {
@@ -6164,7 +6190,9 @@ export class ExperimentalI80386 {
         return;
       }
       if (ea.isReg || (ea.reg !== 2 && ea.reg !== 3))
-        throw new UnsupportedI80386("0F 01 system extension");
+        throw this._strict386
+          ? new I80386Fault(6, null, "invalid 0F 01 operand")
+          : new UnsupportedI80386("0F 01 system extension");
       if (this.protectedMode && this.currentPrivilegeLevel !== 0)
         throw new I80386Fault(13, 0, "LGDT/LIDT require CPL0");
       const cache = this.segmentCaches[ea.seg];
@@ -6263,6 +6291,9 @@ export class ExperimentalI80386 {
     // prevent the guest from observing the architecturally required #UD.
     if (op === 0xa6 || op === 0xa7 || op === 0xff)
       throw new I80386Fault(6, null, "invalid 80386 two-byte opcode");
+    // The 80386 has the test registers TR6 and TR7 here; the rest is undefined.
+    if (this._strict386 && op !== 0x24 && op !== 0x26)
+      throw new I80386Fault(6, null, "undefined 80386 two-byte opcode");
     throw new UnsupportedI80386(`0f ${op.toString(16).padStart(2, "0")}`);
   }
 }

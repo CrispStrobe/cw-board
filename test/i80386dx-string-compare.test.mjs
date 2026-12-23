@@ -108,13 +108,13 @@ test('compiled: zero-count REPE CMPSW skips both segment checks and preserves fl
     assert.deepEqual(reads, []);
 });
 
-test('compiled: CMPSW checks the destination limit before either read', () => {
+test('compiled: CMPSW reads its source before the destination limit raises exception 13', () => {
     const reads = [];
     assert.throws(() => run('compiled', `
         mov si,0600h
         mov di,0ffffh
         cmpsw
         hlt
-    `, reads), {code: 'DATA_LIMIT'});
-    assert.deepEqual(reads, []);
+    `, reads), /did not halt/);
+    assert.deepEqual(reads.slice(0, 2), [[0x600, 2], [0x34, 4]]);
 });
