@@ -2323,6 +2323,37 @@ A comparison of 4.9 million random instructions against the earlier core
 found no difference.
 [Core dispatch receipt](receipts/2026-12-23-wired-core-dispatch.json)
 
+### Whole instructions
+
+Inside a direct batch, the adapter retires most 16-bit real-mode instructions
+from the decoded form it already holds, without running their bus cycles one
+at a time or entering the core. This covers moves, arithmetic, stack and
+branch forms, near and far calls, string steps, `INT`, `IRET`, `MUL`/`DIV`
+and status polls.
+
+It checks the code bytes, limits, addresses and the remaining phase budget
+before it changes anything. If one of them is unusual, the instruction takes
+the cycle-by-cycle path, which also raises every fault. Phase counts, transfer
+order, prefetch checks and SRAM write counts are those of the bus cycles. The
+differential test runs the same programs with whole instructions disabled.
+
+One session measured all three steps together. `7f3b5a1f` runs the same code
+as `78506e9a` above:
+
+| Workload | Phases | `7f3b5a1f` | `ec6fb6ea` | Saving |
+| --- | ---: | ---: | ---: | ---: |
+| Stock floppy, reset to `A:\>` | 388,004,864 | 52.9 s | 40.8 s | 22.8% |
+| Shell-only floppy, reset to `A:\>` | 73,020,416 | 14.6 s | 12.1 s | 17.2% |
+| Stock prompt, `DIR /B` | 4,902,912 | 3.05 s | 2.94 s | 3.0% |
+| Stock prompt, `VER` | 636,928 | 0.62 s | 0.47 s | 23.3% |
+| Stock prompt, `COPY FDCONFIG.SYS NUL` | 5,379,072 | 3.20 s | 2.97 s | 7.0% |
+
+These are median host CPU, and savings are medians of the paired rounds.
+Digests matched in every run. Far calls alone made no measurable difference
+to a cold boot in a second session. They stay because the idle shell prompt
+takes about 22% less host CPU with them.
+[Direct instruction receipt](receipts/2026-12-23-wired-direct-instructions.json)
+
 Larger batches can run until the next
 observable READY#, interrupt, DMA, or debugger boundary. The
 functional PC route can retain CPU, RAM, and devices in a single

@@ -46,13 +46,16 @@ cold boot fell from a median 61.9 s to 57.2 s in one session and from 54.0 s
 to 51.0 s in the next. See the
 [core dispatch receipt](docs/receipts/2026-12-23-wired-core-dispatch.json).
 
-**Next.** A 90,000,000-phase stock profile on `78506e9a` is flat. The adapter's
-cycle loop and what is inlined into it take about 39%, the core's instruction
-dispatch 9%, and garbage collection under 2%. Everything else is at 7% or less.
-The [core dispatch receipt](docs/receipts/2026-12-23-wired-core-dispatch.json)
-lists small changes which were dropped. More of them are unlikely to add up to
-much. The larger duplication left is that the adapter and the core each decode
-every instruction, so try sharing one decoded form next. Take one change at a time, and use
+Most real-mode instructions in a direct batch now retire whole from the
+adapter's decoded form (`1ff503ec` to `ec6fb6ea`). The stock cold boot fell
+from a median 52.9 s to 40.8 s, and the shell-only one from 14.6 s to 12.1 s.
+See the [direct instruction receipt](docs/receipts/2026-12-23-wired-direct-instructions.json).
+
+**Next.** Floppy DMA is the largest hotspot left. From stock phase 125,000,000,
+28,000,000 phases take about 6.4 s of host CPU, against 1 s or less for most
+such windows. Only 2.6% of those phases settle the nets, and nearly all of
+them belong to floppy bytes, eight phases each, while the CPU is halted.
+Profile that window as well as an early one. Take one change at a time, and use
 cold boots to judge gains below about 3%. Preserve the existing generic path
 when wires gain a consumer, change driver, float or contend. Add a regression
 with edited wiring and compare the candidate against the reference solver.
