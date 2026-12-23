@@ -1121,7 +1121,7 @@ function decodedForm(form, opcode, modRM) {
         displacementBytes: bpDisplacement ?? form.indexDisplacement ?? 0,
         immediateBytes: form.immediateBytes ?? 0,
         segment: bpDisplacement !== undefined ? SEG_SS : SEG_DS,
-        writeBack: form.writeBack === true, locked: form.locked === true,
+        writeBack: form.writeBack === true, shiftByCL: (opcode & 0xfe) === 0xd2, locked: form.locked === true,
         allowsOverride: Boolean(form.kind || form.allowSegmentOverride),
         // Forms with only a register or an ordinary memory operand.
         ordinary: !['softwareInt', 'returnWords', 'inputPort', 'moveString', 'compareString', 'loadString',
@@ -1881,7 +1881,7 @@ export class I80386DXBootCPU {
         if (form.ordinary) {
             if (form.kind !== null) {
                 this.#memory = this.#resolveOperand(form, form.kind);
-                if (form.writeBack) this.#writeOperand = this.#resolveOperand(form, 'memory-write');
+                if (this.#writesBack(form)) this.#writeOperand = this.#resolveOperand(form, 'memory-write');
                 if (form.kind === 'memory-read') return;
             }
             this.#execute();
@@ -1965,7 +1965,7 @@ export class I80386DXBootCPU {
 
         if (form.kind) {
             this.#memory = this.#resolveOperand(form, form.kind);
-            if (form.writeBack) this.#writeOperand = this.#resolveOperand(form, 'memory-write');
+            if (this.#writesBack(form)) this.#writeOperand = this.#resolveOperand(form, 'memory-write');
             if (form.kind === 'memory-read') return;
         }
         this.#execute();
@@ -1998,6 +1998,11 @@ export class I80386DXBootCPU {
             (vector === 0x1c || (vector === 0x1a && functionNumber <= 0x05));
         return vector === 0x11 || vector === 0x12 || vector === 0x13 || guestInterrupt || clockService ||
             (this.#serialTeletype && (video || keyboard || serial));
+    }
+
+    // The core leaves its operand alone when the shift count is zero modulo 32.
+    #writesBack(form) {
+        return form.writeBack && !(form.shiftByCL && (this.#cpu.ecx & 31) === 0);
     }
 
     #resolveOperand(form, kind) {
