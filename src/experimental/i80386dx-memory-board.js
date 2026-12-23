@@ -1604,9 +1604,10 @@ export function createI80386DXMemoryBoard({
             for (let shift = 8; shift < width * 8; shift += 8) value |= data[++lane][offset] << shift;
             return value >>> 0;
         };
-        // A write gives its page a new stamp, and a batch renews them all.
+        // A direct write gives its page a new stamp. Every bank counts its
+        // writes, so any other write shows, and the next batch renews them all.
         const stamps = new Int32Array(STAMP_PAGES);
-        let stamp = 0;
+        let stamp = 0, knownWrites = -1;
         return {
             ramBytes: sramBytes,
             decoded: createDecodedInstructions(),
@@ -1617,17 +1618,25 @@ export function createI80386DXMemoryBoard({
             begin() {
                 this.completed = 0;
                 this.wrote = false;
+                let writes = 0, replaced = false;
+                for (const chip of chips) writes += chip.writes;
+                for (let i = 0; i < ram.length; i++) {
+                    replaced ||= ramCells[i] !== ram[i].state.mem;
+                    ramCells[i] = ram[i].state.mem;
+                }
+                for (let i = 0; i < ENABLE.length; i++) {
+                    replaced ||= romCells[i] !== romChips[i].state.mem;
+                    romCells[i] = romChips[i].state.mem;
+                    if (text) textCells[i] = text[i].state.mem;
+                }
                 if (stamp > 0x3fffffff) {
                     // Start again well before a stamp could wrap and repeat.
                     stamp = 0;
                     this.decoded = createDecodedInstructions();
+                    replaced = true;
                 }
-                stamps.fill(++stamp);
-                for (let i = 0; i < ram.length; i++) ramCells[i] = ram[i].state.mem;
-                for (let i = 0; i < ENABLE.length; i++) {
-                    romCells[i] = romChips[i].state.mem;
-                    if (text) textCells[i] = text[i].state.mem;
-                }
+                if (replaced || writes !== knownWrites) stamps.fill(++stamp);
+                knownWrites = writes;
             },
             get available() { return models.every(chip => chip.usesRegisteredModel); },
             read(address, width) {
@@ -1687,6 +1696,7 @@ export function createI80386DXMemoryBoard({
                     data[lane + i][offset] = value >>> (i * 8);
                     bank[lane + i].writes++;
                 }
+                knownWrites += width;
                 this.wrote = true;
                 return true;
             }
