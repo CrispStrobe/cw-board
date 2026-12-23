@@ -51,11 +51,18 @@ adapter's decoded form (`1ff503ec` to `ec6fb6ea`). The stock cold boot fell
 from a median 52.9 s to 40.8 s, and the shell-only one from 14.6 s to 12.1 s.
 See the [direct instruction receipt](docs/receipts/2026-12-23-wired-direct-instructions.json).
 
-**Next.** Floppy DMA is the largest hotspot left. From stock phase 125,000,000,
-28,000,000 phases take about 6.4 s of host CPU, against 1 s or less for most
-such windows. Only 2.6% of those phases settle the nets, and nearly all of
-them belong to floppy bytes, eight phases each, while the CPU is halted.
-Profile that window as well as an early one. Take one change at a time, and use
+Floppy bytes now move whole while the CPU is halted (`657627cf`). The stock
+cold boot fell from a median 38.2 s to 18.6 s, and the shell-only one from
+11.3 s to 5.3 s. See the
+[floppy byte receipt](docs/receipts/2026-12-23-wired-floppy-bytes.json).
+
+**Next.** Three later steps still need cold-boot rounds: COM1 output within a
+batch, the remaining whole-instruction forms, and decoded instructions kept
+until their page is written. On a shared host the last two gave no repeatable
+gain alone, but together took about 10% off a stock boot window in 9 of 9
+rounds and nothing repeatable off the shell one. Writing the flags once per
+arithmetic instruction gave no gain and was dropped.
+Take one change at a time, and use
 cold boots to judge gains below about 3%. Preserve the existing generic path
 when wires gain a consumer, change driver, float or contend. Add a regression
 with edited wiring and compare the candidate against the reference solver.

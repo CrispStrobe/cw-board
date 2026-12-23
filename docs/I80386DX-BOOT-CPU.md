@@ -2354,6 +2354,21 @@ to a cold boot in a second session. They stay because the idle shell prompt
 takes about 22% less host CPU with them.
 [Direct instruction receipt](receipts/2026-12-23-wired-direct-instructions.json)
 
+Floppy bytes that arrive while the CPU is halted also move whole. Edited
+wiring, EOP# and pending serial input keep the phase-by-phase path. In one
+session:
+
+| Workload | `e984cf4f` | `657627cf` | Saving |
+| --- | ---: | ---: | ---: |
+| Stock floppy, reset to `A:\>` | 38.2 s | 18.6 s | 51.1% |
+| Shell-only floppy, reset to `A:\>` | 11.3 s | 5.3 s | 52.9% |
+| Stock prompt, `DIR /B` | 2.72 s | 1.48 s | 45.3% |
+| Stock prompt, `COPY FDCONFIG.SYS NUL` | 2.82 s | 1.53 s | 45.9% |
+
+`VER`, which reads no floppy data, did not change measurably. Digests matched
+in every run.
+[Floppy byte receipt](receipts/2026-12-23-wired-floppy-bytes.json)
+
 Larger batches can run until the next
 observable READY#, interrupt, DMA, or debugger boundary. The
 functional PC route can retain CPU, RAM, and devices in a single
