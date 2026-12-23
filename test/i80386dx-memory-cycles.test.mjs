@@ -786,3 +786,43 @@ test('rewritten code runs in its new form at every distance from the store', () 
         assert.ok(direct > 500, String(direct));
     }
 });
+
+test('floppy bytes share the bus with running code at every batch length', () => {
+    const base = {floppy: true, atDMA: true, pic: true, pit: true, com1: true, ...createI80386DXFloppyDemoImage()};
+    const source = code => [
+        out(0x3f2, 0x0c), 'mov dx,03f4h\nmov cx,40\nready:\nin al,dx\ndec cx\njnz ready\n',
+        ...Array.from({length: 4}, () => out(0x3f5, 8) + seen(0x3f5) + seen(0x3f5)),
+        out(0x3f5, 3, 0xdf, 2), out(0xd6, 0xc0), out(0xd4, 0),
+        out(0x0c, 0), out(0x0b, 0x46), out(0x04, 0, 6), out(0x05, 0xff, 1), out(0x81, 0), out(0x0a, 2),
+        'mov ax,0\nmov ds,ax\nmov bx,0700h\n', out(0x3f5, 0x46, 0, 0, 0, 1, 2, 1, 0x1b, 0xff), code
+    ].join('');
+    // Code which stores beside the buffer, reads it while it fills, sends
+    // POST bytes, masks the channel for a while, takes the bus for a locked
+    // exchange and halts part way.
+    const busy = 'mov cx,30\nagain:\nmov al,6\nout 0ah,al\nnop\nnop\nmov al,2\nout 0ah,al\nmov [0901h],cx\nmov ax,[bx]\nxchg ax,[0905h]\nadd [0903h],ax\nout 80h,al\ndec cx\njnz again\ncli\nhlt';
+    for (const [stepped, budgets] of [['reference', [1000]], ['compiled', [4096]], ['compiled', [8, 9, 10, 11, 14, 21, 97]]]) {
+        const {state, batched} = compare({...base, rom: program(source(busy))}, {limit: 30000, stepped, budgets});
+        assert.equal(state.fault, null);
+        assert.equal(state.cpu.status, 'halted');
+        assert.equal(state.isa8237.transferred, 512);
+        assert.deepEqual(sram(batched, 0x600, 512), base.floppyImage.slice(0, 512));
+    }
+    const outside = 'mov ax,0a000h\nmov ds,ax\n';
+    let shared = 0;
+    for (const fault of ['db 0fh,0ffh', `${outside}mov [0],ax`, `${outside}mov al,[0]`, 'mov ax,[0ffffh]']) for (let lead = 0; lead < 6; lead++) {
+        const options = {...base, rom: program(source('nop\n'.repeat(40 + lead) + fault + '\nhlt'))};
+        const caught = (board, step) => {
+            try { for (let i = 0; i < 30000; i++) step(board); } catch (error) { return {code: error.code, message: error.message}; }
+            assert.fail(fault);
+        };
+        const stepped = boot('compiled', options), batched = boot('compiled', options);
+        const expected = caught(stepped, board => board.stepPhase());
+        let before = 0;
+        assert.deepEqual(caught(batched, board => { before = board.snapshot().isa8237.transferred; board.runPhases(1000); }), expected);
+        const state = batched.snapshot();
+        if (state.isa8237.transferred > before + 1) shared++;
+        assert.deepEqual(state, stepped.snapshot(), `${fault} ${lead}`);
+        assert.deepEqual(memory(batched), memory(stepped));
+    }
+    assert.ok(shared > 0);
+});

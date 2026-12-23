@@ -58,6 +58,7 @@ const PIT_BASE = 0x40;
 const PIT_CLOCK_HALF_PERIOD = 4;
 const MEMORY_CYCLE_PHASES = 4;
 const FLOPPY_BYTE_PHASES = 8;
+const SHARED_FLOPPY_BYTE_PHASES = 10;
 const ISA_BUS_YIELD_PHASES = 3;
 const IO_SELECT_PINS = [...ADDRESS, ...ENABLE, 'm_io'];
 const BYTE_IO_PINS = [...IO_SELECT_PINS, 'w_r', ...DATA];
@@ -1624,6 +1625,7 @@ export function createI80386DXMemoryBoard({
             // A byte sent by COM1 ends the batch while `pauseOnSend` is set.
             pauseOnSend: false,
             paused: false,
+            memoryOnly: false,
             last: {kind: null, address: 0, width: 0, value: 0},
             begin() {
                 this.completed = 0;
@@ -1691,6 +1693,7 @@ export function createI80386DXMemoryBoard({
             get interruptLevel() { return Number(controller.intActive); },
             // Polling COM1's line status changes nothing without an overrun.
             pollPort(address) {
+                if (this.memoryOnly) return -1;
                 if (diskette && (address & ~7) === FDC_PORT_BASE) {
                     return diskette.readsQuietly(address & 7) ? diskette.read(address & 7) : -1;
                 }
@@ -1698,6 +1701,7 @@ export function createI80386DXMemoryBoard({
             },
             // Nor does a byte sent by COM1 raise an interrupt while that source is off.
             sendPort(address, value) {
+                if (this.memoryOnly) return false;
                 if (diskette && address === FDC_PORT_BASE + 5) {
                     if (!diskette.extendsCommand(value)) return false;
                     diskette.write(5, value);
@@ -1777,33 +1781,67 @@ export function createI80386DXMemoryBoard({
         timer.counters[0].ticksToEdge() * 2 * PIT_CLOCK_HALF_PERIOD - 1 - timerPhases : Infinity;
 
     /**
-     * While the CPU is halted, each single-mode floppy byte takes the same
-     * phases: yield, HOLD, one SRAM write and the release of the bus. Start
-     * at the first clock boundary after the previous byte released it and
-     * move whole bytes to that same point. The byte ending a sector or the
-     * count stays on the nets.
+     * Each single-mode floppy byte takes the same phases: yield, HOLD, one
+     * SRAM write and the release of the bus. A running CPU completes one
+     * memory cycle before it grants the bus, which takes two more phases.
+     * Start at the first clock boundary after the previous byte released it
+     * and move whole bytes to that same point. The byte ending a sector or
+     * the count stays on the nets.
      */
     function runFloppyBytes(budget) {
         if (isaBusYield !== ISA_BUS_YIELD_PHASES - 1 || busHeld || budget < FLOPPY_BYTE_PHASES || !cascade || !diskette ||
-            !netsQuiet() || !cpuOutputsIdle() || !cpu.haltedAt(readCPUInterrupt ? readCPUInterrupt() : 0) ||
+            !netsQuiet() || !cpuOutputsIdle() ||
             eopSwitches.some(input => input.asserted)) return 0;
         const {masked, cascadeMode, disabled} = cascade.inspect();
         if (masked || !cascadeMode || disabled) return 0;
-        const count = Math.min(isaDMA.plainFloppyBytes,
-            Math.floor(Math.min(budget, phasesBeforeTimerEdge()) / FLOPPY_BYTE_PHASES));
-        if (count <= 0) return 0;
+        const interruptLevel = readCPUInterrupt ? readCPUInterrupt() : 0;
+        const available = isaDMA.plainFloppyBytes;
+        const quiet = Math.min(budget, phasesBeforeTimerEdge());
+        if (available <= 0 || quiet < FLOPPY_BYTE_PHASES) return 0;
         directMemory.begin();
-        let transfer;
-        for (let i = 0; i < count; i++) {
+        let transfer, elapsed = 0, failure = null;
+        for (let count = 0; count < available; count++) {
+            let period = FLOPPY_BYTE_PHASES;
+            if (!cpu.haltedAt(interruptLevel)) {
+                period = SHARED_FLOPPY_BYTE_PHASES;
+                if (elapsed + period > quiet) break;
+                try {
+                    if (!runSharedCycle(interruptLevel)) break;
+                } catch (error) {
+                    failure = error;
+                    break;
+                }
+            } else if (elapsed + period > quiet) break;
             transfer = isaDMA.nextTransfer();
             directMemory.write(transfer.address, 1, isaDMA.writeUnit);
             isaDMA.acknowledge(transfer, {terminalCount: false});
+            elapsed += period;
         }
-        dmaResult = {...transfer, channel: 2, completed: 1, readValue: 0, status: 'complete'};
-        const elapsed = count * FLOPPY_BYTE_PHASES;
+        if (transfer) dmaResult = {...transfer, channel: 2, completed: 1, readValue: 0, status: 'complete'};
+        if (failure) {
+            // The next byte has asked for the bus by the end of this cycle.
+            fault = {code: failure.code ?? 'ERROR', message: failure.message};
+            dmaJob = {...isaDMA.nextTransfer(), channel: 2, completed: 0, readValue: 0};
+            cascadeLines.dreq4 = cascadeLines.hold = 1;
+            publishMemoryCycles(elapsed + MEMORY_CYCLE_PHASES, directMemory.last);
+            throw failure;
+        }
+        if (!elapsed) return 0;
         advanceTimer(elapsed);
         phases += elapsed;
         return elapsed;
+    }
+
+    /** One CPU cycle between two floppy bytes; false leaves it to the nets. */
+    function runSharedCycle(interruptLevel) {
+        directMemory.completed = 0;
+        directMemory.memoryOnly = true;
+        try {
+            cpu.runMemoryCycles(1, interruptLevel, directMemory);
+        } finally {
+            directMemory.memoryOnly = false;
+        }
+        return directMemory.completed === 1;
     }
 
     /** Complete idle clocks or whole memory cycles within the budget; returns their phases. */
