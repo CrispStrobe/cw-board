@@ -361,60 +361,61 @@ test('a halted CPU wakes on the same phase after skipping to each timer edge', (
     }
 });
 
+// Plain bytes, the divisor behind DLAB, loopback, then the transmitter interrupt.
+const comSender = `
+    mov ax,0
+    mov ss,ax
+    mov sp,07000h
+    mov dx,03f8h
+    mov cx,40
+plain:
+    mov al,cl
+    out dx,al
+    add dx,5
+ready:
+    in al,dx
+    test al,20h
+    jz ready
+    sub dx,5
+    dec cx
+    jnz plain
+    mov dx,03fbh
+    mov al,83h
+    out dx,al
+    mov dx,03f8h
+    mov al,0ch
+    out dx,al
+    mov dx,03fbh
+    mov al,3
+    out dx,al
+    mov dx,03fch
+    mov al,10h
+    out dx,al
+    mov dx,03f8h
+    mov al,5ah
+    out dx,al
+    mov dx,03fch
+    mov al,8
+    out dx,al
+    mov dx,03f9h
+    mov al,2
+    out dx,al
+    mov dx,03f8h
+    mov al,41h
+    out dx,al
+    in al,dx
+    out 80h,al
+    mov dx,03fah
+    in al,dx
+    mov dx,03f8h
+    mov al,42h
+    out dx,al
+    cli
+    hlt
+`;
+
 test('bytes sent by COM1 join a batch until one has another effect', () => {
-    // Plain bytes, the divisor behind DLAB, loopback, then the transmitter interrupt.
-    const source = `
-        mov ax,0
-        mov ss,ax
-        mov sp,07000h
-        mov dx,03f8h
-        mov cx,40
-    plain:
-        mov al,cl
-        out dx,al
-        add dx,5
-    ready:
-        in al,dx
-        test al,20h
-        jz ready
-        sub dx,5
-        dec cx
-        jnz plain
-        mov dx,03fbh
-        mov al,83h
-        out dx,al
-        mov dx,03f8h
-        mov al,0ch
-        out dx,al
-        mov dx,03fbh
-        mov al,3
-        out dx,al
-        mov dx,03fch
-        mov al,10h
-        out dx,al
-        mov dx,03f8h
-        mov al,5ah
-        out dx,al
-        mov dx,03fch
-        mov al,8
-        out dx,al
-        mov dx,03f9h
-        mov al,2
-        out dx,al
-        mov dx,03f8h
-        mov al,41h
-        out dx,al
-        in al,dx
-        out 80h,al
-        mov dx,03fah
-        in al,dx
-        mov dx,03f8h
-        mov al,42h
-        out dx,al
-        cli
-        hlt
-    `;
-    const base = {com1: true, pic: true, pit: true, rom: program(source)};
+    const base = {com1: true, pic: true, pit: true, rom: program(comSender)};
     let ended = 0;
     for (const stepped of ['compiled', 'reference']) for (const budgets of [[4], [5, 7, 13], [22, 35, 90], [1000]]) {
         const {state, checkpoints, sends, serial} = compare(base, {limit: 9000, budgets, stepped});
@@ -430,6 +431,30 @@ test('bytes sent by COM1 join a batch until one has another effect', () => {
         {...link, toTerminal: link.toTerminal === 'd0' ? 'd1' : 'd0'} : link)}, {limit: 9000, budgets: [1000]});
     assert.equal(crossed.direct, 0);
     assert.deepEqual(crossed.serial.slice(0, 4), [40, 39, 37, 38]);
+});
+
+test('a quiet run stops at the first sample with serial output waiting', () => {
+    const options = {com1: true, pic: true, pit: true, rom: program(comSender)};
+    for (const samplePhases of [1, 3, 37, 64, 1024]) for (const budget of [1, 250, 9000]) {
+        const board = boot('compiled', options), reference = boot('compiled', options);
+        const waiting = reference.drainSerial();
+        direct = 0;
+        for (let turn = 0, state = board.snapshot(); state.phases < 9000 && state.cpu.status !== 'halted'; turn++) {
+            const start = state.phases;
+            state = board.runWhileSerialQuiet(budget, samplePhases);
+            let expected, elapsed;
+            do {
+                reference.stepPhase();
+                waiting.push(...reference.drainSerial());
+                expected = reference.snapshot();
+                elapsed = expected.phases - start;
+            } while (elapsed < budget && expected.cpu.status !== 'halted' && !(waiting.length && elapsed % samplePhases === 0));
+            assert.deepEqual(state, expected, `samples of ${samplePhases}, budget ${budget}`);
+            // Now and then the caller leaves output waiting.
+            if (turn % 5 !== 4) assert.deepEqual(board.drainSerial(), waiting.splice(0));
+        }
+        assert.ok(budget < 9 || direct > 100, `${direct} direct cycles`);
+    }
 });
 
 // The BIOS halts for IRQ6 while the diskette controller moves its sectors.

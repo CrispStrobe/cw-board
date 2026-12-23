@@ -1383,7 +1383,7 @@ export class I80386DXBootCPU {
         const cpu = this.#cpu;
         const last = store.last;
         try {
-            while (store.completed < limit && this.#status === 'running') {
+            while (store.completed < limit && this.#status === 'running' && !store.paused) {
                 const frame = this.#frame;
                 const memory = this.#memory;
                 if (!frame && !memory) {

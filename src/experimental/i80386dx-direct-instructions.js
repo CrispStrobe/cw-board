@@ -465,6 +465,7 @@ export function runDirectInstructions(cpu, store, limit, interruptPending, planF
             } else if (operation === OUTPUT) {
                 const port = cpu.edx & 0xffff, value = cpu.eax & 0xff;
                 if (!store.sendPort(port, value)) break;
+                if (store.paused) limit = 0;
                 cpu.eip = next;
                 describe(last, 'io-write', port, 1);
                 last.value = value;

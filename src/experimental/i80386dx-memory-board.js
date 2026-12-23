@@ -1614,10 +1614,14 @@ export function createI80386DXMemoryBoard({
             stamps,
             completed: 0,
             wrote: false,
+            // A byte sent by COM1 ends the batch while `pauseOnSend` is set.
+            pauseOnSend: false,
+            paused: false,
             last: {kind: null, address: 0, width: 0, value: 0},
             begin() {
                 this.completed = 0;
                 this.wrote = false;
+                this.paused = false;
                 let writes = 0, replaced = false;
                 for (const chip of chips) writes += chip.writes;
                 for (let i = 0; i < ram.length; i++) {
@@ -1678,6 +1682,7 @@ export function createI80386DXMemoryBoard({
             sendPort(address, value) {
                 if (address !== COM1_BASE || !uart || (uart.lcr & 0x80) || (uart.mcr & 0x10) || (uart.ier & 2)) return false;
                 uart.write(0, value);
+                this.paused = this.pauseOnSend;
                 return true;
             },
             write(address, width, value) {
@@ -1833,12 +1838,32 @@ export function createI80386DXMemoryBoard({
         busPhase = fault ? MEMORY_CYCLE_PHASES : 0;
     }
 
-    function runBatch(budget) {
-        for (let i = 0; i < budget && !canStopAtHalt();) {
-            const elapsed = directMemory ? runFloppyBytes(budget - i) || runQuietPhases(budget - i) : 0;
-            if (!elapsed) stepPhase();
-            i += elapsed || 1;
+    /**
+     * Run until serial output is waiting at a multiple of `samplePhases`. A
+     * byte appears in the phase that completes its cycle, so one batch can
+     * pass every sample before it.
+     */
+    function runQuietBatch(budget, samplePhases) {
+        const sampleFrom = elapsed => Math.min(budget, Math.ceil(elapsed / samplePhases) * samplePhases);
+        let end = serialOutput.length ? sampleFrom(1) : budget;
+        for (let i = 0; i < end && !canStopAtHalt();) {
+            const waiting = serialOutput.length > 0;
+            if (directMemory) directMemory.pauseOnSend = !waiting;
+            i += runNext(end - i);
+            if (!waiting && serialOutput.length) end = sampleFrom(i);
         }
+        if (directMemory) directMemory.pauseOnSend = false;
+    }
+
+    function runNext(budget) {
+        const elapsed = directMemory ? runFloppyBytes(budget) || runQuietPhases(budget) : 0;
+        if (elapsed) return elapsed;
+        stepPhase();
+        return 1;
+    }
+
+    function runBatch(budget) {
+        for (let i = 0; i < budget && !canStopAtHalt();) i += runNext(budget - i);
     }
 
     function inspectStream(channel) {
@@ -2107,11 +2132,7 @@ export function createI80386DXMemoryBoard({
         runWhileSerialQuiet(budget, samplePhases) {
             checkBudget(budget);
             checkBudget(samplePhases);
-            const start = phases;
-            do {
-                const batch = Math.min(samplePhases, budget - (phases - start));
-                runBatch(batch);
-            } while (phases - start < budget && !serialOutput.length && !canStopAtHalt());
+            runQuietBatch(budget, samplePhases);
             return snapshot();
         },
         runUntilEvent(budget, {stopOnBus = true, breakpoint, inputs} = {}) {
