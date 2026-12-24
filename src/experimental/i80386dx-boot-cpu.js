@@ -28,6 +28,10 @@ SEGMENT_OVERRIDES[0x36] = SEG_SS;
 const isDOSInterrupt = vector => vector >= 0x20 && vector <= 0x3f;
 
 // Thrown where the planned forms end; the general path takes the instruction.
+const HALT_REQUESTS = Object.freeze({
+    halted: Object.freeze({kind: 'halt', address: 2, width: 1, value: 0}),
+    shutdown: Object.freeze({kind: 'shutdown', address: 0, width: 1, value: 0})
+});
 const NEEDS_GENERAL_PATH = Object.freeze({name: 'needs-general-path'});
 const PAGING_OR_PROTECTED = 0x80000001;
 const TRAP_RESUME_OR_VIRTUAL = 0x30100;
@@ -1212,6 +1216,9 @@ export class I80386DXBootCPU {
     #general = new I80386DXGeneralPath();
     // Real mode with ordinary segments, which the planned forms assume.
     #planned = true;
+    // Whether HLT or a shutdown still has to announce itself on the bus.
+    #haltCycle;
+    #haltOwed = false;
     #interruptCount = 0;
     #softwareInterruptCount = 0;
     #lastVector = null;
@@ -1298,7 +1305,8 @@ export class I80386DXBootCPU {
     #nativePending = false;
     #nativePhases = 0;
 
-    constructor({enabled = false, interrupts = false, nmi = false, hold = false, serialTeletype = false, floppyBIOS = false, pipelining = false, nativeBusModule} = {}) {
+    constructor({enabled = false, interrupts = false, nmi = false, hold = false, serialTeletype = false, floppyBIOS = false, pipelining = false, haltCycle = false, nativeBusModule} = {}) {
+        this.#haltCycle = haltCycle;
         this.#interrupts = interrupts;
         this.#serialTeletype = serialTeletype;
         this.#floppyBIOS = floppyBIOS;
@@ -1435,8 +1443,8 @@ export class I80386DXBootCPU {
 
     get haltedWithoutWake() {
         // Only RESET ends a shutdown.
-        return this.#status === 'shutdown' || this.#status === 'halted' && !this.nmiPending &&
-            !(this.#interrupts && (this.#visibleState.eflags & 0x200));
+        return !this.#haltOwed && (this.#status === 'shutdown' || this.#status === 'halted' && !this.nmiPending &&
+            !(this.#interrupts && (this.#visibleState.eflags & 0x200)));
     }
 
     atExecutionAddress(cs, eip) {
@@ -1643,6 +1651,7 @@ export class I80386DXBootCPU {
 
     /** Whether HLT or a shutdown keeps an already released bus idle at this INTR level. */
     haltedAt(interruptLevel) {
+        if (this.#haltOwed) return false;
         if (this.#status === 'shutdown') return this.#bus.quiescent;
         return this.#status === 'halted' && this.#bus.quiescent && !this.#frame && !this.#general.busy && !this.nmiPending &&
             !(this.#interrupts && interruptLevel === 1 && (this.#cpu.eflags & 0x200));
@@ -1652,6 +1661,7 @@ export class I80386DXBootCPU {
 
     /** The next cycle of the instruction or interrupt; null leaves the bus idle. */
     #nextRequest() {
+        if (this.#haltOwed) return HALT_REQUESTS[this.#status];
         if (this.#frame) return this.#frame.transfers?.[0] ?? null;
         if (!this.#general.busy) {
             if (this.#status !== 'running') return null;
@@ -1728,12 +1738,13 @@ export class I80386DXBootCPU {
             this.#interruptCount++;
         } else this.#softwareInterruptCount += softwareInterrupts;
         this.#planned = this.#allowsPlannedForms();
-        this.#status = cpu.shutdown ? 'shutdown' : 'running';
+        this.#status = 'running';
         this.#publish();
     }
 
     #acceptReceipt(result) {
-        if (this.#general.busy) {
+        if (this.#haltOwed) this.#haltOwed = false;
+        else if (this.#general.busy) {
             if (this.#general.accept(result)) this.#retireGeneral();
         } else if (result.kind === 'interrupt-acknowledge') {
             if (result.beat === 2) this.#startInterruptEntry(result.value);
@@ -1840,7 +1851,7 @@ export class I80386DXBootCPU {
 
     #atInstructionBoundary() {
         return (this.#status === 'running' || this.#status === 'halted' || this.#status === 'shutdown') &&
-            !this.#frame && !this.#general.busy && !this.#byteCount && !this.#memory && !this.#pendingOutput && !this.#pendingInput;
+            !this.#haltOwed && !this.#frame && !this.#general.busy && !this.#byteCount && !this.#memory && !this.#pendingOutput && !this.#pendingInput;
     }
 
     #acceptInterrupt(read) {
@@ -2289,13 +2300,17 @@ export class I80386DXBootCPU {
         this.#visibleSoftwareInterrupts = this.#softwareInterruptCount;
         this.#visibleInterrupts = this.#interruptCount;
         this.#visibleVector = this.#lastVector;
-        if (cpu.halted) this.#status = 'halted';
-        else if (cpu.shutdown) this.#status = 'shutdown';
+        const stopped = cpu.halted ? 'halted' : cpu.shutdown ? 'shutdown' : null;
+        if (stopped && this.#status !== stopped) {
+            this.#status = stopped;
+            this.#haltOwed = this.#haltCycle;
+        }
     }
 
     #reset() {
         if (this.#status === 'reset') return;
         this.#general.reset();
+        this.#haltOwed = false;
         this.#planned = true;
         this.#cpu.hardwareReset();
         this.#status = 'reset';

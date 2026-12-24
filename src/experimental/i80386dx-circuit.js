@@ -16,14 +16,14 @@ const SUPPLY_KINDS = new Set(['vcc', 'gnd']);
 const COLUMNS = {full: 63, half: 30, mini: 17};
 const CHIP_DATA = bitPins('d', 8);
 
-const FIXTURE_ROLES = new Set(['decode', 'control', 'post', 'inputs', 'latch', 'com1', 'pit', 'pit_clock', 'pit_probe',
+const FIXTURE_ROLES = new Set(['decode', 'control', 'post', 'inputs', 'latch', 'com1', 'pit', 'pit_clock', 'pit_probe', 'port_b', 'speaker',
     'pic', 'pic_probe', 'fdc', 'fdc_dma', 'isa_dma', 'isa_dma_page', 'dma', 'dma_peripheral', 'dma_secondary',
     'dma_secondary_page', 'dma_word_peripheral', 'dma_word_peripheral_6', 'dma_word_peripheral_7',
-    'dma_primary_eop', 'dma_secondary_eop', 'hold_switch', 'hlda_probe', 'nmi_switch']);
+    'dma_primary_eop', 'dma_secondary_eop', 'hold_switch', 'hlda_probe', 'halt_probe', 'nmi_switch']);
 // A terminal which only one fixture has. The other fixtures need a role or its id.
 const ROLE_BY_TERMINAL = new Map([
     ['rom_cs_n', 'decode'], ['ram_we_n', 'control'], ['clk2', 'inputs'], ['le', 'latch'], ['irq', 'com1'],
-    ['out0', 'pit'], ['clk', 'pit_clock'], ['ir0', 'pic'], ['irq6', 'fdc'], ['dreq2', 'isa_dma'],
+    ['out0', 'pit'], ['clk', 'pit_clock'], ['gate2', 'port_b'], ['tone', 'speaker'], ['ir0', 'pic'], ['irq6', 'fdc'], ['dreq2', 'isa_dma'],
     ['dreq5', 'dma_secondary'], ['ads_n', 'dma'], ['dack5_n', 'dma_word_peripheral'],
     ['dack6_n', 'dma_word_peripheral_6'], ['dack7_n', 'dma_word_peripheral_7']
 ]);
@@ -182,7 +182,7 @@ function boardOptions({parts, netOf}, roles) {
     if (!I80386DX_SRAM_BYTES.includes(sramBytes)) refuse('DRAWN_PART', `${ramChips} SRAM chips do not fill a memory size`);
     const interrupts = has('pic') && netOf(roles.get('pic'), 'inta_n').length > 0;
     return {
-        sramBytes, com1: has('com1'), pit: has('pit'), pic: has('pic'), interrupts, nmi: has('nmi_switch'),
+        sramBytes, com1: has('com1'), pit: has('pit'), speaker: has('speaker'), haltCycle: has('halt_probe'), pic: has('pic'), interrupts, nmi: has('nmi_switch'),
         atDMA: has('dma_secondary'), floppy: has('fdc'), isa8237: has('isa_dma'), dma: has('dma'),
         hold: has('dma') || has('hold_switch'), pipelining: has('latch')
     };

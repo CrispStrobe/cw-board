@@ -21,7 +21,9 @@ const CYCLES = Object.freeze({
     'memory-read': [0, 1, 1],
     'memory-write': [1, 1, 1],
     'io-read': [0, 0, 1],
-    'io-write': [1, 0, 1]
+    'io-write': [1, 0, 1],
+    halt: [1, 1, 0],
+    shutdown: [1, 1, 0]
 });
 
 function byteWidthMask(width) {
@@ -48,6 +50,16 @@ function input(read, pin) {
         throw new CircuitFault(level === 'Z' ? 'FLOATING' : 'UNKNOWN', pin);
     }
     return level;
+}
+
+/** Decode a halt or shutdown cycle from bus-controller terminals; null for any other cycle. */
+export function decodeI80386DXHalt(read) {
+    if (read('w_r') !== 1 || read('m_io') !== 1 || read('d_c') !== 0) return null;
+    const address = readBits(ADDRESS, read);
+    const enables = readBits(ENABLE, read);
+    if (address === 0 && enables === 0b1011) return 'halt';
+    if (address === 0 && enables === 0b1110) return 'shutdown';
+    throw new CircuitFault('INVALID_HALT_ADDRESS', 'expected address 0 and only BE2# or BE0#');
 }
 
 /** Decode the start of a locked INTA beat from bus-controller terminals. */
@@ -234,7 +246,8 @@ export class I80386DXBus {
         cycle.lowerWord = 0;
         cycle.controlValue = (~enables & BYTE_ENABLE_MASK) | control;
         // Upper-only writes always mirror their bytes to the lower pins.
-        cycle.data = write ? (lane >= 2 ? mirrorUpperWord(word) : word) >>> 0 : null;
+        // A halt or shutdown cycle has no data to drive.
+        cycle.data = write && control & CONTROL_BITS.d_c ? (lane >= 2 ? mirrorUpperWord(word) : word) >>> 0 : null;
         this.#cycle = cycle;
         this.#state = 'T1';
     }

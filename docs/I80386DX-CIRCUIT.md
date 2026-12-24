@@ -33,7 +33,7 @@ they keep working with an engine which does not have it.
 | Breadboard | `breadboard` | `params.size` is `full`, `half` or `mini`, and `params.splitRails` cuts the rails in the middle |
 
 The fixtures are the decoder, bus controller, inputs, POST latch, UART,
-PIT, PIC, DMA controllers and floppy controller of the memory board. They are
+PIT, PIC, port 61h, speaker, DMA controllers and floppy controller of the memory board. They are
 ideal parts with the pins listed by `describeTopology()`, not single chips
 from a catalogue.
 
@@ -45,7 +45,9 @@ terminals which are joined. All of them can appear in one document.
 
 The parts decide the hardware. Four SRAM chips are 64 KiB, or 128 KiB once A16
 reaches their A14 pins, and more chips give 256 or 640 KiB. A PIC with a wired
-INTA# turns on CPU interrupts. An address latch turns on
+INTA# turns on CPU interrupts. A speaker turns on timer counter 2 and
+[port 61h](I80386DX-BOOT-CPU.md#pc-speaker). A `halt_probe` turns on the
+[halt cycle](I80386DX-BOOT-CPU.md#halt-and-shutdown-cycles). An address latch turns on
 [pipelining](I80386DX-BUS.md#address-pipelining).
 
 A drawing which cannot be this board is refused before it runs, with the code

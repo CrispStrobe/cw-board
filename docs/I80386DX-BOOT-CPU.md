@@ -102,7 +102,8 @@ the Circuit Editor palette and graphics remain separate milestones.
 
 This profile uses fixed-width 32-bit memory banks, an ideal address
 decoder, and instruction-boundary CPU inspection. HLT stops instruction
-execution without emitting a physical HALT cycle.
+execution without a bus cycle unless the board has the
+[halt cycle](#halt-and-shutdown-cycles).
 
 ### Full instruction set
 
@@ -1651,7 +1652,8 @@ tick fields have been updated. The tick count rolls over at `1800B0h`.
 [BIOS read ticks](https://fd.lod.bz/rbil/interrup/bios/1a00.html).
 [BIOS set ticks](https://fd.lod.bz/rbil/interrup/bios/1a01.html).
 
-The raw floppy CLI enables the wired PIT. The simulated PIT advances
+The raw floppy CLI enables the wired PIT, and `--speaker` adds the
+[speaker](#pc-speaker). The simulated PIT advances
 with the board's bus phases. The separate AT date and time services
 return carry on this board because it has no RTC.
 
@@ -1660,6 +1662,45 @@ completed the BIOS tick read and subsequent clock arithmetic on the
 compiled board. FreeDOS also returned from the unavailable RTC write
 before stopping on `MOV DX, [BX]` at `8F59:A4A8`, after 15,026 bus
 phases.
+
+## Halt and shutdown cycles
+
+`haltCycle: true` puts the special cycle of the 386DX on the bus when HLT or a
+shutdown stops the CPU. M/IO# and W/R# are high and D/C# is low; BE2# is low
+for a halt and BE0# for a shutdown, both at address 0. The CPU model leaves
+the data pins released. READY# ends the cycle as usual, so each HLT takes four
+more phases. An interrupt is accepted after the cycle.
+
+The decoder selects SRAM at this address, so the bus controller reads D/C# to
+hold back the write strobe. It drives `halt_n` low towards the part
+`halt_probe`, and `snapshot().haltCycles` counts the cycles which arrive
+there. Without the option the board has neither the part nor the cycle, and
+its phase counts are unchanged. The option needs the JavaScript bus.
+
+```sh
+node --test test/i80386dx-halt-cycle.test.mjs
+```
+
+## PC speaker
+
+`speaker: true` with the wired PIT adds counter 2, system port B at 61h and a
+speaker. The parts are `port_b` and `speaker`. CLK2 shares the divider of
+CLK0. Port B bit 0 drives GATE2 and bit 1 drives the speaker's transistor;
+bits 0 to 3 read back, and bit 5 is the level on the OUT2 net. The speaker is
+on while OUT2 and the transistor are both high. `onSpeaker(level, phase)`
+reports each change, and one timer clock is eight phases. The snapshot has the
+port bits, the level and the number of changes. These are ordinary nets: a
+grounded GATE2 silences a tone, and an open one faults.
+
+Counter 1 stays refused and bit 4, its refresh toggle on a PC, reads low: this
+board's memory is SRAM. Counter 2 has the same modes as counter 0. A direct
+batch also stops before each OUT2 edge. Without the option the board has
+neither the parts nor the port, and its checkpoints are unchanged. The option
+needs the JavaScript PIT.
+
+```sh
+node --test test/i80386dx-speaker.test.mjs
+```
 
 ## FreeDOS device configuration
 
