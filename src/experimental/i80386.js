@@ -5398,12 +5398,18 @@ export class ExperimentalI80386 {
     case 0x9b: {
       if ((this.cr0 & 0x0a) === 0x0a)
         throw new I80386Fault(7, null, "WAIT with MP and TS set");
+      this._npx?.wait();
       break;
     }
     case 0xd8: case 0xd9: case 0xda: case 0xdb: case 0xdc: case 0xdd: case 0xde: case 0xdf: {
       if (this.cr0 & 0x0c)
         throw new I80386Fault(7, null, "ESC with EM or TS set");
       const operand = this._decodeEA(address32, override);
+      if (this._npx) {
+        const {reg, rm, isReg} = operand;
+        this._npx.execute(((op & 7) << 8) | (isReg ? 0xc0 : 0) | (reg << 3) | rm, operand, operand32, instructionStart);
+        break;
+      }
       if (this._coprocessorProfile !== "none")
         throw new UnsupportedI80386(
           "x87 execution requires an external coprocessor backend",

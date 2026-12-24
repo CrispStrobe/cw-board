@@ -35,6 +35,8 @@ export const I80386DX_PGA_IDLE_INPUTS = Object.freeze({
     hold: 0, intr: 0, nmi: 0, pereq: 0, na_n: 1, busy_n: 1, error_n: 1
 });
 
+const NPX_INPUTS = ['busy_n', 'error_n', 'pereq'];
+
 function level(read, pin) {
     const value = read(pin);
     if (value !== 0 && value !== 1) {
@@ -74,7 +76,8 @@ export class I80386DXPGA {
         this.#idleInputs = Object.entries(I80386DX_PGA_IDLE_INPUTS)
             .filter(([signal]) => !(signal === 'intr' && options?.interrupts === true) &&
                 !(signal === 'nmi' && options?.nmi === true) && !(signal === 'hold' && options?.hold === true) &&
-                !(signal === 'na_n' && options?.pipelining === true))
+                !(signal === 'na_n' && options?.pipelining === true) &&
+                !(NPX_INPUTS.includes(signal) && options?.npx === true))
             .map(([signal, idle]) => ({signal, idle, pin: i80386DXPackagePin(signal)}));
         this.#cpu = new I80386DXBootCPU(options);
     }
