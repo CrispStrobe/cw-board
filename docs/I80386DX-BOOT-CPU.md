@@ -1593,7 +1593,7 @@ dispatch tables. The adapter honors the selected segment before
 requesting a transfer. Both solvers exercise the byte tests, split
 stack access, and indirect branch used by this stage.
 
-The floppy BIOS reports an unavailable RTC through INT 1Ah AH=02h
+Without the [optional clock](#real-time-clock), the floppy BIOS reports an unavailable RTC through INT 1Ah AH=02h
 and AH=04h. Its ROM handler sets carry in the caller's saved flags
 and clears CX and DX, so the guest can follow its clock fallback.
 [RTC time service](https://fd.lod.bz/rbil/interrup/bios/1a02.html).
@@ -1655,7 +1655,7 @@ tick fields have been updated. The tick count rolls over at `1800B0h`.
 The raw floppy CLI enables the wired PIT, and `--speaker` adds the
 [speaker](#pc-speaker). The simulated PIT advances
 with the board's bus phases. The separate AT date and time services
-return carry on this board because it has no RTC.
+return carry unless the board has the [real-time clock](#real-time-clock).
 
 A checkpoint from the original FreeDOS 1.4 floppy at `8F59:A3C8`
 completed the BIOS tick read and subsequent clock arithmetic on the
@@ -1700,6 +1700,36 @@ needs the JavaScript PIT.
 
 ```sh
 node --test test/i80386dx-speaker.test.mjs
+```
+
+## Real-time clock
+
+`rtc: true` adds an MC146818 at ports 70h and 71h, the part `rtc`.
+`rtcSeconds` is the starting time as Unix seconds, from 2000 to 2099; without
+it the clock starts at 2000-01-01 00:00:00, so runs repeat exactly. The clock
+runs on through a reset. It counts bus phases, 9,545,456 to the second, which
+is the rate of the PIT. The snapshot has its time as `rtc.seconds`, and a
+checkpoint restores the saved time.
+
+With the option, the floppy BIOS reads and sets the time and date through INT
+1Ah AH=02h to 05h. The CMOS RAM also holds the diskette type, the equipment
+byte, the base memory size, their checksum and the century. FreeDOS takes its
+date from the clock:
+
+```sh
+node scripts/run-i80386dx-memory-board.mjs --experimental --compiled --pga \
+  --floppy-image=freedos.img --rtc=2026-12-24T09:30:00
+```
+
+There is no second PIC, so IRQ8 does not exist: enabling a clock interrupt
+faults, while its flags in register C can be polled. The NMI mask in bit 7 of
+port 70h faults on a board with `nmi`, since it does not reach that net.
+Daylight saving, the square wave and invalid dates fault too. Without the
+option the board has neither the part nor the ports, and its ROM and
+checkpoints are unchanged.
+
+```sh
+node --test test/i80386dx-rtc.test.mjs
 ```
 
 ## FreeDOS device configuration
