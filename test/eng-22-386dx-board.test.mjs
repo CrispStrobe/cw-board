@@ -278,8 +278,8 @@ test('the supply symbols of the editor feed the chips they are wired to', () => 
         return trace(again);
     };
     assert.deepEqual(run(drawing), trace(stockBoard({})));
-    assert.throws(() => run({...drawing, wires: drawing.wires.filter(({from, to}) =>
-        ![from, to].includes('V1') || ![from, to].includes(names.get('cpu')))}), /FLOATING|UNPOWERED|power/i);
+    for (const symbol of ['V1', 'G1']) assert.throws(() => run({...drawing, wires: drawing.wires.filter(({from, to}) =>
+        ![from, to].includes(symbol) || ![from, to].includes(names.get('cpu')))}), /FLOATING|UNPOWERED|power/i);
     assert.throws(() => run(supply(3.3)), /"V1" is not a 5 V supply/);
     assert.throws(() => run({...drawing, wires: [...drawing.wires,
         {id: 'bad', from: 'V1', fromTerminal: 'gnd', to: 'G1', toTerminal: 'gnd'}]}), /"V1" has no pin "gnd"/);
