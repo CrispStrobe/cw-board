@@ -1796,14 +1796,14 @@ between the 387 and the CPU, the part `npx_port`. When ERROR# falls it requests
 IRQ13 and holds BUSY# low, so the CPU waits at its next numeric instruction. The
 BIOS handler writes port F0h, which ends both, and calls INT 02h, where programs
 handle numeric errors. An interrupt can enter while the CPU waits for BUSY#; with
-interrupts off it waits for ever. `npxPort: false` leaves the part out, and
+interrupts off it waits for ever. A write to port F1h resets the 387, which then
+needs FNINIT. `npxPort: false` leaves the part out, and
 ERROR# then goes straight to the CPU, as on a board with one PIC.
 
 These differ from a PC AT:
 
 - An operand beyond its segment raises #GP or #SS, not vector 9.
 - With one PIC, ERROR# goes to the CPU, which raises vector 16.
-- Port F1h, which resets the coprocessor of an AT, is not there.
 - With `npx_port`, a store which ends in an unmasked error writes ones to memory.
   Software has to repeat it.
 - With CR0.ET clear, the 80287's 16-bit protocol, ESC raises an error on the host.

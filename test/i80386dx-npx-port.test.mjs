@@ -205,6 +205,39 @@ test('checkpoints carry the held BUSY# and the request', () => {
     assert.ok(held > 0);
 });
 
+const RESET_NPX = `
+    ${control(0x037b)}
+    ${FLD1}
+    out 0f1h,al
+    db 0dbh,0e3h
+    ${WAIT}
+    ${at(0xd9, 7, 0x600)}
+    ${WAIT}
+    cmp word ptr [600h],37fh
+    jne failed
+    ${ending}`;
+
+test('a write to port F1h resets the 387', () => {
+    const states = [['reference', 64], ['compiled', 1], ['compiled', 7], ['compiled', 5000]].map(([backend, budget]) =>
+        run(boot(backend, RESET_NPX), budget));
+    assert.equal(states[0].postByte, 0xa5);
+    assert.deepEqual([states[0].npx.tag, states[0].npx.irq13], [0xffff, false]);
+    for (const state of states) assert.deepEqual(state, states[0]);
+
+    // FNINIT also gives the default control word, so look at the 387 before it.
+    const waiting = `${control(0x037b)}${FLD1}
+        out 0f1h,al
+        mov cx,50
+    delay:
+        loop delay
+        ${ending}`;
+    assert.deepEqual([run(boot('compiled', waiting))].map(({npx}) => [npx.tag, npx.error]), [[0xffff, true]]);
+    // Without its wire the 387 keeps its stack.
+    const editWires = wires => wires.map(link => link.fromTerminal === 'npx_reset' ?
+        {...link, from: 'inputs', fromTerminal: 'reset'} : link);
+    assert.notEqual(run(boot('compiled', waiting, {editWires})).npx.tag, 0xffff);
+});
+
 test('a drawn port works like the stock one', () => {
     const {document} = draw386Board({...OPTIONS, ...media(TWO_ERRORS)});
     const {board, options} = createI80386DXCircuitBoard(document, {floppyBIOS: true, ...media(TWO_ERRORS)});
