@@ -9,13 +9,62 @@ export const BIOS_MIDNIGHT = 0x470;
 
 const TICKS_PER_DAY = 0x1800b0;
 
+const ALARM_DISPATCH = `
+        cmp ah,6
+        jne not_set_alarm
+        jmp set_alarm
+    not_set_alarm:
+        cmp ah,7
+        jne not_alarm
+        jmp cancel_alarm
+    not_alarm:`;
+
+const ALARM_SERVICES = `
+    set_alarm:
+        mov al,0bh
+        call read_clock
+        test al,20h
+        jz alarm_free
+        or byte ptr [bp+6],1        ; An alarm is already set.
+        jmp leave_rtc
+    alarm_free:
+        mov al,5
+        mov ah,ch
+        call write_clock
+        mov al,3
+        mov ah,cl
+        call write_clock
+        mov al,1
+        mov ah,dh
+        call write_clock
+        in al,0a1h                  ; Unmask IRQ8 on the secondary PIC.
+        and al,0feh
+        out 0a1h,al
+        mov al,0ch                  ; Drop a match from before.
+        call read_clock
+        mov al,0bh
+        call read_clock
+        or al,20h
+        jmp store_alarm
+    cancel_alarm:
+        mov al,0bh
+        call read_clock
+        and al,0dfh
+    store_alarm:
+        mov ah,al
+        mov al,0bh
+        call write_clock
+        jmp leave_rtc
+`;
+
 // INT entered with interrupts off, so the registers read after UIP falls belong to one second.
-const RTC_SERVICES = `
+const rtcServices = alarm => `
     date_services:
         push bp
         mov bp,sp
         and byte ptr [bp+6],0feh
         push ax
+        ${alarm ? ALARM_DISPATCH : ''}
         cmp ah,2
         je read_time
         cmp ah,4
@@ -116,6 +165,7 @@ const RTC_SERVICES = `
         mov al,ah
         out 71h,al
         ret
+        ${alarm ? ALARM_SERVICES : ''}
 `;
 
 const NO_RTC = `
@@ -134,7 +184,7 @@ const NO_RTC = `
         iret
 `;
 
-export function assembleWiredClock({rtc = false} = {}) {
+export function assembleWiredClock({rtc = false, alarm = false} = {}) {
     return assembleRaw(`
         cmp ah,0
         je read_ticks
@@ -167,7 +217,7 @@ export function assembleWiredClock({rtc = false} = {}) {
         mov byte ptr [${BIOS_MIDNIGHT}],0
         pop ds
         iret
-        ${rtc ? RTC_SERVICES : ''}
+        ${rtc ? rtcServices(alarm) : ''}
     `, rtc ? WIRED_RTC_ENTRY : WIRED_CLOCK_ENTRY);
 }
 

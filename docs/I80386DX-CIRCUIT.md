@@ -48,7 +48,8 @@ reaches their A14 pins, and more chips give 256 or 640 KiB. A PIC with a wired
 INTA# turns on CPU interrupts. A speaker turns on timer counter 2 and
 [port 61h](I80386DX-BOOT-CPU.md#pc-speaker). A `halt_probe` turns on the
 [halt cycle](I80386DX-BOOT-CPU.md#halt-and-shutdown-cycles). A part with the role `rtc` adds the
-[real-time clock](I80386DX-BOOT-CPU.md#real-time-clock). An address latch turns on
+[real-time clock](I80386DX-BOOT-CPU.md#real-time-clock), and one with the role
+`pic_secondary` the [second PIC](I80386DX-BOOT-CPU.md#second-pic). An address latch turns on
 [pipelining](I80386DX-BUS.md#address-pipelining).
 
 A drawing which cannot be this board is refused before it runs, with the code

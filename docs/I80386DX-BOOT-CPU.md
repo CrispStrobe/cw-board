@@ -1721,8 +1721,8 @@ node scripts/run-i80386dx-memory-board.mjs --experimental --compiled --pga \
   --floppy-image=freedos.img --rtc=2026-12-24T09:30:00
 ```
 
-There is no second PIC, so IRQ8 does not exist: enabling a clock interrupt
-faults, while its flags in register C can be polled. The NMI mask in bit 7 of
+Without a [second PIC](#second-pic) IRQ8 does not exist: enabling a clock
+interrupt faults, while its flags in register C can be polled. The NMI mask in bit 7 of
 port 70h faults on a board with `nmi`, since it does not reach that net.
 Daylight saving, the square wave and invalid dates fault too. Without the
 option the board has neither the part nor the ports, and its ROM and
@@ -1730,6 +1730,38 @@ checkpoints are unchanged.
 
 ```sh
 node --test test/i80386dx-rtc.test.mjs
+```
+
+## Second PIC
+
+`atPIC: true` adds the second 8259 of an AT at ports A0h and A1h, the part
+`pic_secondary`. It needs `interrupts`. Its INT drives IR2 of the first PIC,
+and CAS0 to CAS2 and INTA# join the two. The first INTA beat puts the cascade
+address on those wires; the second PIC answers the other beat only if it reads
+address 2, so swapped or missing cascade wires leave the data bus floating and
+fault. ICW1 must select cascaded mode, and ICW3 must be 04h for the first PIC
+and 02h for the second. Automatic EOI faults on the second.
+
+With `rtc`, the clock drives IRQ8, and its periodic, alarm and update
+interrupts work. The other inputs of the second PIC are grounded; `editWires`
+can bring a request to them.
+
+The floppy BIOS sets up both PICs with vectors 08h to 0Fh and 70h to 77h, and
+masks all of IRQ8 to IRQ15. INT 70h acknowledges the clock and calls INT 4Ah on
+an alarm, IRQ9 goes on to INT 0Ah, and INT 1Ah AH=06h and 07h set and cancel an
+alarm. FreeDOS boots with it:
+
+```sh
+node scripts/run-i80386dx-memory-board.mjs --experimental --compiled --pga \
+  --floppy-image=freedos.img --rtc --at-pic
+```
+
+Memory batches stop before an interrupt from the second PIC, and the nets carry
+its acknowledge. Without the option the board, its ROM and its checkpoints are
+unchanged.
+
+```sh
+node --test test/i80386dx-at-pic.test.mjs
 ```
 
 ## FreeDOS device configuration
