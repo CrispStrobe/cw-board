@@ -89,9 +89,16 @@ mapping and changes no board state.
 | `attiny88` | PB0–PB7: 8–15; PC0–PC7: 16–23; PD0–PD7: 24–31 | 5 V |
 | `attiny88_qfn32` | PA0–PA3: 0–3, plus the same PB/PC/PD IDs | 5 V |
 | `stm32f030` | PA0–PA7, PA9/PA10: bit number; PB1: 17 | 3.3 V |
+| `stm32g030` | PA0–PA7, PA9/PA10: bit number; PB1: 17. Limited to pads present in the drawing. | 3.3 V bench |
 | `eater6502` | VIA1.PA0–PA7: 0–7; VIA1.PB0–PB7: 8–15 | 5 V |
 
-These 18 model kinds represent a bounded interface to the existing circuit
+For a saved STM32G030 drawing, keep `kind: 'mcu'` and
+`params.device: 'stm32g030'`. The resolver checks that the bench is
+set to 3.3 V because the generic MCU body uses the bench voltage to drive its
+pins. The returned controller keeps its saved kind, while the profile
+identifies the STM32G030 pin numbering.
+
+These 19 profiles represent a bounded interface to the existing circuit
 solver. The ATtiny and STM32 IDs are explicit logical port encodings; they are
 not Arduino board numbers. GPIO shares the existing model behavior, including
 the engine's common digital threshold and output impedance. The bare-chip

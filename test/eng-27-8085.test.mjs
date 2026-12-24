@@ -78,7 +78,9 @@ test('the program writes distinct memory locations and qualifies the I/O strobe'
 test('a selected RST 7.5 reaches its vector and runs the handler', () => {
   const m = makeMachine();
   runUntilPc(m, 0x010f);
-  assert.equal(m.interruptsEnabled, true, 'EI enabled maskable interrupts');
+  assert.equal(m.interruptsEnabled, false, 'EI has one instruction of delay');
+  m.step(); // JMP $010F
+  assert.equal(m.interruptsEnabled, true, 'the following instruction enabled maskable interrupts');
   m.raiseInterrupt('rst75');
   m.step();
   assert.equal(m.pc, 0x003c, 'RST 7.5 vectors to 003Ch');
@@ -119,4 +121,43 @@ test('loss of ALE leaves the low-address latch stale and disrupts addressing', (
   runUntilPc(good, 0x010f);
   assert.equal(good.mem[0x2000], 0x11);
   assert.equal(good.mem[0x2001], 0x22);
+});
+
+test('EI lets HLT finish before a pending RST 7.5 pushes the following address', () => {
+  const m = new I8085Machine();
+  m.mem.set([0xfb, 0x76, 0x00]); // EI; HLT; NOP
+  m.mem[0x3c] = 0xc9; // RET
+  m.raiseInterrupt('rst75');
+  m.step();
+  assert.equal(m.canAcceptInterrupt(), false);
+  m.step();
+  assert.equal(m.halted, true);
+  assert.equal(m.pc, 2);
+  assert.equal(m.canAcceptInterrupt(), true);
+  m.step();
+  assert.equal(m.halted, false);
+  assert.equal(m.interruptsEnabled, false);
+  assert.equal(m.pc, 0x3c);
+  assert.deepEqual([...m.mem.slice(0xfffc, 0xfffe)], [2, 0]);
+  m.step();
+  assert.equal(m.pc, 2);
+});
+
+test('DI cancels deferred enable and TRAP can still wake HLT', () => {
+  const m = new I8085Machine();
+  m.mem.set([0xfb, 0xf3, 0x76]); // EI; DI; HLT
+  m.raiseInterrupt('rst75');
+  m.step(); m.step(); m.step();
+  assert.equal(m.halted, true);
+  assert.equal(m.canAcceptInterrupt(), false);
+  const stack = m.sp;
+  m.step();
+  assert.equal(m.sp, stack);
+  assert.equal(m.pc, 3);
+  assert.ok(m.pending.has('rst75'));
+  m.raiseInterrupt('trap');
+  m.step();
+  assert.equal(m.pc, 0x24);
+  assert.equal(m.halted, false);
+  assert.ok(m.pending.has('rst75'));
 });

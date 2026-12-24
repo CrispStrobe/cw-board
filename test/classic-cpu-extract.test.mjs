@@ -5,6 +5,8 @@ import {
 } from '../src/classic-cpu-extract.js';
 import { createCdp1802Adapter } from '../src/cdp1802-adapter.js';
 import { createI8085Adapter } from '../src/i8085-adapter.js';
+import { createM6809Adapter } from '../src/m6809-adapter.js';
+import { M6809_TRAINER } from '../src/m6809-trainer.js';
 
 const W = (from, fromTerminal, to, toTerminal) => ({ from, fromTerminal, to, toTerminal });
 
@@ -68,10 +70,14 @@ test('8085 extractor follows the 74HC373 address latch and reports I/O buffers',
         wires.push(W('cpu1', `a${bit}`, 'ram1', `a${bit}`));
         wires.push(W('cpu1', `a${bit}`, 'rom1', `a${bit}`));
     }
+    parts.push({id: 'or1', kind: '74hc32'});
     wires.push(
-        W('cpu1', 'a15', 'rom1', 'ceb'),
+        W('cpu1', 'ale', 'latch1', 'le'), W('gnd1', 'gnd', 'latch1', 'oeb'),
+        W('cpu1', 'a15', 'or1', '1a'), W('cpu1', 'iom', 'or1', '1b'),
+        W('or1', '1y', 'rom1', 'ceb'),
         W('cpu1', 'a15', 'nand1', '1a'), W('cpu1', 'a15', 'nand1', '1b'),
-        W('nand1', '1y', 'ram1', 'csb'),
+        W('nand1', '1y', 'or1', '2a'), W('cpu1', 'iom', 'or1', '2b'),
+        W('or1', '2y', 'ram1', 'csb'),
     );
     const result = extractI8085Machine({ parts, wires });
     assert.equal(result.ok, true, result.reasons.join('; '));
@@ -84,6 +90,11 @@ test('8085 extractor follows the 74HC373 address latch and reports I/O buffers',
     const unlatched = extractI8085Machine({ parts, wires: wires.filter(w => !w.to.startsWith('latch1') && !w.from.startsWith('latch1')) });
     assert.equal(unlatched.ok, false);
     assert.match(unlatched.reasons.join(' '), /74HC373/);
+    for (const [terminal, reason] of [['le', /ALE must reach/], ['oeb', /oeb must be held low/]]) {
+        const broken = extractI8085Machine({parts, wires: wires.filter(w => w.to !== 'latch1' || w.toTerminal !== terminal)});
+        assert.equal(broken.ok, false);
+        assert.match(broken.reasons.join(' '), reason);
+    }
 });
 
 test('CDP1802 extractor maps the 256-byte ELF page and checks the latch wiring', () => {
@@ -100,6 +111,17 @@ test('CDP1802 extractor maps the 256-byte ELF page and checks the latch wiring',
         ['ram', 0x0000, 0x00ff],
     ]);
     assert.equal(result.config.memoryBytes, 256);
+
+    const addressWires = wires.slice(0, -1);
+    for (const selectWires of [
+        [],
+        [W('ram1', 'csb', 'vcc1', 'vcc')],
+        [wires.at(-1), W('ram1', 'csb', 'vcc1', 'vcc')]
+    ]) {
+        const refused = extractCdp1802Machine({parts, wires: [...addressWires, ...selectWires]});
+        assert.equal(refused.ok, false);
+        assert.match(refused.reasons.join('; '), /csb must be tied low/);
+    }
 });
 
 test('CDP1802 adapter drives Q and samples EF1 on an attached front panel', () => {
@@ -110,17 +132,18 @@ test('CDP1802 adapter drives Q and samples EF1 on an attached front panel', () =
         setPin: (pin, mode, level) => pins.set(pin, !!(mode === 'pushpull' && level)),
         advanceTo: () => {},
     };
-    const rom = Uint8Array.from([0x34, 0x04, 0x7b, 0x7a, 0x30, 0xfc, 0x00]);
+    const rom = Uint8Array.from([0x34, 0x06, 0x7b, 0x7a, 0x30, 0x02, 0x00]);
     // 0000 B1 -> IDL if EF1 high; 0002 SEQ; 0003 REQ; 0004 BR 0002; 0006 IDL.
     const adapter = createCdp1802Adapter({ clockHz: 1_000_000, rom });
     adapter.attachBoard(board);
     adapter.advanceNs(100_000);
-    assert.ok(adapter.machine.qEvents.length >= 2, 'open EF1 loops SEQ/REQ');
+    assert.ok(adapter.machine.qEvents.length >= 6, 'open EF1 loops SEQ/REQ');
     pins.set('cpu1.ef1', true);
     // Return to the EF1 branch at 0000 by resetting and running with EF1 high.
     adapter.reset();
     adapter.advanceNs(100_000);
     assert.equal(adapter.machine.waiting, true, 'closed EF1 branches to IDL');
+    assert.equal(adapter.machine.r[0], 7, 'the correct IDL advanced R0');
     assert.equal(pins.get('cpu1.q'), false, 'Q output pin is published low');
 });
 
@@ -144,4 +167,29 @@ test('8085 adapter bridges I/O writes to a 74HC374 and reads a 74HC244', () => {
     assert.equal(pins.get('out1.q7'), true, 'Q7 follows the OUT 42h value');
     assert.equal(pins.get('out1.q1'), false);
     assert.equal(adapter.machine.ioInputs[0x42], 0x81, 'IN 42h samples 1a0 and 2a3 from the buffer');
+});
+
+
+test('MC6809 PIA reads the new input level on the first instruction and detaches cleanly', () => {
+    const transitions = new Map();
+    const board = {
+        readPin: pin => pin === 'pia1.PA0',
+        setPin: (pin, mode, level) => transitions.set(pin, mode === 'pushpull' && level),
+        advanceTo() {}
+    };
+    const rom = new Uint8Array(0x1000);
+    rom.set([0x86, 0x04, 0xb7, 0xa0, 0x11, 0xb6, 0xa0, 0x10]);
+    rom.set([0xf0, 0x00], 0xffe);
+    const config = {...M6809_TRAINER, chips: [{kind: 'pia', name: 'pia1', at: 0xa010}]};
+    const adapter = createM6809Adapter({config, rom});
+    adapter.attachBoard(board);
+    adapter.step(); // LDA #$04
+    adapter.step(); // STA $A011 (CRA selects data register)
+    adapter.step(); // LDA $A010 (first data read)
+    assert.equal(adapter.machine.a, 1);
+    adapter.detachBoard();
+    assert.equal(adapter.board, null);
+    const pia = adapter.machine.chips.pia1;
+    pia.write(0, 1);
+    assert.deepEqual([...transitions], []);
 });
