@@ -30,6 +30,9 @@ const SEG_ES = 0,
   SEG_GS = 5;
 const REG_NAMES = ["eax", "ecx", "edx", "ebx", "esp", "ebp", "esi", "edi"];
 
+// The access options of an ordinary write, shared so that no write allocates.
+const WRITE_ACCESS = Object.freeze({ write: true });
+
 // A disabled CPU has no session and allocates no per-instruction journal data.
 // The controller supplies a candidate range; only the decoded CPU instruction
 // and committed frame below can create an observation.
@@ -867,8 +870,18 @@ export class ExperimentalI80386 {
     this._rejectUnsupportedX87 = options.rejectUnsupportedX87 === true;
     this.read = bus.read ?? (() => 0);
     this.read32 = bus.read32 ?? null;
+    // Optional word forms of read and write, equivalent to two ordered bytes.
+    // The translation cache has to see each byte written to a page table.
+    this._readWord = bus.readWord ?? null;
+    this._writeWord = options.translationCache ? null : bus.writeWord ?? null;
+    // Optional whole-value forms for a host which schedules bus cycles. They
+    // carry the same bytes; a stack frame then goes out in push order.
+    this._write32 = options.translationCache ? null : bus.write32 ?? null;
+    this._writeFrame = options.translationCache ? null : bus.writeFrame ?? null;
     this.fetch = bus.fetch ?? this.read;
     this.fetchRam32 = bus.fetchRam32 ?? null;
+    // Bytes at CS:EIP which the host has already fetched and limit-checked.
+    this._stagedInstruction = bus.stagedInstruction ?? null;
     this._rawWrite = bus.write ?? (() => {});
     this._translationCacheEnabled = !!options.translationCache;
     this.write = this._translationCacheEnabled && !options.translationCacheWritesTrackedExternally
@@ -980,6 +993,8 @@ export class ExperimentalI80386 {
     this._nmiActive = false;
     this._retainedRealCs = false;
     this._repeatContext = null;
+    // The state before the running instruction.
+    this._instructionStart = null;
     this.segmentCaches = {};
     for (const id of [SEG_ES, SEG_CS, SEG_SS, SEG_DS, SEG_FS, SEG_GS])
       this.segmentCaches[id] = {
@@ -1743,23 +1758,50 @@ export class ExperimentalI80386 {
       ((this[n] & 0xffff0000) | (value & 0xffff)) >>> 0;
   }
   _reg8(index) {
-    return index < 4
-      ? this[REG_NAMES[index]] & 255
-      : (this[REG_NAMES[index - 4]] >>> 8) & 255;
+    switch (index) {
+      case 0: return this.eax & 255;
+      case 1: return this.ecx & 255;
+      case 2: return this.edx & 255;
+      case 3: return this.ebx & 255;
+      case 4: return (this.eax >>> 8) & 255;
+      case 5: return (this.ecx >>> 8) & 255;
+      case 6: return (this.edx >>> 8) & 255;
+      default: return (this.ebx >>> 8) & 255;
+    }
   }
   _setReg8(index, value) {
-    const n = REG_NAMES[index & 3];
-    this[n] =
-      (index < 4
-        ? (this[n] & 0xffffff00) | (value & 255)
-        : (this[n] & 0xffff00ff) | ((value & 255) << 8)) >>> 0;
+    const low = value & 255;
+    switch (index) {
+      case 0: this.eax = ((this.eax & 0xffffff00) | low) >>> 0; return;
+      case 1: this.ecx = ((this.ecx & 0xffffff00) | low) >>> 0; return;
+      case 2: this.edx = ((this.edx & 0xffffff00) | low) >>> 0; return;
+      case 3: this.ebx = ((this.ebx & 0xffffff00) | low) >>> 0; return;
+      case 4: this.eax = ((this.eax & 0xffff00ff) | (low << 8)) >>> 0; return;
+      case 5: this.ecx = ((this.ecx & 0xffff00ff) | (low << 8)) >>> 0; return;
+      case 6: this.edx = ((this.edx & 0xffff00ff) | (low << 8)) >>> 0; return;
+      default: this.ebx = ((this.ebx & 0xffff00ff) | (low << 8)) >>> 0;
+    }
   }
   _segValue(id) {
-    return [this.es, this.cs, this.ss, this.ds, this.fs, this.gs][id] & 0xffff;
+    switch (id) {
+      case SEG_ES: return this.es & 0xffff;
+      case SEG_CS: return this.cs & 0xffff;
+      case SEG_SS: return this.ss & 0xffff;
+      case SEG_DS: return this.ds & 0xffff;
+      case SEG_FS: return this.fs & 0xffff;
+      default: return this.gs & 0xffff;
+    }
   }
   _setSegValue(id, v) {
-    const n = ["es", "cs", "ss", "ds", "fs", "gs"][id];
-    this[n] = v & 0xffff;
+    const selector = v & 0xffff;
+    switch (id) {
+      case SEG_ES: this.es = selector; return;
+      case SEG_CS: this.cs = selector; return;
+      case SEG_SS: this.ss = selector; return;
+      case SEG_DS: this.ds = selector; return;
+      case SEG_FS: this.fs = selector; return;
+      default: this.gs = selector;
+    }
   }
   _virtualSegmentCache(id, selector) {
     return {
@@ -1829,6 +1871,7 @@ export class ExperimentalI80386 {
   _translateStrict386(linear, options) {
     if (this.cr4 !== 0)
       throw new UnsupportedI80386("CR4/PSE state is outside strict 80386");
+    if (!(this.cr0 & 0x80000000)) return linear >>> 0;
     return ExperimentalI80386.prototype._translate.call(this, linear, options);
   }
   _translate(linear, options) {
@@ -1907,12 +1950,14 @@ export class ExperimentalI80386 {
     return ((pte & 0xfffff000) | (linear & 0xfff)) >>> 0;
   }
   _readLinear(a, size, options) {
+    if (size === 1) return this.read(this._translate(a >>> 0, options)) & 255;
     // A scalar wholly inside one page has one translation and identical
     // physical byte order. The bus read32 fast path only coalesces RAM;
     // devices fall back to ordered byte reads in the bus implementation.
     if ((size === 2 || size === 4) && ((a & 0xfff) + size <= 0x1000)) {
       const physical = this._translate(a >>> 0, options);
       if (size === 2) {
+        if (this._readWord !== null) return this._readWord(physical);
         const low = this.read(physical) & 255;
         const high = this.read((physical + 1) >>> 0) & 255;
         return low | (high << 8);
@@ -1931,12 +1976,30 @@ export class ExperimentalI80386 {
     return value >>> 0;
   }
   _writeLinear(a, size, v, options) {
-    const access = { ...options, write: true };
+    const access = options ? { ...options, write: true } : WRITE_ACCESS;
+    if (size === 1) {
+      const physical = this._translate(a >>> 0, access);
+      this.write(physical, v & 255);
+      return;
+    }
     // Address translation cannot change between bytes until the first bus
     // write. Preserve the bytewise bus writes, but avoid repeated page walks
     // and a temporary array when the entire value stays in one page.
     if ((size === 2 || size === 4) && ((a & 0xfff) + size <= 0x1000)) {
       const physical = this._translate(a >>> 0, access);
+      if (size === 2) {
+        if (this._writeWord !== null) {
+          this._writeWord(physical >>> 0, v & 0xffff);
+          return;
+        }
+        this.write(physical >>> 0, v & 255);
+        this.write((physical + 1) >>> 0, (v >>> 8) & 255);
+        return;
+      }
+      if (this._write32 !== null) {
+        this._write32(physical >>> 0, v >>> 0);
+        return;
+      }
       for (let i = 0; i < size; i++)
         this.write((physical + i) >>> 0, (v >>> (8 * i)) & 255);
       return;
@@ -1946,6 +2009,17 @@ export class ExperimentalI80386 {
       physical[i] = this._translate((a + i) >>> 0, access);
     for (let i = 0; i < size; i++)
       this.write(physical[i], (v >>> (8 * i)) & 255);
+  }
+  /** Write a value whose bytes are already translated. */
+  _writeTranslated(physical, size, v, first = 0) {
+    const start = physical[first];
+    if (this._write32 !== null && physical[first + size - 1] === start + size - 1) {
+      if (size === 4) return this._write32(start, v >>> 0);
+      if (size === 2 && this._writeWord !== null)
+        return this._writeWord(start, v & 0xffff);
+    }
+    for (let i = 0; i < size; i++)
+      this.write(physical[first + i], (v >>> (8 * i)) & 255);
   }
   _read(seg, off, width) {
     const cache = this.segmentCaches[seg];
@@ -1960,6 +2034,11 @@ export class ExperimentalI80386 {
     this._writeLinear(this._linear(seg, off, width >>> 3), width >>> 3, v);
   }
   _fetch8() {
+    const staged = this._stagedInstruction;
+    if (staged !== null && this._instructionBytes < staged.count) {
+      this.eip += 1;
+      return staged.bytes[this._instructionBytes++];
+    }
     if ((this._instructionBytes ?? 0) >= 15)
       throw new I80386Fault(13, 0, "instruction exceeds 15-byte limit");
     const a = this._linear(SEG_CS, this.eip, 1),
@@ -1969,6 +2048,15 @@ export class ExperimentalI80386 {
     return v;
   }
   _fetchN(size) {
+    const staged = this._stagedInstruction;
+    if (staged !== null && size !== 1 && this._instructionBytes + size <= staged.count) {
+      const bytes = staged.bytes, first = this._instructionBytes;
+      this._instructionBytes = first + size;
+      this.eip += size;
+      const low = bytes[first] | (bytes[first + 1] << 8);
+      return size === 2 ? low
+        : (low | (bytes[first + 2] << 16) | (bytes[first + 3] << 24)) >>> 0;
+    }
     // Keep the bytewise path for instruction-length, segment, and page
     // boundaries so a later fault sees the same partially consumed EIP.
     const cache = this.segmentCaches[SEG_CS];
@@ -2023,12 +2111,18 @@ export class ExperimentalI80386 {
     if (offset + 7 > table.limit)
       throw new I80386Fault(13, errorCode, "selector outside descriptor table");
     const address = (table.base + offset) >>> 0;
-    return {
-      address,
-      bytes: Array.from({ length: 8 }, (_, index) =>
+    return { address, bytes: this._readDescriptor(address) };
+  }
+  _readDescriptor(address) {
+    if (this._write32 === null)
+      return Array.from({ length: 8 }, (_, index) =>
         this._readLinear((address + index) >>> 0, 1, { supervisor: true }),
-      ),
-    };
+      );
+    const low = this._readLinear(address, 4, { supervisor: true }),
+      high = this._readLinear((address + 4) >>> 0, 4, { supervisor: true });
+    return Array.from({ length: 8 }, (_, index) =>
+      ((index < 4 ? low : high) >>> (8 * (index & 3))) & 255,
+    );
   }
   _descriptor(selector) {
     if (!(selector & 0xfffc))
@@ -2308,17 +2402,16 @@ export class ExperimentalI80386 {
         off = this._fetchN(2);
         seg = SEG_DS;
       } else {
-        const bases = [
-          [this.bx + this.si, SEG_DS],
-          [this.bx + this.di, SEG_DS],
-          [this.bp + this.si, SEG_SS],
-          [this.bp + this.di, SEG_SS],
-          [this.si, SEG_DS],
-          [this.di, SEG_DS],
-          [this.bp, SEG_SS],
-          [this.bx, SEG_DS],
-        ];
-        [off, seg] = bases[rm];
+        switch (rm) {
+          case 0: off = this.bx + this.si; break;
+          case 1: off = this.bx + this.di; break;
+          case 2: off = this.bp + this.si; seg = SEG_SS; break;
+          case 3: off = this.bp + this.di; seg = SEG_SS; break;
+          case 4: off = this.si; break;
+          case 5: off = this.di; break;
+          case 6: off = this.bp; seg = SEG_SS; break;
+          default: off = this.bx;
+        }
       }
       if (mod === 1) off += (this._fetch8() << 24) >> 24;
       if (mod === 2) off += this._fetchN(2);
@@ -2354,7 +2447,7 @@ export class ExperimentalI80386 {
     const bytes = width >>> 3,
       linear = this._linear(ea.seg, ea.off, bytes);
     for (let i = 0; i < bytes; i++)
-      this._translate((linear + i) >>> 0, { write: true });
+      this._translate((linear + i) >>> 0, WRITE_ACCESS);
   }
   _setLogic(v, width) {
     const mask = maskFor(width),
@@ -2602,8 +2695,7 @@ export class ExperimentalI80386 {
       this._translate((linear + index) >>> 0, { write: true }),
     );
     const selector = this._segValue(segment);
-    this.write(physical[0], selector & 255);
-    this.write(physical[1], selector >>> 8);
+    this._writeTranslated(physical, 2, selector);
     if (stack32) this.esp = next;
     else this.sp = next;
   }
@@ -2623,29 +2715,19 @@ export class ExperimentalI80386 {
   }
   _condition(code) {
     const f = this.eflags;
-    const z = !!(f & ZF),
-      s = !!(f & SF),
-      o = !!(f & OF),
-      c = !!(f & CF),
-      p = !!(f & PF);
-    return [
-      o,
-      !o,
-      c,
-      !c,
-      z,
-      !z,
-      c || z,
-      !c && !z,
-      s,
-      !s,
-      p,
-      !p,
-      s !== o,
-      s === o,
-      z || s !== o,
-      !z && s === o,
-    ][code];
+    let met;
+    switch (code >>> 1) {
+      case 0: met = (f & OF) !== 0; break;
+      case 1: met = (f & CF) !== 0; break;
+      case 2: met = (f & ZF) !== 0; break;
+      case 3: met = (f & (CF | ZF)) !== 0; break;
+      case 4: met = (f & SF) !== 0; break;
+      case 5: met = (f & PF) !== 0; break;
+      case 6: met = !(f & SF) !== !(f & OF); break;
+      default: met = (f & ZF) !== 0 || !(f & SF) !== !(f & OF);
+    }
+    // Odd condition codes are the complement of the even code before them.
+    return code & 1 ? !met : met;
   }
 
   _checkIo(port, width) {
@@ -3103,7 +3185,8 @@ export class ExperimentalI80386 {
     const imageEnd = incoming.format === 16 ? 0x2b : 0x67;
     if (incoming.limit < imageEnd)
       throw new I80386Fault(10, incoming.selector & 0xfffc, "incoming TSS limit");
-    if ((this.cr0 & 0x80000000) && (incoming.base & 0xfff) + imageEnd >= 0x1000)
+    // The strict profile reads the whole image, page by page, before any commit.
+    if (!this._strict386 && (this.cr0 & 0x80000000) && (incoming.base & 0xfff) + imageEnd >= 0x1000)
       throw new UnsupportedI80386(
         "page-straddling incoming TSS images are outside the bounded task profile",
       );
@@ -3581,8 +3664,7 @@ export class ExperimentalI80386 {
         this._translate((linear + index) >>> 0, { write: true }),
       );
       const value = this.inPort(port, ioWidth) >>> 0;
-      for (let index = 0; index < bytes; index++)
-        this.write(physical[index], (value >>> (index * 8)) & 0xff);
+      this._writeTranslated(physical, bytes, value);
       const delta = this.eflags & DF ? -bytes : bytes;
       if (address32) this.edi = (this.edi + delta) >>> 0;
       else this.di = (this.di + delta) & 0xffff;
@@ -3754,20 +3836,30 @@ export class ExperimentalI80386 {
       next = stack32
         ? (old - bytes * values.length) >>> 0
         : (old - bytes * values.length) & 0xffff;
+    const physical = new Array(bytes * values.length);
+    if (this._strict386 && !stack32 && next + physical.length > 0x10000) {
+      // SP wraps between pushes; only a single value may not cross the limit.
+      for (let i = 0; i < physical.length; i += bytes) {
+        const slot = this._linear(SEG_SS, (next + i) & 0xffff, bytes);
+        for (let byte = 0; byte < bytes; byte++)
+          physical[i + byte] = this._translate((slot + byte) >>> 0, WRITE_ACCESS);
+      }
+      return { bytes, stack32, next, physical, values };
+    }
     const address = this._linear(SEG_SS, next, bytes * values.length);
-    const physical = Array.from({ length: bytes * values.length }, (_, i) =>
-      this._translate((address + i) >>> 0, { write: true }),
-    );
+    for (let i = 0; i < physical.length; i++)
+      physical[i] = this._translate((address + i) >>> 0, WRITE_ACCESS);
     return { bytes, stack32, next, physical, values };
   }
 
+  _writeFrameValues({ physical, bytes, values }) {
+    if (this._writeFrame !== null && this._writeFrame(physical, bytes, values)) return;
+    for (let i = 0; i < values.length; i++)
+      this._writeTranslated(physical, bytes, values[i], i * bytes);
+  }
+
   _commitStackFrame(frame) {
-    for (let i = 0; i < frame.values.length; i++)
-      for (let byte = 0; byte < frame.bytes; byte++)
-        this.write(
-          frame.physical[i * frame.bytes + byte],
-          (frame.values[i] >>> (8 * byte)) & 255,
-        );
+    this._writeFrameValues(frame);
     if (frame.stack32) this.esp = frame.next;
     else this.sp = frame.next;
   }
@@ -3787,9 +3879,7 @@ export class ExperimentalI80386 {
         "handler selector outside descriptor table",
       );
     const a = (table.base + off) >>> 0;
-    const b = Array.from({ length: 8 }, (_, i) =>
-      this._readLinear((a + i) >>> 0, 1, { supervisor: true }),
-    );
+    const b = this._readDescriptor(a);
     const access = b[5],
       flags = b[6];
     if (!(access & 0x10) || !(access & 8))
@@ -3968,12 +4058,7 @@ export class ExperimentalI80386 {
   }
 
   _commitInnerInterruptStack(frame) {
-    for (let index = 0; index < frame.values.length; index++)
-      for (let byte = 0; byte < frame.bytes; byte++)
-        this.write(
-          frame.physical[index * frame.bytes + byte],
-          (frame.values[index] >>> (8 * byte)) & 0xff,
-        );
+    this._writeFrameValues(frame);
     this.ss = frame.ss;
     this.segmentCaches[SEG_SS] = frame.descriptor;
     this.esp = frame.esp;
@@ -3984,8 +4069,15 @@ export class ExperimentalI80386 {
     if (entry + 3 > this.idtr.limit)
       throw new I80386Fault(13, 0, "real-mode interrupt outside IDT");
     const address = (this.idtr.base + entry) >>> 0;
-    const ip = this._readLinear(address, 2, { supervisor: true }),
+    let ip, cs;
+    if (this._write32 !== null) {
+      const vectorEntry = this._readLinear(address, 4, { supervisor: true });
+      ip = vectorEntry & 0xffff;
+      cs = vectorEntry >>> 16;
+    } else {
+      ip = this._readLinear(address, 2, { supervisor: true });
       cs = this._readLinear(address + 2, 2, { supervisor: true });
+    }
     this._stackFrame(16, [returnEip & 0xffff, this.cs, this.eflags]);
     this.eflags &= ~(IF | TF);
     this._loadSeg(SEG_CS, cs);
@@ -4007,9 +4099,7 @@ export class ExperimentalI80386 {
     if (entry + 7 > this.idtr.limit)
       throw new I80386Fault(13, idtCode, "interrupt outside IDT");
     const a = (this.idtr.base + entry) >>> 0;
-    const b = Array.from({ length: 8 }, (_, i) =>
-      this._readLinear((a + i) >>> 0, 1, { supervisor: true }),
-    );
+    const b = this._readDescriptor(a);
     const access = b[5],
       type = access & 31,
       dpl = (access >>> 5) & 3;
@@ -5032,7 +5122,7 @@ export class ExperimentalI80386 {
 
   #stepUnobserved() {
     if (this.halted || this.shutdown) return 0;
-    const state = this._snapshotInstruction(), restartEip = this.eip >>> 0;
+    const state = this._instructionStart = this._snapshotInstruction(), restartEip = this.eip >>> 0;
     const trace = !!(this.eflags & TF), debugInhibited = this._debugShadow > 0;
     this._suppressTrace = false;
     this._preserveRf = false;
@@ -5111,38 +5201,40 @@ export class ExperimentalI80386 {
       repeat = null,
       lock = false,
       op;
-    do {
+    for (;;) {
       op = this._fetch8();
-      if (op === 0x66) operand32 = !default32;
-      else if (op === 0x67) address32 = !default32;
-      else if (op === 0x26) override = SEG_ES;
-      else if (op === 0x2e) override = SEG_CS;
-      else if (op === 0x36) override = SEG_SS;
-      else if (op === 0x3e) override = SEG_DS;
-      else if (op === 0x64) override = SEG_FS;
-      else if (op === 0x65) override = SEG_GS;
-      else if (op === 0xf2 || op === 0xf3) repeat = op;
-      else if (op === 0xf0) {
-        this._checkVmIopl("LOCK");
-        lock = true;
+      switch (op) {
+        case 0x66: operand32 = !default32; continue;
+        case 0x67: address32 = !default32; continue;
+        case 0x26: override = SEG_ES; continue;
+        case 0x2e: override = SEG_CS; continue;
+        case 0x36: override = SEG_SS; continue;
+        case 0x3e: override = SEG_DS; continue;
+        case 0x64: override = SEG_FS; continue;
+        case 0x65: override = SEG_GS; continue;
+        case 0xf2: case 0xf3: repeat = op; continue;
+        case 0xf0:
+          this._checkVmIopl("LOCK");
+          lock = true;
+          continue;
       }
-      else break;
-    } while (true);
+      break;
+    }
     // LOCK (F0) on a single-core executor adds no architectural effect to the
     // read-modify-write instruction it prefixes, but the prefix is only legal
     // there: on any other opcode, and on a register destination, the 386
     // raises #UD before executing anything (SingleStepTests/80386 v1).
     if (lock) this._checkLock(op);
     const width = operand32 ? 32 : 16;
-    const stringOpcode = op >= 0xa4 && op <= 0xaf && op !== 0xa8 && op !== 0xa9;
-    const repeatIoOpcode = op >= 0x6c && op <= 0x6f;
     if (
       repeat !== null &&
-      !stringOpcode &&
-      !repeatIoOpcode
+      !(op >= 0xa4 && op <= 0xaf && op !== 0xa8 && op !== 0xa9) &&
+      !(op >= 0x6c && op <= 0x6f)
     )
       throw new I80386Fault(6, null, "REP prefix on non-string instruction");
-    if (op < 0x40 && (op & 7) >= 4 && (op & 7) <= 5) {
+    switch (op) {
+    case 0x04: case 0x05: case 0x0c: case 0x0d: case 0x14: case 0x15: case 0x1c: case 0x1d:
+    case 0x24: case 0x25: case 0x2c: case 0x2d: case 0x34: case 0x35: case 0x3c: case 0x3d: {
       const byte = !(op & 1),
         operation = op & 0x38,
         operandWidth = byte ? 8 : width,
@@ -5153,10 +5245,15 @@ export class ExperimentalI80386 {
         if (byte) this.al = result;
         else this._setReg(0, operandWidth, result);
       }
-    } else if (repeatIoOpcode) {
+      break;
+    }
+    case 0x6c: case 0x6d: case 0x6e: case 0x6f: {
       if (repeat === null) this._stringIo(op, width, address32, override);
       else this._repeatIo(op, width, address32, override, instructionStart);
-    } else if (stringOpcode) {
+      break;
+    }
+    case 0xa4: case 0xa5: case 0xa6: case 0xa7: case 0xaa: case 0xab: case 0xac: case 0xad:
+    case 0xae: case 0xaf: {
       if (repeat === null) this._string(op, width, address32, override);
       else
         this._repeatString(
@@ -5167,15 +5264,21 @@ export class ExperimentalI80386 {
           repeat,
           instructionStart,
         );
-    } else if (op === 0xa8 || op === 0xa9) {
+      break;
+    }
+    case 0xa8: case 0xa9: {
       const testWidth = op === 0xa8 ? 8 : width;
       const left = testWidth === 8 ? this.al : this._reg(0, testWidth);
       this._setLogic(left & this._fetchN(testWidth >>> 3), testWidth);
-    } else if (op === 0xd7) {
+      break;
+    }
+    case 0xd7: {
       const base = address32 ? this.ebx >>> 0 : this.bx;
       const offset = address32 ? (base + this.al) >>> 0 : (base + this.al) & 0xffff;
       this.al = this._read(override ?? SEG_DS, offset, 8);
-    } else if (op >= 0xa0 && op <= 0xa3) {
+      break;
+    }
+    case 0xa0: case 0xa1: case 0xa2: case 0xa3: {
       const moveWidth = op & 1 ? width : 8;
       const offset = this._fetchN(address32 ? 4 : 2);
       const segment = override ?? SEG_DS;
@@ -5187,24 +5290,44 @@ export class ExperimentalI80386 {
         if (moveWidth === 8) this.al = value;
         else this._setReg(0, moveWidth, value);
       }
-    } else if (op >= 0xb0 && op <= 0xb7)
+      break;
+    }
+    case 0xb0: case 0xb1: case 0xb2: case 0xb3: case 0xb4: case 0xb5: case 0xb6: case 0xb7: {
       this._setReg8(op - 0xb0, this._fetch8());
-    else if (op >= 0xb8 && op <= 0xbf)
+      break;
+    }
+    case 0xb8: case 0xb9: case 0xba: case 0xbb: case 0xbc: case 0xbd: case 0xbe: case 0xbf: {
       this._setReg(op - 0xb8, width, this._fetchN(width >>> 3));
-    else if (op >= 0x50 && op <= 0x57)
+      break;
+    }
+    case 0x50: case 0x51: case 0x52: case 0x53: case 0x54: case 0x55: case 0x56: case 0x57: {
       this._push(this._reg(op - 0x50, width), width);
-    else if (op >= 0x58 && op <= 0x5f)
+      break;
+    }
+    case 0x58: case 0x59: case 0x5a: case 0x5b: case 0x5c: case 0x5d: case 0x5e: case 0x5f: {
       this._setReg(op - 0x58, width, this._pop(width));
-    else if ([0x06, 0x0e, 0x16, 0x1e].includes(op))
+      break;
+    }
+    case 0x06: case 0x0e: case 0x16: case 0x1e: {
       this._pushSegment([SEG_ES, SEG_CS, SEG_SS, SEG_DS][op >>> 3], width);
-    else if ([0x07, 0x17, 0x1f].includes(op))
+      break;
+    }
+    case 0x07: case 0x17: case 0x1f: {
       this._popSegment(
         op === 0x07 ? SEG_ES : op === 0x17 ? SEG_SS : SEG_DS,
         width,
       );
-    else if (op === 0x60) this._pusha(width);
-    else if (op === 0x61) this._popa(width);
-    else if (op === 0x62) {
+      break;
+    }
+    case 0x60: {
+      this._pusha(width);
+      break;
+    }
+    case 0x61: {
+      this._popa(width);
+      break;
+    }
+    case 0x62: {
       const ea = this._decodeEA(address32, override);
       if (ea.isReg)
         throw new I80386Fault(6, null, "BOUND requires a memory operand");
@@ -5225,7 +5348,9 @@ export class ExperimentalI80386 {
       const value = signed(this._reg(ea.reg, width));
       if (value < lower || value > upper)
         throw new I80386Fault(5, null, "BOUND range exceeded");
-    } else if (op === 0x63) {
+      break;
+    }
+    case 0x63: {
       if (!this.protectedMode || this.virtual8086)
         throw new I80386Fault(6, null, "ARPL is undefined outside protected mode");
       const ea = this._decodeEA(address32, override);
@@ -5238,7 +5363,9 @@ export class ExperimentalI80386 {
       } else {
         this.eflags &= ~ZF;
       }
-    } else if (op === 0x69 || op === 0x6b) {
+      break;
+    }
+    case 0x69: case 0x6b: {
       const ea = this._decodeEA(address32, override);
       const source = BigInt.asIntN(width, BigInt(this._operandRead(ea, width)));
       const rawImmediate = op === 0x69
@@ -5249,21 +5376,31 @@ export class ExperimentalI80386 {
       this._setReg(ea.reg, width, Number(BigInt.asUintN(width, product)));
       this.eflags &= ~(CF | OF);
       if (product !== BigInt.asIntN(width, product)) this.eflags |= CF | OF;
-    } else if (op >= 0x90 && op <= 0x97) {
+      break;
+    }
+    case 0x90: case 0x91: case 0x92: case 0x93: case 0x94: case 0x95: case 0x96: case 0x97: {
       const register = op - 0x90;
       const accumulator = this._reg(0, width);
       this._setReg(0, width, this._reg(register, width));
       this._setReg(register, width, accumulator);
-    } else if (op === 0x98) {
+      break;
+    }
+    case 0x98: {
       if (width === 32) this.eax = ((this.ax << 16) >> 16) >>> 0;
       else this.ax = (this.al << 24) >> 24;
-    } else if (op === 0x99) {
+      break;
+    }
+    case 0x99: {
       if (width === 32) this.edx = this.eax & 0x80000000 ? 0xffffffff : 0;
       else this.dx = this.ax & 0x8000 ? 0xffff : 0;
-    } else if (op === 0x9b) {
+      break;
+    }
+    case 0x9b: {
       if ((this.cr0 & 0x0a) === 0x0a)
         throw new I80386Fault(7, null, "WAIT with MP and TS set");
-    } else if (op >= 0xd8 && op <= 0xdf) {
+      break;
+    }
+    case 0xd8: case 0xd9: case 0xda: case 0xdb: case 0xdc: case 0xdd: case 0xde: case 0xdf: {
       if (this.cr0 & 0x0c)
         throw new I80386Fault(7, null, "ESC with EM or TS set");
       const operand = this._decodeEA(address32, override);
@@ -5277,24 +5414,32 @@ export class ExperimentalI80386 {
       // address but no coprocessor exists to consume or produce operand data.
       // In particular, store-form ESC instructions leave memory unchanged.
       void operand;
-    } else if (op >= 0x40 && op <= 0x47) {
+      break;
+    }
+    case 0x40: case 0x41: case 0x42: case 0x43: case 0x44: case 0x45: case 0x46: case 0x47: {
       const n = op - 0x40,
         cf = this.eflags & CF;
       this._setReg(n, width, this._add(this._reg(n, width), 1, width));
       this.eflags = (this.eflags & ~CF) | cf;
-    } else if (op >= 0x48 && op <= 0x4f) {
+      break;
+    }
+    case 0x48: case 0x49: case 0x4a: case 0x4b: case 0x4c: case 0x4d: case 0x4e: case 0x4f: {
       const n = op - 0x48,
         cf = this.eflags & CF;
       this._setReg(n, width, this._add(this._reg(n, width), 1, width, true));
       this.eflags = (this.eflags & ~CF) | cf;
-    } else if (op === 0x84 || op === 0x85) {
+      break;
+    }
+    case 0x84: case 0x85: {
       const testWidth = op === 0x84 ? 8 : width;
       const ea = this._decodeEA(address32, override);
       const source = testWidth === 8
         ? this._reg8(ea.reg)
         : this._reg(ea.reg, testWidth);
       this._setLogic(this._operandRead(ea, testWidth) & source, testWidth);
-    } else if (op === 0x86 || op === 0x87) {
+      break;
+    }
+    case 0x86: case 0x87: {
       const exchangeWidth = op === 0x86 ? 8 : width;
       const ea = this._decodeEA(address32, override);
       this._operandPreflightWrite(ea, exchangeWidth);
@@ -5306,7 +5451,9 @@ export class ExperimentalI80386 {
       this._operandWrite(ea, exchangeWidth, register);
       if (exchangeWidth === 8) this._setReg8(ea.reg, memoryOrRegister);
       else this._setReg(ea.reg, exchangeWidth, memoryOrRegister);
-    } else if (op === 0x8f) {
+      break;
+    }
+    case 0x8f: {
       const oldEsp = this.esp >>> 0;
       const ea = this._decodeEA(address32, override);
       if (ea.reg !== 0)
@@ -5314,16 +5461,18 @@ export class ExperimentalI80386 {
       const value = this._pop(width);
       if (ea.usesEsp) ea.off = (ea.off - oldEsp + this.esp) >>> 0;
       this._operandWrite(ea, width, value);
-    } else if (op === 0x8d) {
+      break;
+    }
+    case 0x8d: {
       const ea = this._decodeEA(address32, override);
       if (ea.isReg)
         throw new I80386Fault(6, null, "LEA requires a memory encoding");
       this._setReg(ea.reg, width, ea.off);
-    } else if (
-      (op < 0x40 && (op & 7) <= 3 && !(op & 1)) ||
-      op === 0x88 ||
-      op === 0x8a
-    ) {
+      break;
+    }
+    case 0x00: case 0x02: case 0x08: case 0x0a: case 0x10: case 0x12: case 0x18: case 0x1a:
+    case 0x20: case 0x22: case 0x28: case 0x2a: case 0x30: case 0x32: case 0x38: case 0x3a:
+    case 0x88: case 0x8a: {
       const ea = this._decodeEA(address32, override),
         toReg = !!(op & 2);
       if (op === 0x88) {
@@ -5345,11 +5494,11 @@ export class ExperimentalI80386 {
         if (toReg) this._setReg8(ea.reg, out);
         else this._operandWrite(ea, 8, out);
       }
-    } else if (
-      (op < 0x40 && (op & 7) <= 3 && op & 1) ||
-      op === 0x89 ||
-      op === 0x8b
-    ) {
+      break;
+    }
+    case 0x01: case 0x03: case 0x09: case 0x0b: case 0x11: case 0x13: case 0x19: case 0x1b:
+    case 0x21: case 0x23: case 0x29: case 0x2b: case 0x31: case 0x33: case 0x39: case 0x3b:
+    case 0x89: case 0x8b: {
       const ea = this._decodeEA(address32, override),
         toReg = !!(op & 2);
       if (op === 0x89) {
@@ -5373,29 +5522,41 @@ export class ExperimentalI80386 {
         if (toReg) this._setReg(ea.reg, width, out);
         else this._operandWrite(ea, width, out);
       }
-    } else if (op === 0xc4 || op === 0xc5) {
+      break;
+    }
+    case 0xc4: case 0xc5: {
       this._farPointerLoad(
         op === 0xc4 ? SEG_ES : SEG_DS,
         width,
         address32,
         override,
       );
-    } else if (op === 0xc6) {
+      break;
+    }
+    case 0xc6: {
       const ea = this._decodeEA(address32, override);
       if (ea.reg !== 0) throw new I80386Fault(6, null, "invalid C6 extension");
       this._operandWrite(ea, 8, this._fetch8());
-    } else if (op === 0xc7) {
+      break;
+    }
+    case 0xc7: {
       const ea = this._decodeEA(address32, override);
       if (ea.reg !== 0) throw new I80386Fault(6, null, "invalid C7 extension");
       this._operandWrite(ea, width, this._fetchN(width >>> 3));
-    } else if (op === 0xfe || op === 0xff) {
+      break;
+    }
+    case 0xfe: case 0xff: {
       if ((this.#owned0501ExcursionActive || this.#owned0501PostPfActive) &&
           this.#owned0501DiagnosticSession()?.profile === OWNED_0501_MODE_PROFILE)
         this.#group5(op, width, address32, override, true);
       else this._group5(op, width, address32, override);
-    } else if (op === 0xf6 || op === 0xf7) {
+      break;
+    }
+    case 0xf6: case 0xf7: {
       this._group3(op, width, address32, override);
-    } else if (op === 0x80 || op === 0x81 || op === 0x82 || op === 0x83) {
+      break;
+    }
+    case 0x80: case 0x81: case 0x82: case 0x83: {
       // Compatibility alias observed in the pinned PC DOS boot code and the
       // pinned PCjs reference; Intel's original opcode table reserves 82h.
       const groupWidth = op === 0x80 || op === 0x82 ? 8 : width;
@@ -5421,7 +5582,9 @@ export class ExperimentalI80386 {
         out = null;
       } else throw new UnsupportedI80386("group-1 extension");
       if (out !== null) this._operandWrite(ea, groupWidth, out);
-    } else if ([0xc0, 0xc1, 0xd0, 0xd1, 0xd2, 0xd3].includes(op)) {
+      break;
+    }
+    case 0xc0: case 0xc1: case 0xd0: case 0xd1: case 0xd2: case 0xd3: {
       const byte = (op & 1) === 0;
       const shiftWidth = byte ? 8 : width;
       const ea = this._decodeEA(address32, override);
@@ -5434,9 +5597,17 @@ export class ExperimentalI80386 {
           shiftWidth,
           this._shift(original, shiftWidth, ea.reg, count),
         );
-    } else if (op === 0x68) this._push(this._fetchN(width >>> 3), width);
-    else if (op === 0x6a) this._push((this._fetch8() << 24) >> 24, width);
-    else if (op === 0xe8) {
+      break;
+    }
+    case 0x68: {
+      this._push(this._fetchN(width >>> 3), width);
+      break;
+    }
+    case 0x6a: {
+      this._push((this._fetch8() << 24) >> 24, width);
+      break;
+    }
+    case 0xe8: {
       const d = this._fetchN(width >>> 3),
         next = this.eip,
         target =
@@ -5446,7 +5617,9 @@ export class ExperimentalI80386 {
       this._linear(SEG_CS, target, 1);
       this._push(next, width);
       this.eip = target;
-    } else if (op === 0xe9) {
+      break;
+    }
+    case 0xe9: {
       const d = this._fetchN(width >>> 3),
         target =
           width === 32
@@ -5454,7 +5627,9 @@ export class ExperimentalI80386 {
             : (this.eip + ((d << 16) >> 16)) & 0xffff;
       this._linear(SEG_CS, target, 1);
       this.eip = target;
-    } else if (op >= 0xe0 && op <= 0xe3) {
+      break;
+    }
+    case 0xe0: case 0xe1: case 0xe2: case 0xe3: {
       const displacement = (this._fetch8() << 24) >> 24;
       let taken;
       if (op === 0xe3) taken = (address32 ? this.ecx : this.cx) === 0;
@@ -5475,12 +5650,17 @@ export class ExperimentalI80386 {
         this._linear(SEG_CS, target, 1);
         this.eip = target;
       }
-    } else if (op === 0xeb) {
+      break;
+    }
+    case 0xeb: {
       const d = (this._fetch8() << 24) >> 24,
         target = width === 32 ? (this.eip + d) >>> 0 : (this.eip + d) & 0xffff;
       this._linear(SEG_CS, target, 1);
       this.eip = target;
-    } else if (op >= 0x70 && op <= 0x7f) {
+      break;
+    }
+    case 0x70: case 0x71: case 0x72: case 0x73: case 0x74: case 0x75: case 0x76: case 0x77:
+    case 0x78: case 0x79: case 0x7a: case 0x7b: case 0x7c: case 0x7d: case 0x7e: case 0x7f: {
       const d = (this._fetch8() << 24) >> 24;
       if (this._condition(op & 15)) {
         const target =
@@ -5488,13 +5668,21 @@ export class ExperimentalI80386 {
         this._linear(SEG_CS, target, 1);
         this.eip = target;
       }
-    } else if (op === 0xca || op === 0xcb) {
+      break;
+    }
+    case 0xca: case 0xcb: {
       this._farRealReturn(width, op === 0xca ? this._fetchN(2) : 0);
-    } else if (op === 0xc8) {
+      break;
+    }
+    case 0xc8: {
       this._enter(width, this._fetchN(2), this._fetch8());
-    } else if (op === 0xc9) {
+      break;
+    }
+    case 0xc9: {
       this._leave(width);
-    } else if (op === 0xc2 || op === 0xc3) {
+      break;
+    }
+    case 0xc2: case 0xc3: {
       const discard = op === 0xc2 ? this._fetchN(2) : 0;
       const stack32 = !!this.segmentCaches[SEG_SS].default32,
         off = stack32 ? this.esp : this.sp,
@@ -5504,11 +5692,17 @@ export class ExperimentalI80386 {
       if (stack32) this.esp = (this.esp + adjustment) >>> 0;
       else this.sp = (this.sp + adjustment) & 0xffff;
       this.eip = target;
-    } else if (op === 0x27 || op === 0x2f) {
+      break;
+    }
+    case 0x27: case 0x2f: {
       this._decimalAdjust(op === 0x2f);
-    } else if (op === 0x37 || op === 0x3f) {
+      break;
+    }
+    case 0x37: case 0x3f: {
       this._asciiAdjust(op === 0x3f);
-    } else if (op === 0xd4 || op === 0xd5) {
+      break;
+    }
+    case 0xd4: case 0xd5: {
       const base = this._fetch8();
       if (op === 0xd4) {
         if (base === 0) {
@@ -5532,24 +5726,36 @@ export class ExperimentalI80386 {
       if (this.al === 0) this.eflags |= ZF;
       if (this.al & 0x80) this.eflags |= SF;
       if (parity8(this.al)) this.eflags |= PF;
-    } else if (op === 0x9e)
+      break;
+    }
+    case 0x9e: {
       this.eflags = (this.eflags & ~0xd5) | (this.ah & 0xd5) | 2;
-    else if (op === 0x9f) this.ah = (this.eflags | 2) & 0xff;
-    else if (op === 0x9c) {
+      break;
+    }
+    case 0x9f: {
+      this.ah = (this.eflags | 2) & 0xff;
+      break;
+    }
+    case 0x9c: {
       this._checkVmIopl("PUSHF");
       this._push((this.eflags & 0x7fd5) | 2, width);
-    } else if (op === 0x9d) {
+      break;
+    }
+    case 0x9d: {
       this._checkVmIopl("POPF");
       this._popFlags(width);
+      break;
     }
-    else if ([0xe4, 0xe5, 0xec, 0xed].includes(op)) {
+    case 0xe4: case 0xe5: case 0xec: case 0xed: {
       const port = op < 0xec ? this._fetch8() : this.dx,
         ioWidth = op === 0xe4 || op === 0xec ? 8 : width;
       this._checkIo(port, ioWidth);
       const value = this.inPort(port, ioWidth) >>> 0;
       if (ioWidth === 8) this._setReg8(0, value);
       else this._setReg(0, ioWidth, value);
-    } else if ([0xe6, 0xe7, 0xee, 0xef].includes(op)) {
+      break;
+    }
+    case 0xe6: case 0xe7: case 0xee: case 0xef: {
       const port = op < 0xee ? this._fetch8() : this.dx,
         ioWidth = op === 0xe6 || op === 0xee ? 8 : width;
       this._checkIo(port, ioWidth);
@@ -5558,10 +5764,14 @@ export class ExperimentalI80386 {
         ioWidth === 8 ? this._reg8(0) : this._reg(0, ioWidth),
         ioWidth,
       );
-    } else if (op === 0xcc) {
+      break;
+    }
+    case 0xcc: {
       this._suppressTrace = true;
       this._deliver(3, this.eip, null, { software: true });
-    } else if (op === 0xcd) {
+      break;
+    }
+    case 0xcd: {
       const vector = this._fetch8();
       const owned0501 = this.#owned0501JournalActive
         ? owned0501Sessions.get(this) : null;
@@ -5592,12 +5802,16 @@ export class ExperimentalI80386 {
       this._checkVmIopl("INT");
       this._suppressTrace = true;
       this._deliver(vector, this.eip, null, { software: true });
-    } else if (op === 0xce) {
+      break;
+    }
+    case 0xce: {
       if (this.eflags & OF) {
         this._suppressTrace = true;
         this._deliver(4, this.eip, null, { software: true });
       }
-    } else if (op === 0xcf) {
+      break;
+    }
+    case 0xcf: {
       const owned0501 = this.#owned0501JournalActive
         ? owned0501Sessions.get(this) : null;
       if (owned0501?.phase === "open" &&
@@ -5618,26 +5832,48 @@ export class ExperimentalI80386 {
         else owned0501PostPfEvent(postPf, "decoded-iret-intent", { instructionStart, width });
       }
       this._iret(width);
+      break;
     }
-    else if (op === 0xfa) {
+    case 0xfa: {
       if (this.protectedMode && this.currentPrivilegeLevel > ((this.eflags >>> 12) & 3))
         throw new I80386Fault(13, 0, "CLI requires CPL <= IOPL");
       this.eflags &= ~IF;
-    } else if (op === 0xfb) {
+      break;
+    }
+    case 0xfb: {
       if (this.protectedMode && this.currentPrivilegeLevel > ((this.eflags >>> 12) & 3))
         throw new I80386Fault(13, 0, "STI requires CPL <= IOPL");
       this.eflags |= IF;
       this._interruptShadow = 2;
-    } else if (op === 0xfc) this.eflags &= ~DF;
-    else if (op === 0xfd) this.eflags |= DF;
-    else if (op === 0xf8) this.eflags &= ~CF;
-    else if (op === 0xf9) this.eflags |= CF;
-    else if (op === 0xf5) this.eflags ^= CF;
-    else if (op === 0xf4) {
+      break;
+    }
+    case 0xfc: {
+      this.eflags &= ~DF;
+      break;
+    }
+    case 0xfd: {
+      this.eflags |= DF;
+      break;
+    }
+    case 0xf8: {
+      this.eflags &= ~CF;
+      break;
+    }
+    case 0xf9: {
+      this.eflags |= CF;
+      break;
+    }
+    case 0xf5: {
+      this.eflags ^= CF;
+      break;
+    }
+    case 0xf4: {
       if (this.protectedMode && this.currentPrivilegeLevel !== 0)
         throw new I80386Fault(13, 0, "HLT requires CPL 0");
       this.halted = true;
-    } else if (op === 0x8c || op === 0x8e) {
+      break;
+    }
+    case 0x8c: case 0x8e: {
       const ea = this._decodeEA(address32, override),
         ids = [SEG_ES, SEG_CS, SEG_SS, SEG_DS, SEG_FS, SEG_GS];
       if (ea.reg > 5 || (op === 0x8e && ea.reg === 1))
@@ -5656,13 +5892,17 @@ export class ExperimentalI80386 {
           this._debugShadow = 1;
         }
       }
-    } else if (op === 0x9a) {
+      break;
+    }
+    case 0x9a: {
       const target = this._fetchN(width >>> 3);
       const selector = this._fetchN(2);
       if (this.protectedMode && !this.virtual8086)
         this._protectedFarTransfer(selector, target, width, true);
       else this._farRealTransfer(selector, target, width, true);
-    } else if (op === 0xea) {
+      break;
+    }
+    case 0xea: {
       const raw = this._fetchN(width >>> 3),
         off = width === 32 ? raw : raw & 0xffff,
         sel = this._fetchN(2);
@@ -5674,14 +5914,25 @@ export class ExperimentalI80386 {
         else this._protectedFarTransfer(sel, off, width, false);
       } else {
         if (off > 0xffff)
-          throw new UnsupportedI80386("real-mode far target exceeds CS limit");
+          throw this._strict386
+            ? new I80386Fault(13, 0, "real far target exceeds CS limit")
+            : new UnsupportedI80386("real-mode far target exceeds CS limit");
         this._loadSeg(SEG_CS, sel);
         this.eip = off;
       }
-    } else if (op === 0x0f) this._step0f(address32, override, width);
-    else if (op === 0xd6) this.al = this.eflags & CF ? 0xff : 0; // SALC (undocumented)
-    else
+      break;
+    }
+    case 0x0f: {
+      this._step0f(address32, override, width);
+      break;
+    }
+    case 0xd6: {
+      this.al = this.eflags & CF ? 0xff : 0; // SALC (undocumented)
+      break;
+    }
+    default:
       throw new UnsupportedI80386(`opcode ${op.toString(16).padStart(2, "0")}`);
+    }
     this.cycles++;
     return 1;
   }
@@ -5923,16 +6174,8 @@ export class ExperimentalI80386 {
           this._translate((linear + index) >>> 0, { write: true }),
         );
         const table = ea.reg === 0 ? this.gdtr : this.idtr;
-        const bytes = [
-          table.limit & 0xff,
-          (table.limit >>> 8) & 0xff,
-          table.base & 0xff,
-          (table.base >>> 8) & 0xff,
-          (table.base >>> 16) & 0xff,
-          (table.base >>> 24) & 0xff,
-        ];
-        for (let index = 0; index < bytes.length; index++)
-          this.write(physical[index], bytes[index]);
+        this._writeTranslated(physical, 2, table.limit);
+        this._writeTranslated(physical, 4, table.base, 2);
         return;
       }
       if (ea.reg === 4) {
@@ -5949,7 +6192,9 @@ export class ExperimentalI80386 {
         return;
       }
       if (ea.isReg || (ea.reg !== 2 && ea.reg !== 3))
-        throw new UnsupportedI80386("0F 01 system extension");
+        throw this._strict386
+          ? new I80386Fault(6, null, "invalid 0F 01 operand")
+          : new UnsupportedI80386("0F 01 system extension");
       if (this.protectedMode && this.currentPrivilegeLevel !== 0)
         throw new I80386Fault(13, 0, "LGDT/LIDT require CPL0");
       const cache = this.segmentCaches[ea.seg];
@@ -6048,6 +6293,9 @@ export class ExperimentalI80386 {
     // prevent the guest from observing the architecturally required #UD.
     if (op === 0xa6 || op === 0xa7 || op === 0xff)
       throw new I80386Fault(6, null, "invalid 80386 two-byte opcode");
+    // The 80386 has the test registers TR6 and TR7 here; the rest is undefined.
+    if (this._strict386 && op !== 0x24 && op !== 0x26)
+      throw new I80386Fault(6, null, "undefined 80386 two-byte opcode");
     throw new UnsupportedI80386(`0f ${op.toString(16).padStart(2, "0")}`);
   }
 }

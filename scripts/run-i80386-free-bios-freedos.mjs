@@ -136,6 +136,8 @@ m.loadRom(bios, 0xff0000);
 m.loadRom(vga, 0xc0000);
 m.chips.fdc1.insert(0, new Uint8Array(floppy),
   {cylinders: 80, heads: 2, sectors: 15, bytesPerSector: 512});
+const startedAt = performance.now();
+const startedCpu = process.cpuUsage();
 m.reset();
 const cpu = m.cpu;
 
@@ -196,8 +198,16 @@ for (let s = 0; s < MAX; s++) {
     } else if (declined && !cmdSent && keyScript.length === 0) {
       const promptRow = scr.findIndex(l =>
         /^[A-Z]:\\?>?\s*$/.test(l.trim()) || /^[A-Z]:\\>/.test(l.trim()));
-      if (promptRow >= 0) { keyScript.push(...encode(RUN_CMD + '\r')); cmdSent = true; }
-      else if (idle) { keyScript.push(...encode('\r')); }
+      if (promptRow >= 0) {
+        const usedCpu = process.cpuUsage(startedCpu);
+        process.stdout.write(`PROMPT ${JSON.stringify({
+          step: s, wallMilliseconds: Math.round(performance.now() - startedAt),
+          hostCpuMilliseconds: Math.round((usedCpu.user + usedCpu.system) / 1000),
+          text: scr[promptRow].trim(),
+        })}\n`);
+        keyScript.push(...encode(RUN_CMD + '\r'));
+        cmdSent = true;
+      } else if (idle) { keyScript.push(...encode('\r')); }
     }
     // Stop only once the `dir c:` output is COMPLETE (the "bytes free" summary
     // line has rendered) and the screen has since settled at a stable prompt.

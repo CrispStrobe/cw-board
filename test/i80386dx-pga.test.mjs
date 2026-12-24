@@ -1,7 +1,8 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {createI80386DXMemoryBoard} from '../src/experimental/i80386dx-memory-board.js';
-import {I80386DXPGA, I80386DX_PGA132, i80386DXPackagePin} from '../src/experimental/i80386dx-pga.js';
+import {createI80386DXMemoryBoard, createI80386DXTimerInterruptROM} from '../src/experimental/i80386dx-memory-board.js';
+import {CompiledDigitalCircuit} from '../src/experimental/compiled-digital-circuit.js';
+import {I80386DXPGA, I80386DX_PGA132, I80386DX_PGA_IDLE_INPUTS, i80386DXPackagePin} from '../src/experimental/i80386dx-pga.js';
 
 test('Intel PGA-132 exposes distinct holes for the 20 VCC, 21 VSS, and eight NC pins', () => {
     const pga = Object.entries(I80386DX_PGA132);
@@ -67,16 +68,20 @@ test('the same ROM and SRAM transfers reach POST through the PGA pins in both ne
     assert.equal(reference.snapshot.postWrites, 1);
 });
 
-test('disconnecting a physical ROM data pin stops the first fetch', () => {
-    const board = createI80386DXMemoryBoard({
-        enabled: true, cpuPackage: 'pga132',
-        editWires: wires => wires.filter(wire =>
-            !(wire.from === 'cpu' && wire.fromTerminal === 'H12' && wire.to === 'rom0'))
-    });
-    board.stepPhase({reset: true});
-    assert.throws(() => board.runPhases(32), /FLOATING: cpu\.h12/);
-    assert.equal(board.snapshot().cpu.retired, 0);
-    assert.equal(board.snapshot().postWrites, 0);
+test('a disconnected physical ROM data pin stops the first fetch on both solvers', () => {
+    for (const netBackend of ['reference', 'compiled']) {
+        for (const [pin, rom] of [['H12', 'rom0'], ['M5', 'rom3']]) {
+            const board = createI80386DXMemoryBoard({
+                enabled: true, cpuPackage: 'pga132', netBackend,
+                editWires: wires => wires.filter(wire =>
+                    !(wire.from === 'cpu' && wire.fromTerminal === pin && wire.to === rom))
+            });
+            board.stepPhase({reset: true});
+            assert.throws(() => board.runPhases(32), new RegExp(`FLOATING: cpu\\.${pin.toLowerCase()}`));
+            assert.equal(board.snapshot().cpu.retired, 0);
+            assert.equal(board.snapshot().postWrites, 0);
+        }
+    }
 });
 
 test('missing supplies and CLK2, wrong power, and a requested HOLD fail at the package boundary', () => {
@@ -126,4 +131,92 @@ test('the topology describes installed wiring without exposing mutable solver st
     assert.equal(board.describeTopology().wires[0].from, 'cpu');
     board.stepPhase({reset: true});
     assert.throws(() => board.runPhases(32), /FLOATING: cpu\.h12/);
+});
+
+for (const [phase, signal, level, error] of [
+    ['beginPhase', 'hold', 1, /UNSUPPORTED_INPUT: hold/],
+    ['endPhase', 'vcc', 0, /PGA_POWER: A1/],
+    ['endPhase', 'clk2', 'Z', /FLOATING: cpu\.f12/]
+]) {
+    test(`compiled: PGA input checks catch a change to ${signal} at ${phase}`, () => {
+        const cpu = new I80386DXPGA({enabled: true});
+        const inputs = {...I80386DX_PGA_IDLE_INPUTS, vcc: 1, vss: 0, clk2: 1, reset: 1, ready_n: 1, bs16_n: 1};
+        const pins = Object.keys(inputs);
+        const wires = Object.entries(I80386DX_PGA132)
+            .filter(([, name]) => Object.hasOwn(inputs, name))
+            .map(([pin, name]) => ({from: 'inputs', fromTerminal: name, to: 'cpu', toTerminal: pin}));
+        const circuit = new CompiledDigitalCircuit({
+            enabled: true, parts: [cpu.part(), {id: 'inputs', pins, outputs: pins}], wires
+        });
+        circuit.drive('inputs', inputs);
+        circuit.settle();
+        const binding = circuit.bind('cpu');
+        let supplyChecks = 0;
+        const read = pin => {
+            if (pin === 'A1') supplyChecks++;
+            return binding.require(pin);
+        };
+        const sampled = new Set();
+        cpu.bindPackageInputs({...binding, require: read}, pin => {
+            const readPin = binding.pinReader(pin);
+            return () => {
+                sampled.add(pin);
+                return readPin();
+            };
+        });
+        cpu.beginPhase(read);
+        cpu.endPhase(read);
+        assert.ok(sampled.has(i80386DXPackagePin('reset')), 'phase reads use the bound physical pins');
+        assert.equal(supplyChecks, 1, 'settled, unchanged package pins are checked once');
+        if (phase === 'endPhase') cpu.beginPhase(read);
+
+        circuit.drive('inputs', {[signal]: level});
+        circuit.settle();
+        assert.throws(() => cpu[phase](read), error);
+        assert.equal(supplyChecks, 2, 'a changed package input triggers validation');
+    });
+}
+
+test('both solvers sample each CPU input through its physical pin after rewiring', () => {
+    const run = (netBackend, editWires, levels = () => ({})) => {
+        const outcome = {receipts: [], error: null};
+        try {
+            const board = createI80386DXMemoryBoard({
+                enabled: true, cpuPackage: 'pga132', netBackend, pic: true, pit: true, interrupts: true,
+                nmi: true, hold: true, rom: createI80386DXTimerInterruptROM(), editWires
+            });
+            board.stepPhase({reset: true});
+            for (let phase = 0; phase < 1600; phase++) {
+                const receipt = board.stepPhase(levels(phase));
+                if (receipt) outcome.receipts.push([phase, receipt]);
+            }
+            outcome.state = board.snapshot();
+        } catch (error) {
+            outcome.error = error.message;
+        }
+        return outcome;
+    };
+    const compare = (...args) => {
+        const compiled = run('compiled', ...args);
+        assert.deepEqual(compiled, run('reference', ...args));
+        return compiled;
+    };
+    const stock = compare(wires => wires);
+    assert.equal(stock.error, null);
+    assert.ok(stock.state.cpu.interruptCount > 0);
+    for (const signal of ['reset', 'ready_n', 'bs16_n', 'hold', 'nmi', 'intr']) {
+        const pin = i80386DXPackagePin(signal);
+        const open = compare(wires => wires.filter(wire => !(wire.to === 'cpu' && wire.toTerminal === pin)));
+        assert.match(open.error, new RegExp(`FLOATING: cpu\\.${pin.toLowerCase()}`), signal);
+    }
+    // Crossing the two switches at the socket exchanges their effects.
+    const [hold, nmi] = ['hold', 'nmi'].map(i80386DXPackagePin);
+    const crossed = wires => wires.map(wire => wire.to !== 'cpu' || ![hold, nmi].includes(wire.toTerminal) ? wire :
+        {...wire, toTerminal: wire.toTerminal === hold ? nmi : hold});
+    const pulse = name => phase => ({[name]: phase >= 200 && phase < 260});
+    const held = compare(wires => wires, pulse('holdLevel'));
+    const interrupted = compare(wires => wires, pulse('nmiLevel'));
+    assert.notDeepEqual(held.receipts, interrupted.receipts);
+    assert.deepEqual(compare(crossed, pulse('nmiLevel')).receipts, held.receipts);
+    assert.deepEqual(compare(crossed, pulse('holdLevel')).receipts, interrupted.receipts);
 });

@@ -82,6 +82,7 @@ export class NS16C550 {
     }
 
     get irqAsserted() { return this._irq; }
+    get canReceiveByte() { return this.rxFifo.length < (this._fifoEnabled ? 16 : 1); }
 
     /** Whether a host can inject a byte without overrunning the UART. */
     canAcceptRx() { return this.rxFifo.length < (this._fifoEnabled ? 16 : 1); }
@@ -107,12 +108,20 @@ export class NS16C550 {
     }
 
     /** @param {number} reg 0-7 */
-    read(reg) {
+    read(reg) { return this.#readRegister(reg, true); }
+
+    /** Preview the data pins before the bus accepts the read. */
+    peek(reg) { return this.#readRegister(reg, false); }
+
+    #readRegister(reg, commit) {
         switch (reg & 0x07) {
             case 0: {
                 if (this._dlab) return this.divisor & 0xff;
-                const b = this.rxFifo.length ? this.rxFifo.shift() : 0;
-                this._syncIrq();
+                const b = this.rxFifo.length ? this.rxFifo[0] : 0;
+                if (commit) {
+                    if (this.rxFifo.length) this.rxFifo.shift();
+                    this._syncIrq();
+                }
                 return b;
             }
             case 1: return this._dlab ? (this.divisor >> 8) & 0xff : this.ier;
@@ -123,8 +132,10 @@ export class NS16C550 {
                 if (p === 'rls') return fifoBits | 0x06;
                 if (p === 'rx') return fifoBits | 0x04;
                 // Reading IIR with THRE as the reported source clears it.
-                this._thrEvent = false;
-                this._syncIrq();
+                if (commit) {
+                    this._thrEvent = false;
+                    this._syncIrq();
+                }
                 return fifoBits | 0x02;
             }
             case 3: return this.lcr;
@@ -134,8 +145,10 @@ export class NS16C550 {
                 // break sources exist in the model, so those bits stay 0.
                 const s = (this.rxFifo.length ? 0x01 : 0) | (this.overrun ? 0x02 : 0)
                     | 0x20 | 0x40;
-                this.overrun = false;                        // reading LSR clears OE
-                this._syncIrq();
+                if (commit) {
+                    this.overrun = false;                    // reading LSR clears OE
+                    this._syncIrq();
+                }
                 return s;
             }
             case 6:
@@ -176,7 +189,9 @@ export class NS16C550 {
                 break;
             case 2:
                 this.fcr = val;
-                if (val & 0x02) { this.rxFifo = []; this._syncIrq(); }   // clear RX FIFO
+                if (val & 0x02) this.rxFifo = []; // clear RX FIFO
+                // A new receive threshold can change IRQ even with the same bytes.
+                this._syncIrq();
                 // bit 2 clears the TX FIFO — instantaneous TX means it is
                 // always already empty.
                 break;

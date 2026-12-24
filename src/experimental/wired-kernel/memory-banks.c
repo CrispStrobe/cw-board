@@ -71,7 +71,7 @@ static PREVIEW_ATTRIBUTE u32 PREVIEW_FUNCTION(u32 banks,u8 *memory,u32 *states,u
         const u32 offset=b*PINS;const u32 *s=states+b*WORDS;u32 *n=staged+b*WORDS;
         #define INPUT(index) inputs[input_nets?input_nets[offset+(index)]:offset+(index)]
         #define CONFLICT(index) conflicts[input_nets?input_nets[offset+(index)]:offset+(index)]
-        for(u32 w=0;w<WORDS;w++)n[w]=s[w];
+        if(!input_nets)for(u32 w=0;w<WORDS;w++)n[w]=s[w];
         staged_changed[b]=0;staged_present[b]=1;
         u8 power,oe,we,select=1,bit;u32 error;
         if((error=known_memory(INPUT(0),CONFLICT(0),b,0,fault,&power)))PREVIEW_RETURN(error);
@@ -83,6 +83,9 @@ static PREVIEW_ATTRIBUTE u32 PREVIEW_FUNCTION(u32 banks,u8 *memory,u32 *states,u
         if((oe!=1||we!=1)&&(error=known_memory(INPUT(4),CONFLICT(4),b,4,fault,&select)))PREVIEW_RETURN(error);
         u32 active=select==0;
         if(!active&&s[0]==1){staged_present[b]=0;continue;}
+        /* A deselected idle bank has no state transition to stage. The
+         * mapped path still validates its physical control pins above. */
+        if(input_nets)for(u32 w=0;w<WORDS;w++)n[w]=s[w];
         u32 address=0,byte=0;
         if(active)for(u32 p=0;p<15;p++) {
             if((error=known_memory(INPUT(5+p),CONFLICT(5+p),b,5+p,fault,&bit)))PREVIEW_RETURN(error);
@@ -122,6 +125,7 @@ static PREVIEW_ATTRIBUTE u32 PREVIEW_FUNCTION(u32 banks,u8 *memory,u32 *states,u
     STAGE_ADD(STAGE_MEMORY_COMMIT_BANKS,banks);STAGE_ADD(STAGE_MEMORY_COMMIT_STATE_WORD_COPIES,banks*WORDS);
     #endif
     for(u32 b=0;b<banks;b++) {
+        if(input_nets&&!staged_present[b])continue;
         u32 *s=states+b*WORDS,*n=staged+b*WORDS;
         if(s[0]==3&&n[0]!=3&&s[3]&&s[4]&&!protected_rom[b])memory[b*SIZE+s[5]]=(u8)s[6];
         for(u32 w=0;w<WORDS;w++)s[w]=n[w];

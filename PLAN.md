@@ -1,12 +1,175 @@
 # cw-board — handover
 
+## Wired 386DX emulator performance
+
+These lanes implement ENG-22 in the [breadboard roadmap](docs/BREADBOARD-ROADMAP.md).
+The populated PGA132 board boots FreeDOS through the wired ROM, SRAM, COM1,
+PIT, PIC, DMA and floppy. Keep the physical signals, device ordering and faults
+observable. [Drawn circuits](docs/I80386DX-CIRCUIT.md) with breadboards build the
+same board, and the full 386 instruction set runs on it. The [boot guide](docs/I80386DX-BOOT-CPU.md) describes the board,
+the benchmark commands and the existing results.
+
+### W386-P1 · Compiled board scheduling · Continue first
+
+**Implemented.** The compiled solver schedules memory decoders and banks from
+changes on their physical input nets. Banks reuse identical resolved address
+samples and publish only changed driven bits. The solver maintains a mask of
+deselected banks as their select nets settle. The board coalesces READY# release
+and PIT clock settlement when the wiring proves there are no other observers
+at that boundary. Idle DMA reuses settled request levels and still samples
+after DMA register writes and resets. Start with
+[`i80386dx-memory-board.js`](src/experimental/i80386dx-memory-board.js),
+[`compiled-digital-circuit.js`](src/experimental/compiled-digital-circuit.js)
+and [`latched-memory-components.js`](src/experimental/latched-memory-components.js).
+Relevant commits include `4543bd03e`, `ed73a196d` and `48aceb8dc`.
+The solver queues now use fixed storage (`b179fc0b5`) and sampled memory
+banks commit in place (`09934a854`). The PGA package names its per-phase input
+readers (`f3fb57a1`), and the board rules out INTA from bound controller pins
+before decoding (`21a14346`).
+
+**Evidence.** The stock FreeDOS floppy reaches `A:\>` in 388,004,864 phases.
+Two interleaved rounds took a median 904.8 s of host CPU on `710be2b5` and
+710.9 s on `f3fb57a1`, 21.4% less, with identical first-round prompt
+checkpoints. Commands from that prompt used 14.6–19.5% less. The INTA check
+adds about 1% on a shell-only cold boot and 3% on `DIR /B`. See the
+[scheduler](docs/receipts/2026-12-22-wired-scheduler-allocation.json) and
+[CPU input](docs/receipts/2026-12-22-wired-cpu-input-sampling.json) receipts.
+
+On stock wiring the board now completes unwaited memory cycles, COM1
+line-status polls and settled halted phases in direct batches (`48661986` to
+`19514420`). The stock cold boot fell from a median 633.6 s to 85.7 s in one
+session and from 83.6 s to 61.4 s in the next, with matching digests. See the
+[direct cycle receipt](docs/receipts/2026-12-22-wired-direct-cycles.json).
+
+The core now dispatches through switches and takes its instruction bytes and
+word operands directly from the adapter (`523b0411` to `78506e9a`). The stock
+cold boot fell from a median 61.9 s to 57.2 s in one session and from 54.0 s
+to 51.0 s in the next. See the
+[core dispatch receipt](docs/receipts/2026-12-23-wired-core-dispatch.json).
+
+Most real-mode instructions in a direct batch now retire whole from the
+adapter's decoded form (`1ff503ec` to `ec6fb6ea`). The stock cold boot fell
+from a median 52.9 s to 40.8 s, and the shell-only one from 14.6 s to 12.1 s.
+See the [direct instruction receipt](docs/receipts/2026-12-23-wired-direct-instructions.json).
+
+Floppy bytes now move whole while the CPU is halted (`657627cf`). The stock
+cold boot fell from a median 38.2 s to 18.6 s, and the shell-only one from
+11.3 s to 5.3 s. See the
+[floppy byte receipt](docs/receipts/2026-12-23-wired-floppy-bytes.json).
+
+A run that samples COM1 for output now passes the quiet samples in one batch
+(`e70d3bf8` to `ec845ecc`), and decoded instructions are kept between batches.
+The stock cold boot fell from a median 19.1 s to 10.5 s, and the shell-only
+one from 5.6 s to 3.7 s. See the
+[sampled batch receipt](docs/receipts/2026-12-23-wired-sampled-batches.json).
+
+Floppy commands, DMA setup, interrupt entry and floppy bytes beside a running
+CPU now also stay in a batch (`5d64a1d0` to `92773601`). In separate sessions
+the main steps took 8.5%, 7.2% and 1.9% off the stock cold boot. See the
+[device batch receipt](docs/receipts/2026-12-23-wired-device-batches.json).
+
+The first compiled board of a process now rehearses each kind of admitted
+instruction, so that V8 does not discard optimized code at each new one. The
+stock cold boot fell by 8.5% and the shell-only one by 21.7%. See the
+[rehearsal receipt](docs/receipts/2026-12-23-wired-rehearsal.json).
+
+Direct batches now depend on the resolved nets instead of the wire list. A
+board with the same nets in any order, permuted memory lines, traded memory
+chips or a moved PIC request keeps the full speed. See
+[authored wiring](docs/I80386DX-BOOT-CPU.md#authored-wiring-on-the-direct-path).
+
+The full instruction set, address pipelining and drawn circuits left both cold
+boots within noise, with the same phases. See the
+[circuit receipt](docs/receipts/2026-12-23-wired-circuit-board.json).
+
+Protected-mode code now runs whole instructions against proven memory, which
+took a paged ring 3 loop with locked cycles from about 69,000 to 386,000
+instructions a second and ordinary 32-bit loops to more than a million. See the
+[protected mode receipt](docs/receipts/2026-12-23-wired-protected-mode.json).
+
+**Next.** Most of the time in protected code is now the shared core's own
+execution, so planned 32-bit forms would have to replace that. Code which uses
+address pipelining or NMI still runs on the nets, at about 4,000 instructions a
+second for the pipelined test program. For real mode, whole instructions now
+take most of a stock boot's CPU time. The phases which still settle the nets one
+at a time, about 81,000 of 388 million, take roughly a twentieth. They are
+mainly the last command byte, the last byte of each sector and interrupts that
+wake a halted CPU. Code generated per basic block sped up small loops but no
+real boot, and was dropped. V8 still recompiles the instruction loop 7 to 11
+times in a stock boot. Rehearsing the segment-cache and CPU object shapes of a
+fresh CPU, and more forms, gave no gain in either boot and was dropped. Short
+paths for plain branches and for the byte ending a sector were dropped. Writing
+the flags once per arithmetic instruction gave no gain and was dropped, as was
+skipping the copy of an unchanged segment cache. Take one change at a time, and
+use cold boots to judge gains below about 3%. Preserve the existing generic path
+when wires gain a consumer, change driver, float or contend. Add a regression
+with edited wiring and compare the candidate against the reference solver. The
+lane is done when interleaved full-board runs confirm a repeatable CPU-time gain
+with matching wired behavior.
+
+### W386-P2 · Native ROM/SRAM region · Targeted follow-up
+
+**Implemented.** A topology-checked Wasm region clocks real bus cycles for ROM,
+SRAM and optional COM1/PIT. Once the CPU knows an instruction's remaining
+length, it can submit its fetch tail in one call. Each fetch still has its own
+physical phases. PIT edges may suspend a transfer and COM1 output yields to
+the host. The JavaScript bridge passes scalar arguments directly and encodes
+commands and reads receipts in Wasm memory, avoiding a temporary array on each
+submission and a typed-array view per batch receipt. Invalid batch requests
+are rejected before driving the bus. See
+[`memory-circuit.js`](src/experimental/wired-kernel/memory-circuit.js),
+[`i80386dx-boot-cpu.js`](src/experimental/i80386dx-boot-cpu.js) and
+[`i80386dx-native-memory-region.test.mjs`](test/i80386dx-native-memory-region.test.mjs).
+
+**Evidence.** For `121f259c4`, five paired runs per workload on the 640 KiB
+PGA board showed median paired host CPU savings of 1.9% in an aligned SRAM
+loop and 2.5% in an unaligned operand and software-interrupt loop. CPU state,
+phase counts and all 20 SRAM banks matched. The fixed PGA input check shortcut
+and batching of already decoded split operands and software-interrupt frames
+were also tried. The timings did not establish a repeatable gain, so those two
+changes were dropped. Revisit only when a new profile identifies a hotspot.
+
+**Next.** Benchmark a candidate at the Wasm boundary only if a profile
+attributes meaningful time to it. Require exact event fences, receipt order,
+READY waits and committed prefixes on faults. Treat the results as ROM/SRAM
+region measurements. Full FreeDOS uses the JavaScript PIC and DMA scheduler.
+
+### W386-P3 · Native device scheduling · Separate milestones
+
+Start with a trace comparison at one device boundary. Establish PIC/PIT
+interrupt delivery and INTA first, then DMA grant and release, then floppy
+DRQ/EOP and terminal count. For each milestone, compare the accelerated
+candidate with phase stepping on the same board. Record bus ownership, READY,
+interrupt edges and order, transfer receipts, final device state, and fault
+behavior after disconnecting or rerouting a participating wire. Preserve the
+JavaScript scheduler as the fallback. Claim full native FreeDOS boot only
+after the integrated board reaches `A:\>` from reset and completes the same
+DOS commands with matching traces and state. Allow this lane to proceed
+independently of P1 once the baseline is reproducible.
+
+### W386-P4 · Boot and command qualification · Shared gate
+
+- Use [`bench-i80386dx-freedos.mjs`](scripts/bench-i80386dx-freedos.mjs).
+  Measure stock and shell-only cold starts separately from checkpoint loading.
+  For quick iteration, use a short reset window and a fixed saved-prompt
+  replay. Test `VER`, `DIR /B`, and `COPY FDCONFIG.SYS NUL` through COM1.
+- Capture the base and candidate revisions, image and checkpoint identities,
+  backend, phase counts, host CPU and wall time, and serial output. Compare the
+  terminal output, snapshots, and SRAM contents or hashes. Where device
+  timing changes, also compare ordered bus and device events.
+- Use at least three interleaved pairs on one host. Run a longer cold boot
+  when load permits and the change is likely to pay off. Record the spread
+  and keep experimental changes only when parity and a repeatable gain hold.
+  Prior full-run phase anchors were 388,004,864 stock and 73,020,416 shell-only
+  with the documented inputs. See the [benchmark receipt](docs/receipts/2026-12-20-wired-freedos-prompt.json).
+
 ## Breadboard computers and instruments
 
 Use the [engine tasks and definitions of done](docs/BREADBOARD-ROADMAP.md).
 Start with ENG-06 and ENG-07 for stack and subroutine calls, ENG-11 for
 W65C02 audio and video, and ENG-12 for Z80 text. Each fixture needs a
 positive trace and a wiring error that the engine can distinguish.
-ENG-22 continues the wired 386DX separately. Take a task when starting
+The wired 386DX continues separately, see above. Take a task when starting
 implementation. The roadmap itself reserves no code.
 
 **NRF24-RECONCILE** *(DONE 2026-12-19, #919)*
@@ -156,7 +319,7 @@ master, in ONE landing PR, so cw-circuit-ui can repin and land their UI
 halves: `integrate/wired-386dx-irq-pico2` (386DX timer interrupt),
 `feat/uno-kit-nrf24-dynamic` (MFRC522, QMI8658C, DS1307, water probe, nRF24
 dynamic payloads) and `feat/orange-servo-model` (continuous servo).
-Coordinated with #918 (package rename). ENG-22 itself stays unclaimed.
+Coordinated with #918 (package rename). ENG-22 is done.
 
 ## NES and Amiga native compilation — 14 December 2026
 

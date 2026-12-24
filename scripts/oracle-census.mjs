@@ -222,11 +222,28 @@ export const INPUTS = [
             'test/harris-native-memory.test.mjs', 'test/harris-native-net-kernel.test.mjs',
             'test/harris-native-phase-circuit.test.mjs', 'test/harris-native-phase-components.test.mjs',
             'test/harris-native-producer-counters.test.mjs',
-            'test/harris-native-phase-schedule.test.mjs', 'test/harris-native-phase-end-seam.test.mjs'],
+            'test/harris-native-phase-schedule.test.mjs', 'test/harris-native-phase-end-seam.test.mjs',
+            'test/i80386dx-com1-cli.test.mjs', 'test/i80386dx-native-bus.test.mjs',
+            'test/i80386dx-native-memory-region.test.mjs', 'test/i80386dx-native-pit.test.mjs',
+            'test/i80386dx-native-uart.test.mjs'],
         obtain: 'With wasm32-capable clang and wasm-ld, run node scripts/build-wired-net-kernel.mjs EXISTING_EMPTY_DIRECTORY, then set HARRIS_NET_WASM to its wired-net-kernel.wasm. WASM_LD may select the linker. Rebuild when kernel sources change.',
         ciAvailable: true,
         ciCadence: 'push',
         ci: 'yes — .github/workflows/harris-native.yml builds a fresh owned artifact, requires zero skipped native/hybrid tests and qualifies the same module in Chromium; ordinary CI may still skip without HARRIS_NET_WASM',
+    },
+    {
+        id: '386dx-freedos-floppy', kind: 'fixture',
+        what: 'Bootable FreeDOS floppy image whose shell runs on COM1. Enables the breadboarded '
+            + '386DX comparison with the stock wiring from reset to A:\\> and through VER; '
+            + 'not an independent CPU oracle.',
+        env: 'I80386DX_FREEDOS_IMAGE', paths: [],
+        gates: ['test/eng-22-386dx-board.test.mjs'],
+        obtain: 'Provide a FreeDOS floppy image which starts its shell on COM1 and set '
+            + 'I80386DX_FREEDOS_IMAGE to it. The test does not pin its bytes. '
+            + 'See docs/I80386DX-CIRCUIT.md.',
+        ciAvailable: false,
+        ci: 'no — ordinary CI has no such image; only the FreeDOS check skips, while the other '
+            + 'drawn-circuit checks in that file run.',
     },
     {
         id: '8086-vectors', kind: 'oracle',

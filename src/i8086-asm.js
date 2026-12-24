@@ -1114,6 +1114,7 @@ class Assembler {
                 k: 'm', base: v.base, index: v.index, disp: v.v,
                 seg: segOverride, size: v.forced || (v.ref ? v.ref.type || 0 : 0),
                 known: v.known, segRel: v.segRel, segName: v.segName, ref: v.ref,
+                explicitMemory: Boolean(v.mem || v.base || v.index),
                 distance: distance || v.distance || null, text,
             };
         }
@@ -2080,7 +2081,7 @@ class Assembler {
         if (o.k === 'm') {
             if (o.size === 1) throw new AsmError(`${mn.toUpperCase()} cannot go through a byte`,
                 { ...this.ctx, what: 'branch through byte' });
-            if (o.size === 4) return this.emitRM([0xff], regFar, o);
+            if (o.size === 4 || (o.distance === 'far' && o.explicitMemory)) return this.emitRM([0xff], regFar, o);
             // In MASM `JMP TARGET` and `JMP [TARGET]` are the same thing
             // and the DECLARED TYPE decides between relative and indirect.
             // In NASM the BRACKETS decide, and a bare label never reaches

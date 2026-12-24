@@ -44,7 +44,7 @@ u32 resolve_nets(u32 nets,u32 drivers,const u32 *offsets,const u32 *ids,
     resolve_valid(nets,offsets,ids,levels,resolved,conflicts);return 0;
 }
 
-/* Fixed 32-word records for three owned evaluator implementations. */
+/* Fixed 32-word records for the owned evaluators. */
 static u32 validate_operations(u32 count,const u32 *ops,u32 nets,u32 drivers,const u32 *dep_offsets,const u32 *deps,u32 dep_count) {
     if(dep_offsets[0]!=0||dep_offsets[count]!=dep_count)return 4;
     for(u32 i=0;i<count;i++) {
@@ -59,10 +59,42 @@ static u32 validate_operations(u32 count,const u32 *ops,u32 nets,u32 drivers,con
         }else if(r[0]==3) {
             if(r[1]>=nets||r[2]>1)return 4;
             for(u32 b=0;b<4;b++)if(r[3+b]>=nets||(r[2]&&r[7+b]>=nets)||r[11+b]>=drivers)return 4;
+        }else if(r[0]==4) {
+            if((r[1]!=0x10000&&r[1]!=0x20000&&r[1]!=0x40000&&r[1]!=0xa0000)||
+                r[2]>1||r[3]>1||r[27]>0x100000||r[28]>0x100000-r[27]||
+                r[11]!=4+4*((r[1]+0x1ffff)>>17)+4*r[3]||
+                r[10]>=drivers||r[11]>drivers-r[10])return 4;
+            for(u32 b=4;b<10;b++)if(r[b]>=nets)return 4;
+            for(u32 b=12;b<27;b++)if((r[b]&0xffff)>=nets||(r[b]>>16)>=nets)return 4;
         }else return 4;
     }
     return 0;
 }
+static void evaluate_386dx_decoder(const u32 *r,const u8 *nets,u8 *staged) {
+    u32 address=0,known=1,lanes=15;
+    for(u32 bit=0;bit<30;bit++){
+        const u32 pair=r[12+(bit>>1)],net=(pair>>(16*(bit&1)))&0xffff;
+        const u8 level=nets[net];
+        if(level>1){known=0;break;}
+        address|=(u32)level<<(bit+2);
+    }
+    const u32 memory=nets[r[4]]==1,write=nets[r[5]]==1;
+    const u32 ram=known&&memory&&address<r[1];
+    const u32 text=known&&r[3]&&memory&&address>=r[27]&&address-r[27]<r[28];
+    const u32 rom=known&&memory&&!write&&(address>=0xffff0000u||
+        (r[2]&&address>=0xf0000&&address<0x100000));
+    const u32 post=known&&address==0x80&&nets[r[4]]==0&&write&&
+        nets[r[6]]==0&&nets[r[7]]==1&&nets[r[8]]==1&&nets[r[9]]==1;
+    u32 output=((1u<<r[11])-16u)|(!rom)|((!(ram||text)||write)<<1)|((ram||text)<<2)|(post<<3);
+    if(write){
+        lanes=0;
+        for(u32 bit=0;bit<4;bit++)if(nets[r[6+bit]]==0)lanes|=1u<<bit;
+    }
+    if(ram)output&=~(lanes<<(4+4*(address>>17)));
+    if(text)output&=~(lanes<<(r[11]-4));
+    for(u32 bit=0;bit<r[11];bit++)staged[r[10]+bit]=(output>>bit)&1;
+}
+
 static void evaluate_operation(const u32 *r,const u8 *nets,u8 *staged) {
     if(r[0]==1) {
         u8 mio=nets[r[5]],enable=nets[r[1]?r[6]:r[8]],out=2;
@@ -75,6 +107,8 @@ static void evaluate_operation(const u32 *r,const u8 *nets,u8 *staged) {
         staged[r[7]]=out;
     }else if(r[0]==2) {
         u8 a=nets[r[1]],b=nets[r[2]];staged[r[3]]=a<2&&b<2?(a|b):2;
+    }else if(r[0]==4) {
+        evaluate_386dx_decoder(r,nets,staged);
     }else {
         u8 held=nets[r[1]];u32 passive=!r[2]||(nets[r[8]]==1&&nets[r[7]]==1);
         for(u32 b=0;b<4;b++)staged[r[11+b]]=held==0?nets[r[3+b]]:held==1?(passive?(b<2):nets[r[7+b]]):2;
@@ -89,19 +123,25 @@ void evaluate_owned_operations(u32 count,const u32 *ops,const u8 *nets,u8 *stage
                                 const u32 *dep_offsets,const u32 *deps,const u8 *changed) {
     for(u32 i=0;i<count;i++)if(affected_operation(i,dep_offsets,deps,changed))evaluate_operation(ops+i*32,nets,staged);
 }
+static u32 operation_output_count(const u32 *r) {
+    return r[0]<=2?1:r[0]==3?4:r[11];
+}
+static u32 operation_output(const u32 *r,u32 index) {
+    return r[0]==1?r[7]:r[0]==2?r[3]:r[0]==3?r[11+index]:r[10]+index;
+}
+
 u32 evaluate_owned_operations_sparse(u32 count,const u32 *ops,const u8 *nets,u8 *staged,
                                      const u32 *dep_offsets,const u32 *deps,const u8 *changed,
                                      u8 *queued,u32 *queue,u32 drivers) {
     u32 queued_count=0;
     for(u32 i=0;i<count;i++) {
         if(!affected_operation(i,dep_offsets,deps,changed))continue;
-        const u32 *r=ops+i*32,*outputs;u32 one,count_outputs;
-        if(r[0]==1){one=r[7];outputs=&one;count_outputs=1;}
-        else if(r[0]==2){one=r[3];outputs=&one;count_outputs=1;}
-        else {outputs=r+11;count_outputs=4;}
-        for(u32 j=0;j<count_outputs;j++)if(!queued[outputs[j]]){
+        const u32 *r=ops+i*32,count_outputs=operation_output_count(r);
+        for(u32 j=0;j<count_outputs;j++){
+            const u32 driver=operation_output(r,j);
+            if(queued[driver])continue;
             if(queued_count==drivers)return 0xffffffffu;
-            queued[outputs[j]]=1;queue[queued_count++]=outputs[j];
+            queued[driver]=1;queue[queued_count++]=driver;
         }
         evaluate_operation(r,nets,staged);
     }
@@ -117,13 +157,12 @@ u32 evaluate_owned_operations_marked_sparse(u32 count,const u32 *ops,const u8 *n
             const u32 bit=__builtin_ctz(bits),i=word*32+bit;bits&=bits-1;
             if(i>=count)return 0xffffffffu;
             incremental_work[4]++;
-            const u32 *r=ops+i*32,*outputs;u32 one,count_outputs;
-            if(r[0]==1){one=r[7];outputs=&one;count_outputs=1;}
-            else if(r[0]==2){one=r[3];outputs=&one;count_outputs=1;}
-            else {outputs=r+11;count_outputs=4;}
-            for(u32 j=0;j<count_outputs;j++)if(!queued[outputs[j]]){
+            const u32 *r=ops+i*32,count_outputs=operation_output_count(r);
+            for(u32 j=0;j<count_outputs;j++){
+                const u32 driver=operation_output(r,j);
+                if(queued[driver])continue;
                 if(queued_count==drivers)return 0xffffffffu;
-                queued[outputs[j]]=1;queue[queued_count++]=outputs[j];
+                queued[driver]=1;queue[queued_count++]=driver;
             }
             evaluate_operation(r,nets,staged);
         }

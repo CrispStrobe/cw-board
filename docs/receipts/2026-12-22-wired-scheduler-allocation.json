@@ -1,0 +1,262 @@
+{
+  "date": "2026-12-22",
+  "baseline": "710be2b52f90dd14219fafe13936290f78a88528",
+  "queueRevision": "b179fc0b5beee1548882a701faece93090bafc5c",
+  "candidate": "09934a85403b6606b782cce5651bd10fbcd327c4",
+  "host": {
+    "cpu": "Intel Xeon (Skylake), 4 virtual CPUs",
+    "node": "v24.22.1",
+    "note": "Shared host, load average 9 to 23, one run at a time at nice 19. Compare CPU time within a pair."
+  },
+  "board": "PGA132, 640 KiB SRAM, COM1, PIT, PIC, AT DMA, floppy, compiled JavaScript scheduler",
+  "fixtures": {
+    "stockImageSha256": "552f7cbb0625960c050a3e682a4d2121cc2ffdfa9dc9d592ccd49edf179333dc",
+    "shellImageSha256": "3af1d6dfa9e8e3bc1fc37246fe09dbace71f25e6f79614580b5560ca552a3230",
+    "stockWindowCheckpointSha256": "ec4b37aa1bbf5ed613b3cc007d77d9499f9f55d7a5adb8d685caf38c89e29971",
+    "shellPromptCheckpointSha256": "639c37e825beb3764d566872232ef4ef499f9f18c87e6601b0ad3b58257a4082"
+  },
+  "coldShell": {
+    "pairs": 1,
+    "phases": 73020416,
+    "baseline": {
+      "startupMilliseconds": 602.065624,
+      "wallMilliseconds": 323753.835191,
+      "hostCpuMilliseconds": 229789.405,
+      "phasesExecuted": 73020416,
+      "phasesPerSecond": 225543,
+      "instructionsPerSecond": 20213
+    },
+    "candidate": {
+      "startupMilliseconds": 298.75456900000006,
+      "wallMilliseconds": 251956.38897499998,
+      "hostCpuMilliseconds": 180995.837,
+      "phasesExecuted": 73020416,
+      "phasesPerSecond": 289814,
+      "instructionsPerSecond": 25973
+    },
+    "promptCheckpointsIdentical": true
+  },
+  "checkpointRestore": {
+    "baselineCpuMs": [
+      403.846,
+      392.937,
+      385.822
+    ],
+    "candidateCpuMs": [
+      321.337,
+      399.505,
+      378.716
+    ]
+  },
+  "stockStartup": [
+    {
+      "window": "reset, 1500000 phases",
+      "baselineCpuMs": [
+        8091,
+        8366
+      ],
+      "candidateCpuMs": [
+        6252,
+        6408
+      ],
+      "medianPairedCpuSavingPercent": 23.1,
+      "pairedCpuSavingPercentRange": [
+        22.7,
+        23.4
+      ],
+      "baselineWallMs": [
+        9825,
+        9467
+      ],
+      "candidateWallMs": [
+        6901,
+        6634
+      ],
+      "digest": "172d21dc6e6687d0c672"
+    },
+    {
+      "window": "checkpoint after phase 5000001, 3000000 phases",
+      "baselineCpuMs": [
+        7882,
+        8297,
+        7652
+      ],
+      "candidateCpuMs": [
+        6585,
+        6426,
+        6445
+      ],
+      "medianPairedCpuSavingPercent": 16.5,
+      "pairedCpuSavingPercentRange": [
+        15.8,
+        22.6
+      ],
+      "baselineWallMs": [
+        9863,
+        9579,
+        7754
+      ],
+      "candidateWallMs": [
+        8355,
+        6581,
+        7146
+      ],
+      "digest": "f29e11670961ad96f770"
+    }
+  ],
+  "stages": [
+    {
+      "change": "scheduler queues",
+      "window": "same 3000000 phases",
+      "baselineCpuMs": [
+        7645,
+        7693,
+        7873
+      ],
+      "candidateCpuMs": [
+        6994,
+        7295,
+        7288
+      ],
+      "medianPairedCpuSavingPercent": 7.4,
+      "pairedCpuSavingPercentRange": [
+        5.2,
+        8.5
+      ]
+    },
+    {
+      "change": "in-place memory commits, against the queue revision",
+      "window": "same 3000000 phases",
+      "note": "Measured before the replaced-preview guard was added.",
+      "baselineCpuMs": [
+        7076,
+        6932,
+        6800,
+        6788
+      ],
+      "candidateCpuMs": [
+        6278,
+        6445,
+        6494,
+        6537
+      ],
+      "medianPairedCpuSavingPercent": 5.8,
+      "pairedCpuSavingPercentRange": [
+        3.7,
+        11.3
+      ]
+    }
+  ],
+  "allocationBytesPerPhase": {
+    "baseline": 813.8,
+    "queues": 536.8,
+    "inPlaceCommits": 295.0,
+    "method": "Sampled over 1500000 phases, including collected objects; in-place figure precedes the replaced-preview guard."
+  },
+  "commandsFromShellPrompt": [
+    {
+      "command": "DIR /B",
+      "phases": 1143808,
+      "baselineCpuMs": [
+        5089,
+        5083,
+        5506,
+        5080,
+        5144
+      ],
+      "candidateCpuMs": [
+        4187,
+        4400,
+        4525,
+        4680,
+        4670
+      ],
+      "medianPairedCpuSavingPercent": 13.4,
+      "pairedCpuSavingPercentRange": [
+        7.9,
+        17.8
+      ],
+      "baselineWallMs": [
+        5293,
+        7525,
+        6272,
+        6021,
+        7237
+      ],
+      "candidateWallMs": [
+        5053,
+        5328,
+        4830,
+        5378,
+        5198
+      ],
+      "digest": "f679a15ccafbc3ac46be"
+    },
+    {
+      "command": "VER",
+      "phases": 548864,
+      "baselineCpuMs": [
+        3023,
+        3184,
+        3477
+      ],
+      "candidateCpuMs": [
+        2724,
+        3086,
+        2824
+      ],
+      "medianPairedCpuSavingPercent": 9.9,
+      "pairedCpuSavingPercentRange": [
+        3.1,
+        18.8
+      ],
+      "baselineWallMs": [
+        3100,
+        3740,
+        3409
+      ],
+      "candidateWallMs": [
+        2237,
+        2864,
+        2548
+      ],
+      "digest": "4ae02125796d19e3bd5c"
+    },
+    {
+      "command": "COPY FDCONFIG.SYS NUL",
+      "phases": 1890304,
+      "baselineCpuMs": [
+        7843,
+        8336,
+        7449
+      ],
+      "candidateCpuMs": [
+        6133,
+        6418,
+        6306
+      ],
+      "medianPairedCpuSavingPercent": 21.8,
+      "pairedCpuSavingPercentRange": [
+        15.3,
+        23.0
+      ],
+      "baselineWallMs": [
+        9573,
+        10745,
+        7498
+      ],
+      "candidateWallMs": [
+        7157,
+        5096,
+        6244
+      ],
+      "digest": "6e03d554dd10d68f0f5c"
+    }
+  ],
+  "parity": "Each pair matched a digest of the board snapshot, serial output, SRAM bytes and write counts, and floppy image.",
+  "gaps": [
+    "The stock image was not run to its prompt.",
+    "The cold shell boot has one pair.",
+    "Native Wasm cases were skipped because no Wasm build was present."
+  ]
+}

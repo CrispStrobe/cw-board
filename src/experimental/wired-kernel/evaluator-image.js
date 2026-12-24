@@ -20,6 +20,23 @@ export function captureKernelEvaluatorImage({enabled=false,circuit}={}) {
             const status=['s1_n','s0_n','cod_inta_n','m_io'];row.set([3,net('hlda'),Number(op.dmaTransfer)]);
             for(let i=0;i<4;i++){row[3+i]=net(status[i]);if(op.dmaTransfer)row[7+i]=net(`dma_${status[i]}`);row[11+i]=driver(`q_${status[i]}`);}
             expected=status.map(p=>`q_${p}`);
+        }else if(op.kind==='386dx-memory-decoder') {
+            const ram=4*Math.ceil(op.sramBytes/0x20000);
+            expected=['rom_cs_n','ram_oe_n','ram_selected','post_selected',
+                ...Array.from({length:ram},(_,i)=>`ram${i}_cs_n`),
+                ...Array.from({length:op.textMemory?4:0},(_,i)=>`text${i}_cs_n`)];
+            const first=driver(expected[0]);
+            if(expected.some((pin,i)=>driver(pin)!==first+i))
+                throw new CircuitFault('UNSUPPORTED_KERNEL_EVALUATOR',`${id}: noncontiguous 386DX drivers`);
+            row.set([4,op.sramBytes,Number(op.romLowAlias),Number(op.textMemory),net('m_io'),net('w_r'),
+                ...Array.from({length:4},(_,i)=>net(`be${i}_n`)),first,expected.length]);
+            for(let i=0;i<30;i+=2) {
+                const low=net(`a${i+2}`),high=net(`a${i+3}`);
+                if(low>0xffff||high>0xffff)
+                    throw new CircuitFault('UNSUPPORTED_KERNEL_EVALUATOR',`${id}: 386DX net index exceeds 16 bits`);
+                row[12+i/2]=(high<<16)|low;
+            }
+            row[27]=op.textBase;row[28]=op.textBytes;
         }else throw new CircuitFault('UNSUPPORTED_KERNEL_EVALUATOR',`${id}: ${op.kind}`);
         if(part.outputs.length!==expected.length||part.outputs.some((p,i)=>p!==expected[i]))throw new CircuitFault('UNSUPPORTED_KERNEL_EVALUATOR',`${id}: changed output contract`);
         operations.push(...row);evaluatorNames.push(id);

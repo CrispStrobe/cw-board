@@ -43,41 +43,113 @@ function level(read, pin) {
     return value;
 }
 
+// The CPU samples these signals every phase or bus cycle. Name them here
+// so that only the remaining pins need a lookup in the reader table.
+function phaseSignalReader(readers) {
+    const {reset, ready_n: ready, hold, intr, nmi, bs16_n: busSize, na_n: nextAddress} = readers;
+    return signal => {
+        switch (signal) {
+            case 'reset': return reset();
+            case 'ready_n': return ready();
+            case 'hold': return hold();
+            case 'intr': return intr();
+            case 'nmi': return nmi();
+            case 'bs16_n': return busSize();
+            case 'na_n': return nextAddress();
+            default: return readers[signal]();
+        }
+    };
+}
+
 /** Physical terminal adapter for the explicitly phase-stepped boot CPU. */
 export class I80386DXPGA {
     #cpu;
-    #interrupts;
+    #idleInputs;
+    #boundRead;
+    #boundSignalRead;
+    #watchPackageInputs;
+    #packageInputsValid = false;
 
     constructor(options) {
-        this.#interrupts = options?.interrupts === true;
+        this.#idleInputs = Object.entries(I80386DX_PGA_IDLE_INPUTS)
+            .filter(([signal]) => !(signal === 'intr' && options?.interrupts === true) &&
+                !(signal === 'nmi' && options?.nmi === true) && !(signal === 'hold' && options?.hold === true) &&
+                !(signal === 'na_n' && options?.pipelining === true))
+            .map(([signal, idle]) => ({signal, idle, pin: i80386DXPackagePin(signal)}));
         this.#cpu = new I80386DXBootCPU(options);
+    }
+
+    // The compiled solver invalidates this check when any watched net changes.
+    bindPackageInputs(binding, bindPin) {
+        const idlePins = this.#idleInputs.map(({pin}) => pin);
+        this.#watchPackageInputs = binding.watch([...VCC, ...VSS, i80386DXPackagePin('clk2'), ...idlePins]);
+        this.#boundRead = binding.require;
+        const readers = bindPin && Object.fromEntries([...SIGNAL_PIN].map(([signal, pin]) => [signal, bindPin(pin)]));
+        this.#boundSignalRead = readers && phaseSignalReader(readers);
+        this.#packageInputsValid = false;
+    }
+
+    #signalReader(read) {
+        if (read === this.#boundRead && this.#boundSignalRead) return this.#boundSignalRead;
+        return signal => level(read, i80386DXPackagePin(signal));
     }
 
     part(id = 'cpu') {
         return {
             id,
             pins: Object.keys(I80386DX_PGA132),
-            outputs: [...this.#cpu.part().outputs, 'hlda'].map(i80386DXPackagePin)
+            outputs: this.#cpu.part().outputs.map(i80386DXPackagePin)
         };
     }
+
+    get canCheckpoint() { return this.#cpu.canCheckpoint; }
+
+    saveState() { return this.#cpu.saveState(); }
+
+    restoreState(state) {
+        this.#cpu.restoreState(state);
+        this.#packageInputsValid = false;
+    }
+
+    get nmiPending() { return this.#cpu.nmiPending; }
+
+    get haltedWithoutWake() { return this.#cpu.haltedWithoutWake; }
+
+    atExecutionAddress(cs, eip) { return this.#cpu.atExecutionAddress(cs, eip); }
 
     snapshot() {
         return this.#cpu.snapshot();
     }
 
-    beginPhase(read) {
-        this.#checkPins(read);
-        const drive = this.#cpu.beginPhase(signal => level(read, i80386DXPackagePin(signal)));
-        return Object.fromEntries(Object.entries({...drive, hlda: 0})
-            .map(([signal, value]) => [i80386DXPackagePin(signal), value]));
+    runMemoryCycles(limit, interruptLevel, store) {
+        return this.#cpu.runMemoryCycles(limit, interruptLevel, store);
     }
 
-    endPhase(read) {
+    haltedAt(interruptLevel) { return this.#cpu.haltedAt(interruptLevel); }
+
+    closeCompletedCycle(request, vector, locked) { return this.#cpu.closeCompletedCycle(request, vector, locked); }
+
+    beginPhase(read, packed = false, vector) {
         this.#checkPins(read);
-        return this.#cpu.endPhase(signal => level(read, i80386DXPackagePin(signal)));
+        const drive = this.#cpu.beginPhase(this.#signalReader(read), packed, vector);
+        if (packed === 'vector') return drive;
+        const pins = Object.fromEntries(Object.entries(packed ? drive.controls : drive)
+            .map(([signal, value]) => [i80386DXPackagePin(signal), value]));
+        return packed ? {...drive, controls: pins} : pins;
+    }
+
+    endPhase(read, readDataWord) {
+        this.#checkPins(read);
+        return this.#cpu.endPhase(this.#signalReader(read), readDataWord);
     }
 
     #checkPins(read) {
+        const watched = read === this.#boundRead && this.#watchPackageInputs;
+        if (watched) {
+            const changed = watched();
+            if (this.#packageInputsValid && !changed) return;
+            this.#packageInputsValid = false;
+        }
         for (const [pins, expected] of [[VCC, 1], [VSS, 0]]) {
             for (const pin of pins) {
                 if (level(read, pin) !== expected) {
@@ -88,10 +160,9 @@ export class I80386DXPGA {
         // The caller supplies the phase boundary. CLK2 must be connected,
         // but this adapter does not infer a phase from its waveform.
         level(read, i80386DXPackagePin('clk2'));
-        for (const [signal, idle] of Object.entries(I80386DX_PGA_IDLE_INPUTS)) {
-            if (signal === 'intr' && this.#interrupts) continue;
-            const pin = i80386DXPackagePin(signal);
+        for (const {signal, idle, pin} of this.#idleInputs) {
             if (level(read, pin) !== idle) throw new CircuitFault('UNSUPPORTED_INPUT', `${signal} at PGA ${pin}`);
         }
+        if (watched) this.#packageInputsValid = true;
     }
 }

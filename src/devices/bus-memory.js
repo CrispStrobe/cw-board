@@ -84,6 +84,17 @@ const DATA_BITS = 8;         // d0 .. d7
 
 const ADDR = Array.from({ length: ADDR_BITS }, (_, i) => `a${i}`);
 const DATA = Array.from({ length: DATA_BITS }, (_, i) => `d${i}`);
+const IDEAL_READ_LEVELS = Object.freeze([
+    Object.freeze({vTh: 0, rTh: R_OUT}),
+    Object.freeze({vTh: 5, rTh: R_OUT})
+]);
+const idealReadDrives = new Array(256);
+const RELEASED_DIGITAL_DRIVES = Object.freeze({});
+function digitalReadDrives(byte) {
+    return idealReadDrives[byte] ??= Object.freeze(Object.fromEntries(
+        DATA.map((pin, index) => [pin, IDEAL_READ_LEVELS[(byte >>> index) & 1]])));
+}
+const commitNothing = () => {};
 
 /**
  * One 32Kx8 parallel memory.
@@ -93,6 +104,66 @@ const DATA = Array.from({ length: DATA_BITS }, (_, i) => `d${i}`);
  * @param {boolean} eeprom  honour params.readOnly.
  */
 function parallelMemory(selPin, terminals, fill, eeprom) {
+    function advance(part, state, vcc, cycle, addr, sampleByte, deferWrite, ideal = false) {
+        // Cycle turnaround: release the bus for one solve pass before
+        // sampling or driving it, or the chip reads back its own
+        // stale output as if the CPU had put it there. Leaving a write
+        // cycle is also where the pending byte lands — a real SRAM
+        // latches on the trailing edge of the pulse.
+        if (cycle !== state._cycle) {
+            const leavingWrite = state._cycle === 'write';
+            state._cycle = cycle;
+            state.addr = addr;
+            state._out = -1;
+            if (leavingWrite && state._armed && state._pending) {
+                const { a, byte } = state._pending;
+                if (!(eeprom && part?.params?.readOnly)) {
+                    // TIMING APPROXIMATION for the 28C256: the byte lands
+                    // on the trailing edge. The part's millisecond-scale
+                    // internal write time, /DATA polling and toggle-bit busy
+                    // status are not modelled; callers must not read this
+                    // as a qualified programming-delay model (ENG-31).
+                    if(deferWrite)deferWrite(a,byte);
+                    else state.mem[a] = byte;
+                }
+            }
+            state._pending = null;
+            if (cycle !== 'write') state._armed = true;
+            if (ideal) state.drives = RELEASED_DIGITAL_DRIVES;
+            else if (Object.keys(state.drives).length) state.drives = {};
+            return true;
+        }
+
+        if (cycle === 'idle') {
+            state.addr = addr;
+            state._armed = true;
+            if (state._out === -1) return false;
+            state._out = -1;
+            state.drives = {};
+            return true;
+        }
+
+        if (cycle === 'write') {
+            state.addr = addr;
+            state._pending = { a: addr, byte: ideal ? sampleByte : sampleByte() };
+            return false;   // a write changes storage, not any drive
+        }
+
+        // read
+        const byte = state.mem[addr];
+        if (addr === state.addr && byte === state._out) return false;
+        state.addr = addr;
+        state._out = byte;
+        if (ideal) state.drives = digitalReadDrives(byte);
+        else {
+            if (Object.isFrozen(state.drives)) state.drives = {};
+            for (let i = 0; i < DATA_BITS; i++) {
+                state.drives[DATA[i]] = {vTh: ((byte >>> i) & 1) ? vcc : 0, rTh: R_OUT};
+            }
+        }
+        return true;
+    }
+
     const model = {
         terminals,
 
@@ -130,65 +201,13 @@ function parallelMemory(selPin, terminals, fill, eeprom) {
                 if (read(ADDR[i]) > th) addr |= 1 << i;
             }
 
-            // Cycle turnaround: release the bus for one solve pass before
-            // sampling or driving it, or the chip reads back its own
-            // stale output as if the CPU had put it there. Leaving a write
-            // cycle is also where the pending byte lands — a real SRAM
-            // latches on the trailing edge of the pulse.
-            if (cycle !== state._cycle) {
-                const leavingWrite = state._cycle === 'write';
-                state._cycle = cycle;
-                state.addr = addr;
-                state._out = -1;
-                if (leavingWrite && state._armed && state._pending) {
-                    const { a, byte } = state._pending;
-                    if (!(eeprom && part?.params?.readOnly)) {
-                        // TIMING APPROXIMATION for the 28C256: the byte lands
-                        // on the trailing edge. The part's millisecond-scale
-                        // internal write time, /DATA polling and toggle-bit busy
-                        // status are not modelled; callers must not read this
-                        // as a qualified programming-delay model (ENG-31).
-                        if(deferWrite)deferWrite(a,byte);
-                        else state.mem[a] = byte;
-                    }
-                }
-                state._pending = null;
-                if (cycle !== 'write') state._armed = true;
-                if (Object.keys(state.drives).length === 0) return true;
-                state.drives = {};
-                return true;
-            }
-
-            if (cycle === 'idle') {
-                state.addr = addr;
-                state._armed = true;
-                if (state._out === -1) return false;
-                state._out = -1;
-                state.drives = {};
-                return true;
-            }
-
-            if (cycle === 'write') {
-                state.addr = addr;
+            return advance(part, state, vcc, cycle, addr, () => {
                 let byte = 0;
                 for (let i = 0; i < DATA_BITS; i++) {
                     if (read(DATA[i]) > th) byte |= 1 << i;
                 }
-                state._pending = { a: addr, byte };
-                return false;   // a write changes storage, not any drive
-            }
-
-            // read
-            const byte = state.mem[addr];
-            if (addr === state.addr && byte === state._out) return false;
-            state.addr = addr;
-            state._out = byte;
-            for (let i = 0; i < DATA_BITS; i++) {
-                state.drives[DATA[i]] = {
-                    vTh: ((byte >> i) & 1) ? vcc : 0, rTh: R_OUT,
-                };
-            }
-            return true;
+                return byte;
+            }, deferWrite);
         },
     };
     // Explicit contract for ideal-digital adapters: update advances only when
@@ -204,6 +223,30 @@ function parallelMemory(selPin, terminals, fill, eeprom) {
         const changed=update(part,state,read,undefined,(address,byte)=>writes.push([address,byte]));
         return {changed,commit:()=>{for(const [address,byte] of writes)state.mem[address]=byte;}};
     };
+    // The compiled digital bridge validates the physical pins before staging
+    // a cycle. It uses the same turnaround and write-edge rules as update().
+    model.previewDigital = (part, state, cycle, address, byte) => {
+        let pendingAddress, pendingByte;
+        const turnaround = state._cycle !== cycle;
+        const defer = turnaround && state._cycle === 'write' ? (a, data) => {
+            pendingAddress = a;
+            pendingByte = data;
+        } : null;
+        const changed = advance(part, state, 5, cycle, address, byte, defer, true);
+        return {changed, output: state._out, needsSample: turnaround && cycle !== 'idle',
+            commit: pendingAddress === undefined ? commitNothing :
+            () => { state.mem[pendingAddress] = pendingByte; }};
+    };
+    // On the packed path drives and the pending write are replaced as a
+    // whole, so a staging adapter may retain the prior references.
+    model.shareableDigitalPreview = model.previewDigital;
+    // A settlement which has sampled every peer bank can commit the same
+    // transition in place instead of previewing it on a copied state.
+    model.advanceDigital = (part, state, cycle, address, byte) => {
+        advance(part, state, 5, cycle, address, byte, null, true);
+    };
+    // Replacing previewDigital also invalidates the in-place opt-in.
+    model.inPlaceDigitalPreview = model.previewDigital;
     return model;
 }
 

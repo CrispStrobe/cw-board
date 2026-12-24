@@ -108,6 +108,19 @@ for (const backend of ['reference', 'compiled']) {
         assert.throws(() => board.stepPhase(), /FLOATING: pic\.ir0/);
     });
 
+    test(`${backend}: the PIC samples a held input again after reset`, () => {
+        const board = boot(backend, initialize, {
+            editWires: wires => wires.map(link => link.to !== 'pic' || link.toTerminal !== 'ir5' ?
+                link : {...link, from: 'inputs', fromTerminal: 'vcc'})
+        });
+        board.stepPhase();
+        assert.equal(board.snapshot().pic.inputs, 1 << 5);
+        board.stepPhase({reset: true});
+        assert.equal(board.snapshot().pic.inputs, 0);
+        board.stepPhase();
+        assert.equal(board.snapshot().pic.inputs, 1 << 5);
+    });
+
     test(`${backend}: READY# holds a poll acknowledge, and RESET cancels the stalled cycle`, () => {
         const preamble = [...initialize, ...startTimer, ...armPoll];
         const board = boot(backend, [...preamble, ...sample]);

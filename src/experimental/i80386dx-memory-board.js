@@ -3,12 +3,40 @@ import {registerBusMemory} from '../devices/bus-memory.js';
 import {I8254} from '../i8254.js';
 import {I8259} from '../i8259.js';
 import {NS16C550} from '../ns16c550.js';
+import {NativeI80386DXPIT} from './wired-kernel/i80386dx-pit.js';
+import {NativeI80386DXUART} from './wired-kernel/i80386dx-uart.js';
+import {FDC_PORT_BASE, chsToLba, imageSize} from '../upd765.js';
 import {CompiledDigitalCircuit} from './compiled-digital-circuit.js';
 import {CircuitFault, DigitalCircuit, bitDrives, bitPins, readBits} from './digital-circuit.js';
-import {decodeI80386DXInterruptAcknowledge} from './i80386dx-bus.js';
+import {decodeI80386DXInterruptAcknowledge, I80386DXBus, I80386DX_CONTROL_PINS, I80386DX_IDLE_CONTROL} from './i80386dx-bus.js';
+import {NativeI80386DXBus} from './wired-kernel/i80386dx-bus.js';
+import {create386DXMemoryDecoder} from './wired-kernel/evaluator-contract.js';
+import {createNativeMemoryCircuit} from './wired-kernel/memory-circuit.js';
+import {Wired386DX8237, Wired386DX8237Cascade} from './i80386dx-8237.js';
+import {Wired386DXFloppy} from './i80386dx-fdc.js';
+import {
+    assembleInt13BootSector, assembleInt13WriteBootSector, assembleWiredFloppyIRQ, assembleWiredInt13, wiredDisketteParameters,
+    WIRED_DISKETTE_PARAMETERS, WIRED_INT13_ENTRY
+} from './i80386dx-int13-rom.js';
 import {I80386DXBootCPU} from './i80386dx-boot-cpu.js';
+import {createDecodedInstructions, STAMP_LINES, stampOf} from './i80386dx-direct-instructions.js';
+import {createFetchedInstructions} from './i80386dx-general-path.js';
+import {
+    assembleWiredClock, assembleWiredTimerIRQ, BIOS_MIDNIGHT, BIOS_TICKS, WIRED_CLOCK_ENTRY, WIRED_TIMER_HOOK_ENTRY, WIRED_TIMER_IRQ_ENTRY
+} from './i80386dx-clock-rom.js';
+import {
+    assembleWiredKeyboard, WIRED_KEYBOARD_BUFFER_END, WIRED_KEYBOARD_BUFFER_START, WIRED_KEYBOARD_ENTRY
+} from './i80386dx-keyboard-rom.js';
+import {assembleWiredSerialInit, WIRED_SERIAL_INIT_ENTRY} from './i80386dx-serial-rom.js';
+import {
+    assembleWiredVideo, assembleWiredVideoData, WIRED_TEXT_BASE, WIRED_TEXT_PAGE_BYTES, WIRED_VIDEO_ENTRY
+} from './i80386dx-video-rom.js';
 import {I80386DXPGA, I80386DX_PGA132, I80386DX_PGA_IDLE_INPUTS, i80386DXPackagePin} from './i80386dx-pga.js';
-import {DigitalBusMemoryAdapter, settleBusMemories} from './latched-memory-components.js';
+import {joinNets, recoverMemoryMap} from './i80386dx-wiring.js';
+import {createMaskedBusMemorySettlement, DigitalBusMemoryAdapter, settleBusMemories} from './latched-memory-components.js';
+
+// Hosts look optional features up on this module.
+export {createI80386DXCircuitBoard} from './i80386dx-circuit.js';
 
 const ADDRESS = bitPins('a', 32).slice(2);
 const CHIP_ADDRESS = bitPins('a', 14);
@@ -16,16 +44,40 @@ const DATA = bitPins('d', 32);
 const ENABLE = bitPins('be', 4).map(pin => `${pin}_n`);
 const DECODE_INPUTS = [...ADDRESS, ...ENABLE, 'w_r', 'm_io'];
 const ROM_SIZE = 0x10000;
+let instructionsRehearsed = false;
+const SRAM_BANK_BYTES = 0x20000;
+export const I80386DX_SRAM_BYTES = Object.freeze([0x10000, 0x20000, 0x40000, 0xa0000]);
+const WIRED_MEMORY_SIZE_ENTRY = 0x220;
+const WIRED_EQUIPMENT_ENTRY = 0x230;
+const BIOS_EQUIPMENT_WORD = 0x410;
+const BIOS_CONVENTIONAL_MEMORY_KIB = 0x413;
 const COM1_BASE = 0x3f8;
+const COM1_9600_8N1 = [
+    0xba, 0xfb, 0x03, 0xb0, 0x80, 0xee, // LCR: enable divisor latch
+    0xba, 0xf8, 0x03, 0xb0, 0x0c, 0xee, // DLL: divisor 12
+    0xba, 0xf9, 0x03, 0xb0, 0x00, 0xee, // DLM: divisor high byte
+    0xba, 0xfb, 0x03, 0xb0, 0x03, 0xee  // LCR: 8 data bits, one stop bit, no parity
+];
 const PIC_BASE = 0x20;
 const PIC_IRQ = bitPins('ir', 8);
 const PIT_BASE = 0x40;
 const PIT_CLOCK_HALF_PERIOD = 4;
-const BYTE_IO_PINS = [...ADDRESS, ...ENABLE, 'm_io', 'w_r', ...DATA];
+const MEMORY_CYCLE_PHASES = 4;
+const FLOPPY_BYTE_PHASES = 8;
+const SHARED_FLOPPY_BYTE_PHASES = 10;
+const ISA_BUS_YIELD_PHASES = 3;
+// A cycle without an early address takes one wait state on the pipelined board.
+const PIPELINE_START_PHASES = 6;
+const PIPELINE_OUTPUTS = ['na_n', 'latch_enable'];
+const LATCHED = [...ADDRESS, ...ENABLE, 'w_r', 'm_io', 'd_c'];
+const IO_SELECT_PINS = [...ADDRESS, ...ENABLE, 'm_io'];
+const BYTE_IO_PINS = [...IO_SELECT_PINS, 'w_r', ...DATA];
+const BYTE_ENABLE_LANES = [0b1110, 0b1101, 0b1011, 0b0111];
 const INTA_INPUTS = [...ADDRESS, ...ENABLE, 'm_io', 'd_c', 'lock_n'];
 const RELEASED_DATA = Object.fromEntries(DATA.map(pin => [pin, 'Z']));
 const wire = (from, fromTerminal, to, toTerminal = fromTerminal) => ({from, fromTerminal, to, toTerminal});
 const ramSelect = lane => `ram${lane}_cs_n`;
+const textSelect = lane => `text${lane}_cs_n`;
 
 export function createI80386DXBootROM() {
     const rom = new Uint8Array(ROM_SIZE).fill(0xff);
@@ -41,13 +93,331 @@ export function createI80386DXBootROM() {
     return rom;
 }
 
+function dmaModeBits(mode) {
+    switch (mode) {
+    case 'demand': return 0x00;
+    case 'single': return 0x40;
+    case 'block': return 0x80;
+    default: throw new RangeError('DMA mode must be demand, single or block');
+    }
+}
+
+export function createI80386DX8237ROM({cascade = false, mode = 'single', autoInit = false} = {}) {
+    const rom = createI80386DXBootROM();
+    rom.set([
+        ...(cascade ? [
+            0xb0, 0xc0, 0xe6, 0xd6, // Put AT channel 4 in cascade mode
+            0xb0, 0x00, 0xe6, 0xd4  // Unmask AT channel 4
+        ] : []),
+        0xb0, 0x00, 0xe6, 0x81,             // Channel 2 page 0
+        0xe6, 0x0c,                         // Clear the first/last flip-flop
+        0xb0, 0x03, 0xe6, 0x04,             // DMA address low
+        0xb0, 0x05, 0xe6, 0x04,             // DMA address high
+        0xb0, 0x03, 0xe6, 0x05,             // Four bytes, count low
+        0xb0, 0x00, 0xe6, 0x05,             // Count high
+        0xb0, dmaModeBits(mode) | (autoInit ? 0x16 : 0x06), 0xe6, 0x0b, // Channel 2 write to memory
+        0xb0, 0x02, 0xe6, 0x0a,             // Unmask channel 2
+        0xe4, 0x08, 0xa8, 0x04, 0x74, 0xfa, // Poll terminal count on channel 2
+        0x66, 0xa1, 0x03, 0x05,             // MOV EAX,[0503h]
+        0xe6, 0x80, 0xf4                    // Report the byte and halt
+    ], 0x100);
+    return rom;
+}
+
+function programWordDMA(channel, page, address, mode = 'single', autoInit = false) {
+    const pagePort = {5: 0x8b, 6: 0x89, 7: 0x8a}[channel];
+    if (pagePort === undefined) throw new RangeError('expected AT DMA word channel 5, 6 or 7');
+    const localChannel = channel - 4;
+    const addressPort = 0xc0 + localChannel * 4;
+    const countPort = addressPort + 2;
+    return [
+        0xb0, page, 0xe6, pagePort,
+        0xe6, 0xd8,                                     // Clear the first/last flip-flop
+        0xb0, address & 0xff, 0xe6, addressPort,          // Word address low
+        0xb0, address >>> 8, 0xe6, addressPort,
+        0xb0, 0x01, 0xe6, countPort,                     // Two words
+        0xb0, 0x00, 0xe6, countPort,
+        0xb0, dmaModeBits(mode) | (autoInit ? 0x14 : 4) | localChannel, 0xe6, 0xd6, // Write to memory
+        0xb0, localChannel, 0xe6, 0xd4,                 // Unmask the word channel
+        0xe4, 0xd0, 0xa8, 1 << localChannel, 0x74, 0xfa // Poll terminal count
+    ];
+}
+
+export function createI80386DX8237WordROM({channel = 5, mode = 'single', autoInit = false} = {}) {
+    const rom = createI80386DXBootROM();
+    rom.set([
+        ...programWordDMA(channel, 0, 0x281, mode, autoInit),
+        0x66, 0xa1, 0x02, 0x05, // MOV EAX,[0502h]
+        0xe6, 0x80, 0xf4
+    ], 0x100);
+    return rom;
+}
+
+export function createI80386DX8237WordWrapROM({channel = 6} = {}) {
+    const rom = createI80386DXBootROM();
+    rom.set([
+        ...programWordDMA(channel, 3, 0xffff), // Bit zero of the page latch is ignored
+        0xb8, 0x00, 0x30, 0x8e, 0xd8,        // DS = 3000h
+        0xa1, 0xfe, 0xff, 0xe6, 0x80,        // Read and report the word at 3FFFEh
+        0xb8, 0x00, 0x20, 0x8e, 0xd8,        // DS = 2000h
+        0xa1, 0x00, 0x00, 0xe6, 0x80, 0xf4   // Read and report the word at 20000h
+    ], 0x100);
+    return rom;
+}
+
+export function createI80386DXFloppyDemoImage() {
+    return {
+        floppyImage: Uint8Array.from({length: 512}, (_, index) => (0x5a + index * 37 + (index >>> 8)) & 0xff),
+        floppyGeometry: {cylinders: 1, heads: 1, sectors: 1, bytesPerSector: 512}
+    };
+}
+
+function floppyTransferProgram({
+    count, destination, cascade, pic, interrupts = false, initialize = true, sector = 1, resultsAt = 0x510,
+    write = false, irqAddress = 0x200
+}) {
+    const resetReplies = Array.from({length: 4}, () => [0xb0, 0x08, 0xee, 0xec, 0xec]).flat();
+    const dataCommand = [write ? 0x45 : 0x46, 0x00, 0x00, 0x00, sector, 0x02, sector, 0x1b, 0xff];
+    const results = Array.from({length: 7}, (_, index) => {
+        const address = resultsAt + index;
+        return [0xec, 0xa2, address & 0xff, address >>> 8];
+    }).flat();
+    return [
+        ...(initialize && interrupts ? [
+            0xbc, 0x00, 0x80,                                  // Stack at 0000:8000
+            0x66, 0xb8, irqAddress & 0xff, irqAddress >>> 8, 0x00, 0xf0,
+            0x66, 0xa3, 0x38, 0x00                           // Install IRQ6 vector
+        ] : []),
+        ...(initialize && cascade ? [0xb0, 0xc0, 0xe6, 0xd6, 0xb0, 0x00, 0xe6, 0xd4] : []),
+        0xb0, 0x00, 0xe6, 0x81,                               // DMA channel 2 page 0
+        0xe6, 0x0c,                                           // Reset the first/last flip-flop
+        0xb0, destination & 0xff, 0xe6, 0x04,                 // Destination address
+        0xb0, destination >>> 8, 0xe6, 0x04,
+        0xb0, (count - 1) & 0xff, 0xe6, 0x05,
+        0xb0, (count - 1) >>> 8, 0xe6, 0x05,
+        0xb0, write ? 0x4a : 0x46, 0xe6, 0x0b,                // Single transfer in the requested direction
+        0xb0, 0x02, 0xe6, 0x0a,                               // Unmask channel 2
+        ...(initialize ? [
+            0xba, 0xf2, 0x03, 0xb0, 0x1c, 0xee,              // DOR: motor A, DMA and reset release
+            0xba, 0xf5, 0x03, ...resetReplies,                // Drain four reset results
+            ...(pic ? [
+                0xb0, 0x13, 0xe6, 0x20, 0xb0, 0x08, 0xe6, 0x21,
+                0xb0, 0x01, 0xe6, 0x21, 0xb0, 0xbf, 0xe6, 0x21
+            ] : []),
+            0xb0, 0x03, 0xee, 0xb0, 0xdf, 0xee, 0xb0, 0x02, 0xee // SPECIFY: DMA enabled
+        ] : [0xba, 0xf5, 0x03]),
+        ...dataCommand.flatMap(byte => [0xb0, byte, 0xee]),
+        ...(interrupts ? [
+            0xfb, 0xf4, 0xfa                                  // Enable IRQ6, wait, then clear IF for handoff
+        ] : [
+            0xba, 0xf4, 0x03, 0xec, 0xa8, 0x40, 0x74, 0xfb   // Wait for FDC result direction
+        ]),
+        ...(pic && !interrupts ? [
+            0xb0, 0x0c, 0xe6, 0x20, 0xe4, 0x20, 0xa2, 0x18, 0x05,
+            0xb0, 0x20, 0xe6, 0x20
+        ] : []),
+        0xba, 0xf5, 0x03, ...results,
+        0xa0, resultsAt & 0xff, resultsAt >>> 8, 0xa8, 0xc0, 0x74, 0x03,
+        0xe6, 0x80, 0xf4                                     // Report failed ST0 at POST
+    ];
+}
+
+function floppyBootHandoff(destination) {
+    const signature = destination + 0x1fe;
+    return [
+        0xe4, 0x08, 0xa8, 0x04, 0x75, 0x05,                      // Require DMA terminal count
+        0xb0, 0xe2, 0xe6, 0x80, 0xf4,                            // Report incomplete DMA
+        0xa1, signature & 0xff, signature >>> 8,
+        0x3d, 0x55, 0xaa, 0x75, 0x08,                            // Require the 55h AAh signature
+        0xba, 0x00, 0x00,                                        // Drive A in DL
+        0xea, destination & 0xff, destination >>> 8, 0x00, 0x00, // Far jump to the loaded sector
+        0xb0, 0xe1, 0xe6, 0x80, 0xf4                             // Report an invalid boot signature
+    ];
+}
+
+export function createI80386DXFloppyROM({count = 512, cascade = true, pic = false} = {}) {
+    if (!Number.isInteger(count) || count < 4 || count > 512) throw new RangeError('floppy read must cover 4–512 bytes');
+    const rom = createI80386DXBootROM();
+    rom.set([
+        ...floppyTransferProgram({count, destination: 0x600, cascade, pic}),
+        0x66, 0xa1, 0x00, 0x06, 0xe6, 0x80, 0xf4
+    ], 0x100);
+    return rom;
+}
+
+export function createI80386DXFloppyBootImage() {
+    const {floppyImage, floppyGeometry} = createI80386DXFloppyDemoImage();
+    floppyImage.fill(0);
+    floppyImage.set([
+        0x66, 0xa1, 0x00, 0x7d, // Read a marker from within the disk-loaded sector
+        0x66, 0xa3, 0x00, 0x05, // Copy it to SRAM below the boot sector
+        0xe6, 0x80, 0xf4        // Report the low byte and halt
+    ]);
+    floppyImage.set([0xb7, 0x42, 0x57, 0x33], 0x100);
+    floppyImage.set([0x55, 0xaa], 0x1fe);
+    return {floppyImage, floppyGeometry};
+}
+
+function biosDataWordInterrupt(address) {
+    return [
+        0x1e, 0xb8, 0x00, 0x00, 0x8e, 0xd8, // Save DS and select the BIOS data area.
+        0xa1, address & 0xff, address >>> 8, 0x1f, 0xcf
+    ];
+}
+
+export function createI80386DXFloppyBootROM({cascade = true, int13 = false, floppyGeometry, serialTeletype = false, sramBytes = 0x10000, pit = false} = {}) {
+    if (!I80386DX_SRAM_BYTES.includes(sramBytes)) throw new RangeError('SRAM must be 64, 128, 256 or 640 KiB');
+    const rom = createI80386DXBootROM();
+    const diskette = int13 ? wiredDisketteParameters(floppyGeometry) : null;
+    const memoryKiB = sramBytes >>> 10;
+    const equipment = 0x0001 | (serialTeletype ? 0x0200 : 0); // One floppy drive and optionally one UART.
+    const bootstrap = int13 || serialTeletype ? 0x800 : 0x100;
+    if (bootstrap !== 0x100) {
+        const displacement = bootstrap - 0x103;
+        rom.set([0xe9, displacement & 0xff, displacement >>> 8], 0x100);
+    }
+    rom.set([
+        ...(serialTeletype ? [
+            0x66, 0xb8, WIRED_VIDEO_ENTRY & 0xff, WIRED_VIDEO_ENTRY >>> 8, 0x00, 0xf0,
+            0x66, 0xa3, 0x40, 0x00, // Vector 10h points to the serial text service
+            0x66, 0xb8, WIRED_SERIAL_INIT_ENTRY & 0xff, WIRED_SERIAL_INIT_ENTRY >>> 8, 0x00, 0xf0,
+            0x66, 0xa3, 0x50, 0x00, // Vector 14h points to the serial initialization service
+            0x66, 0xb8, WIRED_KEYBOARD_ENTRY & 0xff, WIRED_KEYBOARD_ENTRY >>> 8, 0x00, 0xf0,
+            0x66, 0xa3, 0x58, 0x00, // Vector 16h points to the serial keyboard service
+            0xb8, WIRED_KEYBOARD_BUFFER_START, 0x00,
+            0xa3, 0x1a, 0x04, // BDA keyboard head
+            0xa3, 0x1c, 0x04, // BDA keyboard tail
+            0xa3, 0x80, 0x04, // BDA keyboard buffer start
+            0xb8, WIRED_KEYBOARD_BUFFER_END, 0x00,
+            0xa3, 0x82, 0x04, // BDA keyboard buffer end
+            0xb8, COM1_BASE & 0xff, COM1_BASE >>> 8, 0xa3, 0x00, 0x04, // BDA COM1 base port
+            ...assembleWiredVideoData(),
+            ...COM1_9600_8N1
+        ] : []),
+        ...(int13 ? [
+            0x66, 0xb8, WIRED_EQUIPMENT_ENTRY & 0xff, WIRED_EQUIPMENT_ENTRY >>> 8, 0x00, 0xf0,
+            0x66, 0xa3, 0x44, 0x00,                          // INT 11h equipment query
+            0xb8, equipment & 0xff, equipment >>> 8,
+            0xa3, BIOS_EQUIPMENT_WORD & 0xff, BIOS_EQUIPMENT_WORD >>> 8,
+            0x66, 0xb8, WIRED_MEMORY_SIZE_ENTRY & 0xff, WIRED_MEMORY_SIZE_ENTRY >>> 8, 0x00, 0xf0,
+            0x66, 0xa3, 0x48, 0x00,                          // INT 12h reports the BIOS data area value
+            0xb8, memoryKiB & 0xff, memoryKiB >>> 8,
+            0xa3, BIOS_CONVENTIONAL_MEMORY_KIB & 0xff, BIOS_CONVENTIONAL_MEMORY_KIB >>> 8,
+            0x66, 0xb8, WIRED_INT13_ENTRY & 0xff, WIRED_INT13_ENTRY >>> 8, 0x00, 0xf0,
+            0x66, 0xa3, 0x4c, 0x00,                          // Vector 13h points to the disk service
+            0x66, 0xb8, WIRED_CLOCK_ENTRY & 0xff, WIRED_CLOCK_ENTRY >>> 8, 0x00, 0xf0,
+            0x66, 0xa3, 0x68, 0x00,                          // INT 1Ah BIOS clock services
+            0x66, 0xb8, WIRED_TIMER_HOOK_ENTRY & 0xff, WIRED_TIMER_HOOK_ENTRY >>> 8, 0x00, 0xf0,
+            0x66, 0xa3, 0x70, 0x00,                          // INT 1Ch guest clock hook
+            0x66, 0xb8, 0x00, 0x00, 0x00, 0x00,
+            0x66, 0xa3, BIOS_TICKS & 0xff, BIOS_TICKS >>> 8,
+            0xa2, BIOS_MIDNIGHT & 0xff, BIOS_MIDNIGHT >>> 8,
+            0xb0, 0x00, 0xa2, 0x41, 0x04,                   // Clear BIOS diskette status on boot
+            ...(diskette ? [
+                0x66, 0xb8, WIRED_DISKETTE_PARAMETERS & 0xff, WIRED_DISKETTE_PARAMETERS >>> 8, 0x00, 0xf0,
+                0x66, 0xa3, 0x78, 0x00                     // Vector 1Eh points to the parameter table
+            ] : [])
+        ] : []),
+        ...(int13 && pit ? [
+            0x66, 0xb8, WIRED_TIMER_IRQ_ENTRY & 0xff, WIRED_TIMER_IRQ_ENTRY >>> 8, 0x00, 0xf0,
+            0x66, 0xa3, 0x20, 0x00,                          // Install IRQ0 before initializing the PIC
+            0xb0, 0x36, 0xe6, 0x43,                          // PIT channel 0, mode 3, low/high bytes
+            0xb0, 0x00, 0xe6, 0x40, 0xe6, 0x40              // Divisor 65,536
+        ] : []),
+        ...floppyTransferProgram({count: 512, destination: 0x7c00, cascade, pic: true, interrupts: true}),
+        // Keep IRQ0 masked while the bootstrap waits on the floppy IRQ.
+        ...(int13 && pit ? [0xb0, 0xbe, 0xe6, 0x21] : []),
+        ...floppyBootHandoff(0x7c00)
+    ], bootstrap);
+    if (int13) {
+        rom.set(assembleWiredFloppyIRQ(0x200), 0x200);
+        rom.set(biosDataWordInterrupt(BIOS_CONVENTIONAL_MEMORY_KIB), WIRED_MEMORY_SIZE_ENTRY);
+        rom.set(biosDataWordInterrupt(BIOS_EQUIPMENT_WORD), WIRED_EQUIPMENT_ENTRY);
+        rom.set(assembleWiredClock(), WIRED_CLOCK_ENTRY);
+        rom[WIRED_TIMER_HOOK_ENTRY] = 0xcf; // Default INT 1Ch handler returns immediately.
+        if (pit) rom.set(assembleWiredTimerIRQ(), WIRED_TIMER_IRQ_ENTRY);
+        const diskBIOS = assembleWiredInt13(diskette, sramBytes);
+        if (WIRED_INT13_ENTRY + diskBIOS.length > bootstrap) {
+            throw new RangeError('disk BIOS overlaps the floppy bootstrap');
+        }
+        rom.set(diskBIOS, WIRED_INT13_ENTRY);
+    } else {
+        rom.set([0xb0, 0x20, 0xe6, 0x20, 0xcf], 0x200); // IRQ6 handler: PIC EOI and IRET
+    }
+    if (serialTeletype) {
+        rom.set(assembleWiredVideo(COM1_BASE), WIRED_VIDEO_ENTRY);
+        rom.set(assembleWiredKeyboard(), WIRED_KEYBOARD_ENTRY);
+        rom.set(assembleWiredSerialInit(COM1_BASE), WIRED_SERIAL_INIT_ENTRY);
+    }
+    return rom;
+}
+
+export function createI80386DXFloppyStage2Image({int13 = false, trackRead = false, seekRead = false} = {}) {
+    const count = trackRead || seekRead ? 2 : 1;
+    const cylinder = seekRead ? 1 : 0;
+    const head = seekRead ? 1 : 0;
+    const floppyGeometry = {cylinders: 1 + cylinder, heads: 1 + head, sectors: 1 + count, bytesPerSector: 512};
+    const payloadOffset = chsToLba(floppyGeometry, cylinder, head, 2) * 512;
+    const floppyImage = new Uint8Array(imageSize(floppyGeometry));
+    const bootRequest = seekRead ? {count, cylinder, head, segment: 0x800, offset: 0} : {count};
+    floppyImage.set(int13 || trackRead || seekRead ? assembleInt13BootSector(bootRequest) : [
+        0xb0, 0xb7, 0xe6, 0x80, // First-sector POST
+        ...floppyTransferProgram({count: 512, destination: 0x8000, interrupts: true, initialize: false,
+            sector: 2, resultsAt: 0x520}),
+        ...floppyBootHandoff(0x8000)
+    ]);
+    floppyImage.set([0x55, 0xaa], 0x1fe);
+    floppyImage.set([
+        0xba, 0xfb, 0x03, 0xb0, 0x03, 0xee,             // COM1 line control: 8 data bits
+        0xba, 0xf8, 0x03,
+        ...[...'Stage 2\r\n'].flatMap(char => [0xb0, char.charCodeAt(0), 0xee]),
+        0x66, 0xa1, 0x00, count === 2 ? 0x83 : 0x81,      // Marker from the last loaded sector
+        0x66, 0xa3, 0x00, 0x05, 0xe6, 0x80, 0xf4
+    ], payloadOffset);
+    if (count === 2) {
+        floppyImage.set(Uint8Array.from({length: 512}, (_, index) => (index * 29 + 7) & 0xff), payloadOffset + 512);
+    }
+    floppyImage.set([0xd2, 0x42, 0x57, 0x33], payloadOffset + (count - 1) * 512 + 0x100);
+    floppyImage.set([0x55, 0xaa], payloadOffset + 0x1fe);
+    return {floppyImage, floppyGeometry};
+}
+
+export function createI80386DXFloppyWriteROM({count = 512, cascade = true} = {}) {
+    if (!Number.isInteger(count) || count < 4 || count > 512) throw new RangeError('floppy write must cover 4–512 bytes');
+    const rom = createI80386DXBootROM();
+    const settings = {cascade, pic: true, interrupts: true, irqAddress: 0x300};
+    rom.set([
+        ...floppyTransferProgram({...settings, count: 512, destination: 0x600}),
+        0x66, 0xb8, 0xd6, 0x6b, 0x34, 0x21, 0x66, 0xa3, 0x00, 0x06,
+        0x66, 0xb8, 0xfe, 0xdc, 0xba, 0x98, 0x66, 0xa3, 0xfc, 0x07,
+        ...floppyTransferProgram({...settings, count, destination: 0x600, initialize: false, write: true,
+            sector: 2, resultsAt: 0x520}),
+        ...floppyTransferProgram({...settings, count: 512, destination: 0x800, initialize: false,
+            sector: 2, resultsAt: 0x530}),
+        0x66, 0xa1, 0x00, 0x08, 0xe6, 0x80, 0xf4
+    ], 0x100);
+    rom.set([0xb0, 0x20, 0xe6, 0x20, 0xcf], 0x300); // IRQ6 handler: PIC EOI and IRET
+    return rom;
+}
+
+export function createI80386DXFloppyWriteImage() {
+    const {floppyImage: source, floppyGeometry} = createI80386DXFloppyDemoImage();
+    const floppyImage = new Uint8Array(1024).fill(0xe5);
+    floppyImage.set(source);
+    return {floppyImage, floppyGeometry: {...floppyGeometry, sectors: 2}};
+}
+
+export function createI80386DXFloppyBIOSWriteImage() {
+    const media = createI80386DXFloppyWriteImage();
+    media.floppyImage.set(assembleInt13WriteBootSector());
+    media.floppyImage.set([0x55, 0xaa], 0x1fe);
+    return media;
+}
+
 export function createI80386DXCOM1EchoROM() {
     const rom = createI80386DXBootROM();
     rom.set([
-        0xba, 0xfb, 0x03, 0xb0, 0x80, 0xee, // LCR: enable divisor latch
-        0xba, 0xf8, 0x03, 0xb0, 0x0c, 0xee, // DLL: divisor 12
-        0xba, 0xf9, 0x03, 0xb0, 0x00, 0xee, // DLM: divisor high byte
-        0xba, 0xfb, 0x03, 0xb0, 0x03, 0xee, // LCR: 8 data bits, one stop bit, no parity
+        ...COM1_9600_8N1,
         0xba, 0xfa, 0x03, 0xb0, 0x01, 0xee, // FCR: enable FIFO
         0xba, 0xfd, 0x03,                   // poll: MOV DX, COM1 + 5
         0xec,                               // check: IN AL, DX
@@ -80,6 +450,45 @@ export function createI80386DXTimerPollROM() {
     return rom;
 }
 
+export function createI80386DXCOM1InterruptROM() {
+    const rom = createI80386DXBootROM();
+    rom.set([
+        0xbc, 0x00, 0x80,                   // MOV SP,8000h
+        0x66, 0xb8, 0x00, 0x02, 0x00, 0xf0, // MOV EAX,F0000200h
+        0x66, 0xa3, 0x30, 0x00,             // Set vector 0Ch to F000:0200
+        0xb0, 0x13, 0xe6, 0x20,             // PIC ICW1: single, edge-triggered
+        0xb0, 0x08, 0xe6, 0x21,             // PIC ICW2: vector base 8
+        0xb0, 0x01, 0xe6, 0x21,             // PIC ICW4: explicit EOI
+        0xb0, 0xef, 0xe6, 0x21,             // Unmask IRQ4 only
+        ...COM1_9600_8N1,
+        0xba, 0xfa, 0x03, 0xb0, 0x01, 0xee, // FCR: enable FIFO, trigger at one byte
+        0xba, 0xfc, 0x03, 0xb0, 0x08, 0xee, // MCR: OUT2 gates the board's IRQ line
+        0xba, 0xf9, 0x03, 0xb0, 0x01, 0xee, // IER: enable receive-data IRQ
+        0xfb, 0xf4, 0xeb, 0xfd              // STI; wait: HLT; JMP wait
+    ], 0x100);
+    rom.set([
+        0xba, 0xfd, 0x03, 0xec,       // drain: Read LSR
+        0xa8, 0x01, 0x74, 0x07,       // Finish when LSR says the FIFO is empty
+        0xba, 0xf8, 0x03, 0xec, 0xee, // Read RBR and echo the byte
+        0xeb, 0xf1,                   // JMP drain
+        0xb0, 0x20, 0xe6, 0x20,       // PIC nonspecific EOI
+        0xcf                          // IRET
+    ], 0x200);
+    return rom;
+}
+
+export function createI80386DXNMIROM() {
+    const rom = createI80386DXBootROM();
+    rom.set([
+        0xbc, 0x00, 0x80,                   // MOV SP,8000h
+        0x66, 0xb8, 0x00, 0x02, 0x00, 0xf0, // MOV EAX,F0000200h
+        0x66, 0xa3, 0x08, 0x00,             // Set vector 2 to F000:0200
+        0xfa, 0xf4, 0xeb, 0xfd              // CLI; wait: HLT; JMP wait
+    ], 0x100);
+    rom.set([0xb0, 0x02, 0xe6, 0x80, 0xcf], 0x200); // Report vector 2, then IRET
+    return rom;
+}
+
 export function createI80386DXTimerInterruptROM() {
     const rom = createI80386DXBootROM();
     rom.set([
@@ -104,15 +513,10 @@ export function createI80386DXTimerInterruptROM() {
     return rom;
 }
 
-function byteIOAccess(circuit, part, base, size) {
-    const read = pin => circuit.read(part, pin);
+function byteIOAddress(read) {
     if (read('m_io') !== 0) return null;
     const address = readBits(ADDRESS, read);
-    if (address === null) return null;
-    const offset = address * 4 - base;
-    if (offset < 0 || offset >= size) return null;
-    const lane = [0b1110, 0b1101, 0b1011, 0b0111].indexOf(readBits(ENABLE, read));
-    return lane < 0 ? null : {register: offset + lane, lane};
+    return address === null ? null : address * 4;
 }
 
 function validateTimerAccess(register, write, value) {
@@ -147,84 +551,145 @@ function validatePICAccess(controller, register, write, value) {
     }
 }
 
-function memoryDecoder(romLowAlias) {
-    const outputs = ['rom_cs_n', 'ram_oe_n', 'ram_selected', 'post_selected', ...ENABLE.map((_, lane) => ramSelect(lane))];
-    return {
-        id: 'decode', pins: [...DECODE_INPUTS, ...outputs], outputs,
-        evaluate(read) {
-            const word = readBits(ADDRESS, read);
-            const address = word === null ? -1 : word * 4;
-            const memory = read('m_io') === 1;
-            const write = read('w_r') === 1;
-            const ram = memory && address >= 0 && address < 0x10000;
-            const rom = memory && !write && (address >= 0xffff0000 ||
-                (romLowAlias && address >= 0xf0000 && address < 0x100000));
-            const post = address === 0x80 && read('m_io') === 0 && write &&
-                read('be0_n') === 0 && ENABLE.slice(1).every(pin => read(pin) === 1);
-            return {
-                rom_cs_n: Number(!rom),
-                ram_oe_n: Number(!ram || write),
-                ram_selected: Number(ram),
-                post_selected: Number(post),
-                ...Object.fromEntries(ENABLE.map((pin, lane) => [
-                    ramSelect(lane), Number(!ram || (write && read(pin) !== 0))
-                ]))
-            };
-        }
-    };
-}
 
 export function createI80386DXMemoryBoard({
     enabled = false,
-    rom = createI80386DXBootROM(),
+    rom,
     romLowAlias = true,
+    sramBytes = 0x10000,
     netBackend = 'reference',
     cpuPackage = 'signals',
     com1 = false,
     pit = false,
     pic = false,
     interrupts = false,
-    editWires = wires => wires
+    nmi = false,
+    atDMA = false,
+    floppy = false,
+    floppyBIOS = false,
+    floppyImage,
+    floppyGeometry,
+    floppyWritable = false,
+    isa8237 = atDMA || floppy,
+    dma = isa8237,
+    hold = dma,
+    pipelining = false,
+    editWires = wires => wires,
+    checkpoint,
+    nativeBusModule,
+    nativeUARTModule,
+    nativePITModule
 } = {}) {
     if (!['signals', 'pga132'].includes(cpuPackage)) throw new RangeError('cpuPackage');
     const pga = cpuPackage === 'pga132';
+    const compiled = netBackend === 'compiled';
     if (typeof interrupts !== 'boolean') throw new TypeError('interrupts');
     if (interrupts && !pic) throw new RangeError('interrupts requires the wired PIC');
-    const cpu = pga ? new I80386DXPGA({enabled, interrupts}) : new I80386DXBootCPU({enabled, interrupts});
+    if (typeof nmi !== 'boolean') throw new TypeError('nmi');
+    if (typeof hold !== 'boolean' || typeof dma !== 'boolean') throw new TypeError('hold and dma must be boolean');
+    if (typeof pipelining !== 'boolean') throw new TypeError('pipelining');
+    if (pipelining && nativeBusModule !== undefined) throw new RangeError('pipelining requires the JavaScript bus');
+    if (typeof isa8237 !== 'boolean' || typeof atDMA !== 'boolean') throw new TypeError('isa8237 and atDMA must be boolean');
+    if (typeof floppy !== 'boolean' || typeof floppyWritable !== 'boolean') {
+        throw new TypeError('floppy and floppyWritable must be boolean');
+    }
+    if (typeof floppyBIOS !== 'boolean') throw new TypeError('floppyBIOS must be boolean');
+    if (floppy && !isa8237) throw new RangeError('floppy requires wired DMA channel 2');
+    if (!floppy && (floppyImage !== undefined || floppyGeometry !== undefined || floppyWritable)) throw new RangeError('floppy media requires a floppy controller');
+    if (atDMA && !isa8237) throw new RangeError('AT DMA cascade requires the primary 8237');
+    if (dma && !hold) throw new RangeError('DMA requires HOLD/HLDA');
+    if (isa8237 && !dma) throw new RangeError('8237 requires the wired DMA master');
+    if (floppyBIOS && (!floppy || floppyImage === undefined || !pic || !interrupts || !romLowAlias)) {
+        throw new RangeError('floppyBIOS requires mounted media, the wired PIC and interrupts, and the low ROM alias');
+    }
+    if (floppyBIOS && rom !== undefined) throw new RangeError('floppyBIOS supplies the ROM');
+    const serialTeletype = floppyBIOS && com1 === true;
+    const diskette = floppy ? new Wired386DXFloppy(floppyImage, floppyGeometry, floppyWritable) : null;
+    if (rom === undefined) {
+        rom = floppyBIOS
+            ? createI80386DXFloppyBootROM({cascade: atDMA, int13: true, floppyGeometry: diskette.geometry, serialTeletype, sramBytes, pit})
+            : createI80386DXBootROM();
+    }
+    const cpuOptions = {enabled, interrupts, nmi, hold, serialTeletype, floppyBIOS, pipelining, nativeBusModule};
+    const cpu = pga ? new I80386DXPGA(cpuOptions) : new I80386DXBootCPU(cpuOptions);
     if (!(rom instanceof Uint8Array) || rom.length !== ROM_SIZE) throw new RangeError('ROM must be a 64 KiB Uint8Array');
     if (typeof com1 !== 'boolean') throw new TypeError('com1');
     if (typeof pit !== 'boolean') throw new TypeError('pit');
     if (typeof pic !== 'boolean') throw new TypeError('pic');
     if (typeof romLowAlias !== 'boolean') throw new TypeError('romLowAlias');
     if (!['reference', 'compiled'].includes(netBackend)) throw new RangeError('netBackend');
+    if (!I80386DX_SRAM_BYTES.includes(sramBytes)) throw new RangeError('SRAM must be 64, 128, 256 or 640 KiB');
+    const checkpointROM = rom.slice();
+    const checkpointMedia = floppyImage?.slice() ?? null;
+    const ramChips = Math.ceil(sramBytes / SRAM_BANK_BYTES) * ENABLE.length;
     if (!getDevice('62256') || !getDevice('28c256')) registerBusMemory();
 
     const memories = new Map();
     const serialOutput = [];
-    const uart = com1 ? new NS16C550({onTx: byte => serialOutput.push(byte)}) : null;
+    if (nativeUARTModule && !com1) throw new RangeError('native UART requires wired COM1');
+    const captureTx = byte => serialOutput.push(byte);
+    const uart = !com1 ? null : nativeUARTModule ?
+        new NativeI80386DXUART(nativeUARTModule, captureTx) : new NS16C550({onTx: captureTx});
     // Preview read-to-clear registers before retiring the CPU transfer.
-    const uartRead = com1 ? new NS16C550() : null;
     let pitOutput = 0, pitClock = 0, pitTicks = 0, timerLevel = 0, timerPhases = 0;
-    const timer = pit ? new I8254({
-        holdMode2Low: true,
-        onOutput: (channel, level) => { if (channel === 0) pitOutput = level; }
-    }) : null;
-    const controller = pic ? new I8259() : null;
+    if (nativePITModule && !pit) throw new RangeError('native PIT requires the wired timer');
+    const capturePIT = (channel, level) => { if (channel === 0) pitOutput = level; };
+    const timer = !pit ? null : nativePITModule ?
+        new NativeI80386DXPIT(nativePITModule, capturePIT) : new I8254({holdMode2Low: true, onOutput: capturePIT});
+    const setPITGate = !timer ? null : nativePITModule ? level => timer.setGate(level) :
+        level => timer.counters[0].setGate(level);
+    const tickPIT = !timer ? null : nativePITModule ? () => timer.tick() : () => timer.counters[0].advance(1);
+    let picOutputDirty = true;
+    const controller = pic ? new I8259({onInterrupt: () => { picOutputDirty = true; }}) : null;
     const byteDevices = [];
-    if (uart) byteDevices.push({id: 'com1', base: COM1_BASE, size: 8, core: uart, preview: uartRead});
-    if (timer) byteDevices.push({id: 'pit', base: PIT_BASE, size: 4, core: timer, preview: new I8254(),
+    if (uart) byteDevices.push({id: 'com1', base: COM1_BASE, size: 8, core: uart, peek: register => uart.peek(register)});
+    if (timer) byteDevices.push({id: 'pit', base: PIT_BASE, size: 4, core: timer,
+        ...(nativePITModule ? {peek: () => timer.peek()} : {preview: new I8254()}),
         validate: validateTimerAccess});
     if (controller) byteDevices.push({id: 'pic', base: PIC_BASE, size: 2, core: controller, preview: new I8259(),
         validate: (register, write, value) => validatePICAccess(controller, register, write, value)});
+    if (diskette) byteDevices.push({id: 'fdc', base: FDC_PORT_BASE, size: 8, core: diskette,
+        peek: register => diskette.peek(register), validate: (...args) => diskette.validate(...args),
+        matches: register => register === 2 || register === 4 || register === 5 || register === 7});
+    const isaDMA = isa8237 ? new Wired386DX8237({sramBytes, floppy: diskette}) : null;
+    if (isaDMA) {
+        byteDevices.push({id: 'isa_dma', base: 0, size: 16, core: isaDMA.core, preview: isaDMA.preview,
+            validate: isaDMA.validate});
+        byteDevices.push({id: 'isa_dma_page', base: 0x80, size: 4, core: isaDMA.page,
+            preview: isaDMA.pagePreview, validate: isaDMA.validatePage, matches: register => register === 1});
+    }
+    const cascade = atDMA ? new Wired386DX8237Cascade(sramBytes) : null;
+    if (cascade) {
+        byteDevices.push({id: 'dma_secondary', base: 0xc0, size: 32, core: cascade.port,
+            preview: cascade.preview, validate: cascade.validate});
+        byteDevices.push({id: 'dma_secondary_page', base: 0x88, size: 4, core: cascade.page,
+            preview: cascade.pagePreview, validate: cascade.validatePage, matches: register => register !== 0});
+    }
+    const streams = new Map();
+    if (isaDMA) streams.set(2, {model: isaDMA, controller: 'isa_dma', part: diskette ? 'fdc_dma' : 'dma_peripheral', request: 'dreq2',
+        ack: 'dack2_n', tc: 'tc', handshake: {dack2_n: 1, tc: 0}});
+    const wordInputs = [];
+    const wordOutputs = [];
+    for (const [channel, model] of cascade?.words ?? []) {
+        const request = `dreq${channel}`, ack = `dack${channel}_n`, tc = `tc${channel}`;
+        const part = channel === 5 ? 'dma_word_peripheral' : `dma_word_peripheral_${channel}`;
+        streams.set(channel, {model, controller: 'dma_secondary', part, request, ack, tc,
+            handshake: {[ack]: 1, [tc]: 0}});
+        wordInputs.push(request);
+        wordOutputs.push(ack, tc);
+    }
     let previousIRQ = 0, picLevel = 0;
     const packageInputs = pga ? {...I80386DX_PGA_IDLE_INPUTS, clk2: 1} : {};
     if (interrupts) delete packageInputs.intr;
+    if (nmi) delete packageInputs.nmi;
+    if (hold) delete packageInputs.hold;
+    if (pipelining) delete packageInputs.na_n;
     const inputPins = ['reset', 'bs16_n', 'vcc', 'gnd', ...Object.keys(packageInputs)];
     const parts = [
-        cpu.part(), memoryDecoder(romLowAlias),
+        cpu.part(), create386DXMemoryDecoder({romLowAlias, sramBytes, textMemory: serialTeletype}),
         {id: 'control', pins: ['ads_n', 'w_r', 'ram_selected', 'post_selected', 'ready_n', 'ram_we_n',
-            ...(interrupts ? [...INTA_INPUTS, 'inta_n'] : [])],
-        outputs: ['ready_n', 'ram_we_n', ...(interrupts ? ['inta_n'] : [])]},
+            ...(interrupts ? [...INTA_INPUTS, 'inta_n'] : []), ...(pipelining ? PIPELINE_OUTPUTS : [])],
+        outputs: ['ready_n', 'ram_we_n', ...(interrupts ? ['inta_n'] : []), ...(pipelining ? PIPELINE_OUTPUTS : [])]},
         {id: 'post', pins: DATA.slice(0, 8)},
         {id: 'inputs', pins: inputPins, outputs: inputPins}
     ];
@@ -236,8 +701,51 @@ export function createI80386DXMemoryBoard({
         ...['reset', 'bs16_n'].map(pin => wire('inputs', pin, 'cpu')),
         ...DATA.slice(0, 8).map(pin => wire('cpu', pin, 'post'))
     ];
-    const devicePins = {pit: ['clk0', 'gate0', 'reset', 'out0'], pic: ['reset', ...PIC_IRQ, 'int', ...(interrupts ? ['inta_n'] : [])]};
-    const deviceOutputs = {pit: ['out0'], pic: ['int']};
+    if (nmi) {
+        parts.push({id: 'nmi_switch', pins: ['out'], outputs: ['out']});
+        wires.push(wire('nmi_switch', 'out', 'cpu', 'nmi'));
+    }
+    const Bus = nativeBusModule === undefined ? I80386DXBus : NativeI80386DXBus;
+    const dmaBus = dma ? new Bus({enabled, module: nativeBusModule}) : null;
+    const dmaPins = dmaBus?.part().outputs.filter(pin => pin !== 'hlda') ?? [];
+    const idleDMA = Object.fromEntries(dmaPins.map(pin => [pin, 'Z']));
+    if (hold) {
+        parts.push({id: 'hlda_probe', pins: ['in']});
+        wires.push(wire('cpu', 'hlda', 'hlda_probe', 'in'));
+        if (dma) {
+            const grants = cascade ? ['cascade_ack_n', 'word_grant'] : ['hlda'];
+            parts.push({id: 'dma', pins: [...dmaPins, 'hold_out', ...grants, 'reset', 'bs16_n', 'ready_n'],
+                outputs: [...dmaPins, 'hold_out']});
+            wires.push(wire('inputs', 'reset', 'dma'), wire('inputs', 'bs16_n', 'dma'),
+                wire('control', 'ready_n', 'dma'), ...dmaPins.map(pin => wire('dma', pin, 'cpu')));
+            if (cascade) {
+                wires.push(wire('dma', 'hold_out', 'dma_secondary', 'dreq4'),
+                    wire('dma_secondary', 'hold_out', 'cpu', 'hold'), wire('cpu', 'hlda', 'dma_secondary'),
+                    wire('dma_secondary', 'dack4_n', 'dma', 'cascade_ack_n'),
+                    wire('dma_secondary', 'word_grant', 'dma'));
+            } else wires.push(wire('dma', 'hold_out', 'cpu', 'hold'), wire('cpu', 'hlda', 'dma'));
+        } else {
+            parts.push({id: 'hold_switch', pins: ['out'], outputs: ['out']});
+            wires.push(wire('hold_switch', 'out', 'cpu', 'hold'));
+        }
+    }
+    for (const {part, controller, request, ack, tc} of streams.values()) {
+        parts.push({id: part, pins: ['dreq', ack, tc, ...DATA], outputs: ['dreq', ...DATA]});
+        wires.push(wire(part, 'dreq', controller, request), wire(controller, ack, part),
+            wire(controller, tc, part), ...DATA.map(pin => wire(part, pin, 'cpu')));
+    }
+    const eopInputs = new Map();
+    if (isaDMA) eopInputs.set('primary', {part: 'dma_primary_eop', controller: 'isa_dma', asserted: false});
+    if (cascade) eopInputs.set('secondary', {part: 'dma_secondary_eop', controller: 'dma_secondary', asserted: false});
+    for (const {part, controller: device} of eopInputs.values()) {
+        parts.push({id: part, pins: ['out_n'], outputs: ['out_n']});
+        wires.push(wire(part, 'out_n', device, 'eop_n'));
+    }
+    const uartIRQ = Boolean(uart && controller);
+    const floppyIRQ = Boolean(diskette && controller);
+    const secondaryOutputs = ['hold_out', 'dack4_n', 'word_grant', ...wordOutputs];
+    const devicePins = {dma_secondary: ['dreq4', 'hlda', 'eop_n', ...wordInputs, ...secondaryOutputs], isa_dma: ['dreq2', 'dack2_n', 'tc', 'eop_n'], com1: uartIRQ ? ['irq'] : [], fdc: floppyIRQ ? ['irq6'] : [], pit: ['clk0', 'gate0', 'reset', 'out0'], pic: ['reset', ...PIC_IRQ, 'int', ...(interrupts ? ['inta_n'] : [])]};
+    const deviceOutputs = {dma_secondary: secondaryOutputs, isa_dma: ['dack2_n', 'tc'], com1: devicePins.com1, fdc: devicePins.fdc, pit: ['out0'], pic: ['int']};
     for (const {id} of byteDevices) {
         parts.push({id, pins: [...BYTE_IO_PINS, ...(devicePins[id] ?? [])],
             outputs: [...DATA, ...(deviceOutputs[id] ?? [])]});
@@ -254,30 +762,55 @@ export function createI80386DXMemoryBoard({
             wire('control', 'inta_n', 'pic'), wire('pic', 'int', 'cpu', 'intr'));
         wires.push(wire('inputs', 'reset', 'pic'), wire('pic', 'int', 'pic_probe', 'in'));
         for (const pin of PIC_IRQ) {
-            wires.push(pin === 'ir0' && timer ? wire('pit', 'out0', 'pic', pin) : wire('inputs', 'gnd', 'pic', pin));
+            if (pin === 'ir0' && timer) wires.push(wire('pit', 'out0', 'pic', pin));
+            else if (pin === 'ir6' && floppyIRQ) wires.push(wire('fdc', 'irq6', 'pic', pin));
+            else if (pin === 'ir4' && uartIRQ) wires.push(wire('com1', 'irq', 'pic', pin));
+            else wires.push(wire('inputs', 'gnd', 'pic', pin));
         }
     }
-    for (const [prefix, kind] of [['ram', '62256'], ['rom', '28c256']]) {
+    const textChipOffset = (WIRED_TEXT_BASE & 0xffff) / ENABLE.length;
+    const memoryBanks = [['ram', '62256', ramChips], ['rom', '28c256', ENABLE.length]];
+    if (serialTeletype) memoryBanks.push(['text', '62256', ENABLE.length]);
+    for (const [prefix, kind, count] of memoryBanks) {
         const isROM = prefix === 'rom';
-        for (let lane = 0; lane < ENABLE.length; lane++) {
-            const id = `${prefix}${lane}`;
+        const isText = prefix === 'text';
+        for (let chipIndex = 0; chipIndex < count; chipIndex++) {
+            const lane = chipIndex & 3;
+            const id = `${prefix}${chipIndex}`;
+            const contents = isROM ? rom.filter((_, offset) => (offset & 3) === lane) :
+                new Uint8Array(isText ? textChipOffset + WIRED_TEXT_PAGE_BYTES / ENABLE.length : 0);
+            if (isText) contents.fill(lane & 1 ? 0x07 : 0x20, textChipOffset);
             const chip = new DigitalBusMemoryAdapter({
-                enabled, id, kind, model: getDevice(kind), readOnly: isROM,
-                contents: isROM ? rom.filter((_, offset) => (offset & 3) === lane) : new Uint8Array()
+                enabled, id, kind, model: getDevice(kind), readOnly: isROM, writeJournal: compiled, contents
             });
             memories.set(id, chip);
             parts.push(chip.part());
-            wires.push(wire('decode', isROM ? 'rom_cs_n' : ramSelect(lane), id, chip.select));
+            wires.push(wire('decode', isROM ? 'rom_cs_n' : isText ? textSelect(lane) : ramSelect(chipIndex), id, chip.select));
             wires.push(wire('decode', isROM ? 'rom_cs_n' : 'ram_oe_n', id, 'oeb'));
             wires.push(isROM ? wire('inputs', 'vcc', id, 'web') : wire('control', 'ram_we_n', id, 'web'));
             for (const pin of ['vcc', 'gnd']) wires.push(wire('inputs', pin, id));
-            wires.push(wire('inputs', 'gnd', id, 'a14'));
+            wires.push(isROM || isText || sramBytes === 0x10000 ?
+                wire('inputs', 'gnd', id, 'a14') : wire('cpu', 'a16', id, 'a14'));
             for (const [i, pin] of CHIP_ADDRESS.entries()) wires.push(wire('cpu', ADDRESS[i], id, pin));
             for (const [i, pin] of bitPins('d', 8).entries()) wires.push(wire('cpu', DATA[lane * 8 + i], id, pin));
         }
     }
 
-    const Circuit = netBackend === 'compiled' ? CompiledDigitalCircuit : DigitalCircuit;
+    if (pipelining) {
+        // The next address may be out before a cycle ends, so everything which
+        // decodes one takes it from a transparent latch.
+        for (const link of wires) {
+            if (link.from !== 'cpu' || !LATCHED.includes(link.fromTerminal)) continue;
+            link.from = 'latch';
+            link.fromTerminal += '_q';
+        }
+        const latched = LATCHED.map(pin => `${pin}_q`);
+        parts.push({id: 'latch', pins: [...LATCHED, 'le', ...latched], outputs: latched});
+        wires.push(...LATCHED.map(pin => wire('cpu', pin, 'latch')),
+            wire('control', 'latch_enable', 'latch', 'le'), wire('control', 'na_n', 'cpu'));
+    }
+
+    const Circuit = compiled ? CompiledDigitalCircuit : DigitalCircuit;
     const cpuTerminal = pga ? i80386DXPackagePin : signal => signal;
     const pinWires = wires.map(({from, fromTerminal, to, toTerminal}) => wire(
         from, from === 'cpu' ? cpuTerminal(fromTerminal) : fromTerminal,
@@ -296,6 +829,7 @@ export function createI80386DXMemoryBoard({
         id,
         terminals: pins.filter(pin => !pga || id !== 'cpu' || I80386DX_PGA132[pin] !== null)
     }));
+    const stockNets = compiled ? joinNets(parts, pinWires) : null;
     const authoredWires = editWires(pinWires, describeParts());
     if (!Array.isArray(authoredWires)) throw new TypeError('editWires must return an array');
     const editedWires = authoredWires.map(({from, fromTerminal, to, toTerminal}) =>
@@ -309,17 +843,316 @@ export function createI80386DXMemoryBoard({
             }
         }
     }
-    const circuit = new Circuit({enabled, parts, wires: editedWires});
+    const circuit = new Circuit({enabled, parts, wires: editedWires, compileEvaluators: compiled});
+    const bindInput = (part, pin) => compiled ? circuit.bind(part).pinReader(pin) :
+        () => circuit.require(part, pin);
+    // The compiled board exclusively owns these output groups. Other
+    // drivers can still change their shared nets while the group holds.
+    const bindBusOutput = (binding, pins) => {
+        if (!binding) return null;
+        const drive = binding.vectorDriver(pins);
+        const allPins = 2 ** pins.length - 1;
+        let lastValue, lastRelease;
+        return (value, release = 0) => {
+            const changed = lastValue === undefined ? allPins :
+                (((value ^ lastValue) & ~(release | lastRelease)) | (release ^ lastRelease)) >>> 0;
+            if (changed) drive(value, release, 0, changed);
+            lastValue = value;
+            lastRelease = release;
+            return Boolean(changed);
+        };
+    };
+    const bindOutput = (part, pin) => {
+        if (!compiled) return value => {
+            circuit.drive(part, {[pin]: value});
+            return true;
+        };
+        const drive = circuit.bind(part).pinDriver(pin);
+        let lastValue;
+        return value => {
+            if (value === lastValue) return false;
+            drive(value);
+            lastValue = value;
+            return true;
+        };
+    };
+    const bindLevel = (part, pin) => compiled ? circuit.bind(part).levelReader(pin) :
+        () => circuit.read(part, pin);
+    for (const input of eopInputs.values()) input.drive = bindOutput(input.part, 'out_n');
+    for (const device of byteDevices) {
+        const {id} = device;
+        if (compiled) {
+            const pins = circuit.bind(id);
+            const mode = pins.levelReader('m_io');
+            const address = pins.tryVectorReader(ADDRESS);
+            const enable = pins.tryVectorReader(ENABLE);
+            device.readAddress = () => {
+                if (mode() !== 0) return null;
+                const word = address();
+                return word === null ? null : word * 4;
+            };
+            device.readLane = () => BYTE_ENABLE_LANES.indexOf(enable());
+        } else {
+            const readPin = pin => circuit.read(id, pin);
+            device.readAddress = () => byteIOAddress(readPin);
+            device.readLane = () => BYTE_ENABLE_LANES.indexOf(readBits(ENABLE, readPin));
+        }
+    }
+    // Authored wiring can put a device's select pins on different nets.
+    // Share decoding only when the physical inputs really are identical.
+    const firstByteDevice = byteDevices[0];
+    const shareIOSelect = compiled && byteDevices.length > 1 && byteDevices.every(({id}) =>
+        IO_SELECT_PINS.every(pin => circuit.root(`${id}.${pin}`) === circuit.root(`${firstByteDevice.id}.${pin}`)));
+    // Standard wiring puts every byte peripheral on the same address
+    // and lane nets. Predecode its fixed register ranges once. If a
+    // range overlaps, retain the ordered runtime checks for that port.
+    const sharedPorts = shareIOSelect ? new Map() : null;
+    if (sharedPorts) {
+        for (const device of byteDevices) {
+            const {base, size, matches} = device;
+            for (let address = Math.ceil(base / 4) * 4; address < base + size; address += 4) {
+                let lanes = sharedPorts.get(address);
+                if (!lanes) sharedPorts.set(address, lanes = []);
+                for (let lane = 0; lane < 4; lane++) {
+                    const register = address - base + lane;
+                    if (!matches || matches(register)) {
+                        lanes[lane] = lanes[lane] === undefined ? {device, register, lane} : null;
+                    }
+                }
+            }
+        }
+    }
+    for (const stream of streams.values()) {
+        const {controller: id, part, ack, tc, request} = stream;
+        stream.readRequest = bindInput(id, request);
+        stream.driveRequest = bindOutput(part, 'dreq');
+        const drive = compiled ? bindBusOutput(circuit.bind(id), [ack, tc]) : null;
+        const binding = compiled ? circuit.bind(part) : null;
+        const changed = binding?.watch([ack, tc]);
+        const read = binding?.read ?? (pin => circuit.read(part, pin));
+        stream.driveHandshake = drive ? (ackLevel, tcLevel) => drive(ackLevel | (tcLevel << 1)) :
+            (ackLevel, tcLevel) => {
+                circuit.drive(id, {[ack]: ackLevel, [tc]: tcLevel});
+                return true;
+            };
+        stream.sampleHandshake = () => {
+            if (!changed || changed()) stream.handshake = {[ack]: read(ack), [tc]: read(tc)};
+        };
+    }
     const chips = [...memories.values()];
-    const readCPUTerminal = pin => circuit.require('cpu', pin);
-    const readCPU = signal => readCPUTerminal(cpuTerminal(signal));
-    const readControl = pin => circuit.require('control', pin);
+    // The board uses each bank's data drivers only through settlement after
+    // startup or checkpoint replay. Other parts still drive the shared nets.
+    const settleMemory = compiled ? createMaskedBusMemorySettlement(circuit, chips, {exclusiveDataDrivers: true}) :
+        () => settleBusMemories(circuit, chips);
+    const cpuPins = compiled ? circuit.bind('cpu') : null;
+    // The board drives each vector before opening another phase on that bus.
+    const cpuVector = {};
+    const dmaVector = {};
+    if (pga && cpuPins) cpu.bindPackageInputs(cpuPins, cpuPins.pinReader);
+    const driveAddress = bindBusOutput(cpuPins, ADDRESS.map(cpuTerminal));
+    const cpuDataPins = DATA.map(cpuTerminal);
+    const driveData = bindBusOutput(cpuPins, cpuDataPins);
+    const readCPUData = cpuPins?.vectorReader(cpuDataPins);
+    const driveCPUControl = bindBusOutput(cpuPins, I80386DX_CONTROL_PINS.map(cpuTerminal));
+    const readCPUTerminal = cpuPins?.require ?? (pin => circuit.require('cpu', pin));
+    const readHLDA = hold ? bindInput('cpu', cpuTerminal('hlda')) : null;
+    const hasSoleDriver = (input, driver, topology = compiled ? circuit : null) => {
+        if (!topology) return false;
+        const net = topology.root(input);
+        return topology.root(driver) === net &&
+            [...topology.outputs].every(pin => pin === driver || topology.root(pin) !== net);
+    };
+    const hasOnlyTerminals = (driver, allowed) => {
+        const net = circuit.root(driver);
+        return [...circuit.parent.keys()].every(pin => circuit.root(pin) !== net || allowed.includes(pin));
+    };
+    // The bus master still reads READY# on clock edges that sample it.
+    // The board's extra check is needed when wiring can change the level
+    // driven by the controller.
+    const cpuReadyPin = cpuTerminal('ready_n');
+    const readCPUReady = hasSoleDriver(`cpu.${cpuReadyPin.toLowerCase()}`, 'control.ready_n') ?
+        null : bindInput('cpu', cpuReadyPin);
+    const readCPUSize = bindInput('cpu', cpuTerminal('bs16_n'));
+    const readDMAReady = dma && !hasSoleDriver('dma.ready_n', 'control.ready_n') ?
+        bindInput('dma', 'ready_n') : null;
+    // On the stock net only the bus masters consume READY#, at closing
+    // edges after memory settlement. An extra wired consumer can observe
+    // the release earlier, so retain the original settle for that net.
+    const deferReadyRelease = !readCPUReady && !readDMAReady && hasOnlyTerminals('control.ready_n', [
+        'control.ready_n', `cpu.${cpuReadyPin.toLowerCase()}`, ...(dma ? ['dma.ready_n'] : [])
+    ]);
+    const readDMASize = dma ? bindInput('dma', 'bs16_n') : null;
+    const readWrite = bindInput('control', 'w_r');
+    const readPOSTSelect = bindInput('control', 'post_selected');
+    const readRAMSelect = bindInput('control', 'ram_selected');
+    const readAddressStrobe = bindInput('control', 'ads_n');
+    const readCascadeRequest = cascade ? bindInput('dma_secondary', 'dreq4') : null;
+    // Nothing between primary arbitration and secondary HOLD can drive
+    // this net when the only driver is the primary HOLD output.
+    const reuseCascadeRequest = cascade && hasSoleDriver('dma_secondary.dreq4', 'dma.hold_out');
+    // When no other pin sees primary HOLD, arbitration can publish its
+    // final value without first driving the value from the previous job.
+    const deferPrimaryHold = reuseCascadeRequest &&
+        hasOnlyTerminals('dma.hold_out', ['dma.hold_out', 'dma_secondary.dreq4']);
+    const readCascadeGrant = cascade ? bindInput('dma_secondary', 'hlda') : null;
+    const readTimerReset = timer ? bindInput('pit', 'reset') : null;
+    // The local divider sets CLK0 before its first sample, including after
+    // checkpoint replay. With a sole driver the published level cannot differ.
+    const readTimerClock = timer && !hasSoleDriver('pit.clk0', 'pit_clock.clk') ?
+        bindInput('pit', 'clk0') : null;
+    // A dedicated CLK0 net has no consumer other than the timer using
+    // the divider level below. Publish it with the next circuit settle.
+    const deferTimerClock = compiled && timer && !readTimerClock &&
+        hasOnlyTerminals('pit_clock.clk', ['pit_clock.clk', 'pit.clk0']);
+    const readTimerGate = timer ? bindInput('pit', 'gate0') : null;
+    const fixedTimerGate = timer && hasSoleDriver('pit.gate0', 'inputs.vcc');
+    const sharedPeripheralReset = timer && controller &&
+        hasSoleDriver('pit.reset', 'inputs.reset') && hasSoleDriver('pic.reset', 'inputs.reset');
+    const readPICReset = controller && !sharedPeripheralReset ? bindInput('pic', 'reset') : null;
+    const sharedHoldProbe = hold && compiled &&
+        circuit.root(`cpu.${cpuTerminal('hlda').toLowerCase()}`) === circuit.root('hlda_probe.in');
+    const readHoldProbe = hold && !sharedHoldProbe ? bindLevel('hlda_probe', 'in') : null;
+    const readTimerProbe = timer ? bindLevel('pit_probe', 'in') : null;
+    const readPICProbe = controller ? bindLevel('pic_probe', 'in') : null;
+    const readCascadeAcknowledge = cascade && !hasSoleDriver('dma.cascade_ack_n', 'dma_secondary.dack4_n') ?
+        bindLevel('dma', 'cascade_ack_n') : null;
+    const dmaBinding = compiled && dma ? circuit.bind('dma') : null;
+    const driveDMAAddress = bindBusOutput(dmaBinding, ADDRESS);
+    const driveDMAData = bindBusOutput(dmaBinding, DATA);
+    const readDMAData = dmaBinding?.vectorReader(DATA);
+    const dmaControlPins = I80386DX_CONTROL_PINS.filter(pin => pin !== 'hlda');
+    const driveDMAControl = bindBusOutput(dmaBinding, dmaControlPins);
+    const dmaControlReleaseMask = (1 << dmaControlPins.length) - 1;
+    const readDMA = dmaBinding?.require ?? (pin => circuit.require('dma', pin));
+    const driveReady = bindOutput('control', 'ready_n');
+    const driveNextAddress = pipelining ? bindOutput('control', 'na_n') : null;
+    const driveLatchEnable = pipelining ? bindOutput('control', 'latch_enable') : null;
+    // The strobe of the next cycle came while this one was still open.
+    let addressIssued = false, pipelinedCycle = false;
+    let releaseReady = true;
+    const driveWriteEnable = bindOutput('control', 'ram_we_n');
+    let writeEnableInitialized = false;
+    // Every other cycle has a high or unresolved level on one of these pins
+    // at the controller, which rules out INTA before the full decode.
+    const readINTAControls = interrupts && compiled ?
+        circuit.bind('control').tryVectorReader(['ads_n', 'lock_n', 'm_io', 'd_c', 'w_r']) : null;
+    const readControl = pin => circuit.read('control', pin);
+    const driveINTA = interrupts ? bindOutput('control', 'inta_n') : null;
+    const driveTimerClock = timer ? bindOutput('pit_clock', 'clk') : null;
+    let drivenTimerClock;
+    const driveTimerOutput = timer ? bindOutput('pit', 'out0') : null;
+    const drivePICInterrupt = controller ? bindOutput('pic', 'int') : null;
+    const driveDMAHold = dma ? bindOutput('dma', 'hold_out') : null;
+    const driveExternalHold = hold && !dma ? bindOutput('hold_switch', 'out') : null;
+    const driveNMI = nmi ? bindOutput('nmi_switch', 'out') : null;
+    const driveCascadeHold = cascade ? bindOutput('dma_secondary', 'hold_out') : null;
+    const cascadeGrantPins = compiled && cascade ?
+        bindBusOutput(circuit.bind('dma_secondary'), ['dack4_n', 'word_grant']) : null;
+    const driveCascadeGrant = cascadeGrantPins ? (ack, word) => cascadeGrantPins(ack | (word << 1)) :
+        (ack, word) => {
+            circuit.drive('dma_secondary', {dack4_n: ack, word_grant: word});
+            return true;
+        };
+    const driveFloppyIRQ = floppyIRQ ? bindOutput('fdc', 'irq6') : null;
+    const driveUARTIRQ = uartIRQ ? bindOutput('com1', 'irq') : null;
+    const picInputsChanged = compiled && controller ? circuit.bind('pic').watch(PIC_IRQ) : () => true;
+    let sampleAfterPICReset = true;
+    let dmaJob = null, dmaResult = null, busHeld = false, isaBusYield = 0, isaTransferGranted = false;
+    let burstChannel = null;
+    // Release every device data bus once, then only drivers used in the previous phase.
+    const dataDriversToRelease = new Set([...byteDevices.map(({id}) => id), ...[...streams.values()].map(({part}) => part)]);
+    const deviceDataOutputs = compiled ? new Map([...dataDriversToRelease].map(id =>
+        [id, bindBusOutput(circuit.bind(id), DATA)])) : null;
+    let releaseDMAPins = true;
+    let drivenReset = null;
     let busPhase = 0, phases = 0, fault = null;
     let postByte = null, postWrites = 0;
-    let intaBeat = null, wiredVector = null;
-    let signals = {posting: false, writingRam: false};
+    let intaBeat = null, wiredVector = null, holdAcknowledge = 0;
+    let cascadeLines = {dreq4: 0, hold: 0, dack4_n: 1};
+    let posting = false, writingRam = false;
+    const dmaStreams = [...streams.values()];
+    const requestsChanged = compiled && dmaStreams.length ? circuit.watchPins(dmaStreams.map(
+        ({controller, request}) => [controller, request])) : () => true;
+    let resampleDMARequests = true;
+    const handshakesChanged = compiled && dmaStreams.length ? circuit.watchPins(dmaStreams.flatMap(
+        ({part, ack, tc}) => [[part, ack], [part, tc]])) : () => true;
+    // Once idle levels have been driven and sampled, a sole controller
+    // cannot change them until an actual grant. Edited nets still poll.
+    const pollIdleHandshakes = dmaStreams.some(({part, controller, ack, tc}) =>
+        !hasSoleDriver(`${part}.${ack}`, `${controller}.${ack}`) ||
+        !hasSoleDriver(`${part}.${tc}`, `${controller}.${tc}`));
+    let lastHandshakeStream = null, lastTerminal = false;
+    const eopSwitches = [...eopInputs.values()];
+    let peripheralOutputsDirty = true;
+    let sampledPITGate;
+
+    function drivePeripheralOutputs(reset) {
+        let changed = false;
+        if (floppyIRQ) changed = driveFloppyIRQ(Number(diskette.irq));
+        if (uartIRQ) changed = driveUARTInterrupt() || changed;
+        for (const {model, driveRequest} of dmaStreams) changed = driveRequest(Number(model.requesting)) || changed;
+        for (const input of eopSwitches) {
+            if (reset) input.asserted = false;
+            changed = input.drive(Number(!input.asserted)) || changed;
+        }
+        peripheralOutputsDirty = false;
+        return changed;
+    }
+
+
+    function selectByteDevice() {
+        if (sharedPorts) {
+            const address = firstByteDevice.readAddress();
+            if (address === null) return null;
+            const lanes = sharedPorts.get(address);
+            if (!lanes) return null;
+            const selection = lanes[firstByteDevice.readLane()];
+            if (selection !== null && !posting && !writingRam) return selection ?? null;
+        }
+        let selected = null;
+        for (const device of byteDevices) {
+            const {id, base, size} = device;
+            const address = device.readAddress();
+            if (address === null) continue;
+            const offset = address - base;
+            if (offset < 0 || offset >= size) continue;
+            const lane = device.readLane();
+            const register = offset + lane;
+            if (lane < 0 || (device.matches && !device.matches(register))) continue;
+            if (selected || posting || writingRam) {
+                throw new CircuitFault('IO_SELECT_OVERLAP', `${id} and another bus target both selected`);
+            }
+            selected = {register, lane, device};
+        }
+        return selected;
+    }
+
+    function driveDeviceData(id, levels) {
+        circuit.drive(id, levels);
+        dataDriversToRelease.add(id);
+    }
+
+    function driveDeviceWord(id, word, release = 0) {
+        deviceDataOutputs.get(id)(word, release);
+        dataDriversToRelease.add(id);
+    }
+
+    function driveUARTInterrupt() {
+        // The PC adapter gates IRQ with OUT2. Internal loopback leaves the
+        // physical OUT2 pin inactive even when the MCR shadow bit is set.
+        return driveUARTIRQ(Number(uart.irqAsserted && (uart.mcr & 0x18) === 0x08));
+    }
+
+    function publishPICInterrupt() {
+        picOutputDirty = false;
+        if (drivePICInterrupt(Number(controller.intActive))) circuit.settle();
+    }
 
     function samplePIC() {
+        const changed = picInputsChanged();
+        // Reset clears the saved pin levels, even if a physical input stays high.
+        if (!changed && !sampleAfterPICReset) return;
+        sampleAfterPICReset = false;
         const irq = readBits(PIC_IRQ, pin => circuit.require('pic', pin));
         const rising = irq & ~previousIRQ;
         if (picInitialized(controller) && rising) {
@@ -330,98 +1163,383 @@ export function createI80386DXMemoryBoard({
         previousIRQ = irq;
     }
 
-    function stepPhase({reset = false, holdReady = false} = {}) {
-        if (fault) throw new CircuitFault('BOARD_FAULTED', 'reconstruct the memory board after a circuit fault');
-        if (typeof reset !== 'boolean' || typeof holdReady !== 'boolean') throw new TypeError('phase inputs must be boolean');
-        try {
-            circuit.drive('inputs', {...packageInputs, reset: Number(reset), bs16_n: 1, vcc: 1, gnd: 0});
-            circuit.drive('control', {ready_n: 1, ram_we_n: 1});
-            if (uart && reset) uart.reset();
-            for (const {id} of byteDevices) circuit.drive(id, RELEASED_DATA);
-            if (timer) circuit.drive('pit', {out0: pitOutput});
+    function beginDMA(held, reset) {
+        if (!dmaBus) return false;
+        if (reset) {
+            dmaBus.beginPhase(readDMA);
+            dmaBus.endPhase(readDMA);
+            return false;
+        }
+        if (!dmaJob) return false;
+        const granted = !cascade ? readDMA('hlda') === 1 : dmaJob.channel >= 5 ?
+            readDMA('word_grant') === 1 : readDMA('cascade_ack_n') === 0;
+        if (!granted) return false;
+        if (!held) throw new CircuitFault('DMA_GRANT_MISMATCH', 'DMA sees a grant while the CPU still owns the bus');
+        if (isaDMA) isaTransferGranted = true;
+        if (dmaJob.kind === 'verify') {
+            // Verify drives the address and DACK# but leaves memory and I/O controls idle.
+            if (dmaBinding) driveDMAAddress(dmaJob.address >>> 2, 0);
+            else circuit.drive('dma', bitDrives(ADDRESS, dmaJob.address >>> 2));
+            releaseDMAPins = true;
+            return 'verify';
+        }
+        if (dmaBus.canSubmit) {
+            const address = dmaJob.address + dmaJob.completed;
+            const width = Math.min(dmaJob.width - dmaJob.completed, 4 - (address & 3));
+            const value = (dmaJob.value >>> (8 * dmaJob.completed)) % 2 ** (8 * width);
+            dmaBus.submit({kind: dmaJob.kind, address, width, value});
+        }
+        let dataDrive;
+        if (dmaBinding) {
+            const {address, data, controlValue, controlZ} = dmaBus.beginPhase(readDMA, 'vector', dmaVector);
+            driveDMAAddress(address ?? 0, address === null ? 0x3fffffff : 0);
+            driveDMAData(isaDMA ? 0 : data ?? 0, isaDMA || data === null ? 0xffffffff : 0);
+            driveDMAControl(controlValue, controlZ);
+            // ISA peripherals drive the write lanes under their own DACK#.
+            dataDrive = data;
+        } else {
+            const {hlda: _unused, ...levels} = dmaBus.beginPhase(readDMA);
+            circuit.drive('dma', isaDMA ? {...levels, ...RELEASED_DATA} : levels);
+            dataDrive = levels;
+        }
+        releaseDMAPins = true;
+        circuit.settle();
+        return dataDrive;
+    }
+
+    function driveISAHandshake(dmaDrive, active, acknowledge) {
+        const selected = active ? streams.get(dmaJob.channel) : undefined;
+        const terminal = Boolean(selected && acknowledge && selected.model.terminalUnit);
+        // Keep monitoring the peripheral ends even when these drivers are
+        // unchanged: edited wiring can connect them to another output.
+        let changed = false;
+        if (lastHandshakeStream === null || selected !== lastHandshakeStream || terminal !== lastTerminal) {
+            for (const stream of dmaStreams) {
+                const granted = stream === selected;
+                changed = stream.driveHandshake(Number(!granted), Number(granted && terminal)) || changed;
+            }
+            lastHandshakeStream = selected;
+            lastTerminal = terminal;
+        }
+        if (changed) circuit.settle();
+        if (handshakesChanged()) for (const stream of dmaStreams) stream.sampleHandshake();
+        if (!selected) return;
+
+        const {part, controller, ack, handshake} = selected;
+        // An external pulse is sampled on the active cycle. Keep it pending
+        // while READY# delays that cycle, then terminate after its bus receipt.
+        if (circuit.require(controller, 'eop_n') === 0) dmaJob.endOfProcess = true;
+        if (acknowledge && circuit.require(part, ack) !== 0) {
+            throw new CircuitFault('DMA_DACK_NOT_ASSERTED', `the peripheral did not receive ${ack}`);
+        }
+        if (handshake[ack] === 0 && dmaJob.kind === 'memory-write') {
+            const lane = (dmaJob.address & 3) * 8;
+            const width = dmaJob.width * 8;
+            if (deviceDataOutputs) {
+                const word = selected.model.floppy ? (selected.model.writeUnit << lane) >>> 0 : dmaDrive;
+                const release = word === null ? 0xffffffff : ~((2 ** width - 1) << lane) >>> 0;
+                driveDeviceWord(part, word ?? 0, release);
+            } else {
+                const pins = DATA.slice(lane, lane + width);
+                const drive = selected.model.floppy ? bitDrives(pins, selected.model.writeUnit) :
+                    Object.fromEntries(pins.map(pin => [pin, dmaDrive[pin]]));
+                driveDeviceData(part, drive);
+            }
             circuit.settle();
+        }
+    }
+
+    function yieldISABus() {
+        // Leave a full bus state for the CPU after HLDA falls.
+        isaBusYield = ISA_BUS_YIELD_PHASES;
+        isaTransferGranted = false;
+        burstChannel = null;
+    }
+
+    /** An open latch follows its inputs; a closed one keeps its outputs. */
+    function settleAddressLatch() {
+        if (circuit.require('latch', 'le') !== 1) return;
+        circuit.drive('latch', Object.fromEntries(LATCHED.map(pin => [`${pin}_q`, circuit.read('latch', pin)])));
+        circuit.settle();
+    }
+
+    function finishDMA(transfer) {
+        const channel = dmaJob.channel;
+        if (transfer.kind === 'memory-read') dmaJob.readValue += transfer.value * 256 ** dmaJob.completed;
+        dmaJob.completed += transfer.width;
+        if (dmaJob.completed === dmaJob.width) {
+            const stream = streams.get(channel);
+            if (stream) {
+                const lane = (transfer.address & 3) * 8;
+                const readValue = transfer.kind === 'memory-read' ?
+                    readBits(DATA.slice(lane, lane + transfer.width * 8),
+                        pin => circuit.require(stream.part, pin)) : undefined;
+                const burst = stream.model.acknowledge(transfer, {
+                    readValue, terminalCount: stream.handshake[stream.tc] === 1, endOfProcess: dmaJob.endOfProcess
+                });
+                peripheralOutputsDirty = true;
+                if (burst) burstChannel = channel;
+                else yieldISABus();
+            }
+            dmaResult = {...dmaJob, status: 'complete'};
+            dmaJob = null;
+        }
+        return {...transfer, master: 'dma', ...(channel ? {channel} : {})};
+    }
+
+    function stepPhase({reset = false, holdReady = false, nmiLevel = false, holdLevel = false} = {}) {
+        if (fault) throw new CircuitFault('BOARD_FAULTED', 'reconstruct the memory board after a circuit fault');
+        if (typeof reset !== 'boolean' || typeof holdReady !== 'boolean' || typeof nmiLevel !== 'boolean' || typeof holdLevel !== 'boolean') {
+            throw new TypeError('phase inputs must be boolean');
+        }
+        if (nmiLevel && !nmi) throw new RangeError('NMI input requires the wired NMI switch');
+        if (holdLevel && !hold) throw new RangeError('HOLD input requires the wired HOLD switch');
+        try {
+            let inputsChanged = false;
+            if (drivenReset !== reset) {
+                circuit.drive('inputs', {...packageInputs, reset: Number(reset), bs16_n: 1, vcc: 1, gnd: 0});
+                drivenReset = reset;
+                if (fixedTimerGate) sampledPITGate = undefined;
+                inputsChanged = true;
+            }
+            // READY# stays high between acknowledgements. On the first
+            // phase (including after replay), re-establish the idle level.
+            if (releaseReady) {
+                inputsChanged = (driveReady(1) && !deferReadyRelease) || inputsChanged;
+                releaseReady = false;
+            }
+            // A completed write pulse releases WE# before leaving this
+            // phase. Initialise it once, including after checkpoint replay.
+            if (!writeEnableInitialized) {
+                inputsChanged = driveWriteEnable(1) || inputsChanged;
+                writeEnableInitialized = true;
+            }
+            if (pipelining) {
+                inputsChanged = driveLatchEnable(Number(reset || busPhase < 2)) || inputsChanged;
+                inputsChanged = driveNextAddress(1) || inputsChanged;
+            }
+            if (nmi) inputsChanged = driveNMI(Number(nmiLevel && !reset)) || inputsChanged;
+            if (dma) {
+                if (reset) {
+                    dmaResult = dmaJob ? {...dmaJob, status: 'cancelled'} : null;
+                    dmaJob = null;
+                    isaDMA?.reset();
+                    cascade?.reset();
+                    resampleDMARequests = true;
+                    isaBusYield = 0;
+                    isaTransferGranted = false;
+                    burstChannel = null;
+                }
+                const primaryRequestsBus = !cascade ? dmaJob || burstChannel : (dmaJob?.channel ?? burstChannel) === 2;
+                if (releaseDMAPins) {
+                    if (dmaBinding) {
+                        driveDMAAddress(0, 0x3fffffff);
+                        driveDMAData(0, 0xffffffff);
+                        driveDMAControl(0, dmaControlReleaseMask);
+                    } else circuit.drive('dma', idleDMA);
+                    releaseDMAPins = false;
+                    inputsChanged = true;
+                }
+                if (!deferPrimaryHold || reset || isaTransferGranted || burstChannel !== null) {
+                    inputsChanged = driveDMAHold(Number(holdLevel || Boolean(primaryRequestsBus))) || inputsChanged;
+                }
+            } else if (hold) inputsChanged = driveExternalHold(Number(holdLevel)) || inputsChanged;
+            if (uart && reset) uart.reset();
+            if (diskette && reset) diskette.reset();
+            if (dataDriversToRelease.size) {
+                for (const id of dataDriversToRelease) {
+                    if (deviceDataOutputs) deviceDataOutputs.get(id)(0, 0xffffffff);
+                    else circuit.drive(id, RELEASED_DATA);
+                }
+                dataDriversToRelease.clear();
+                inputsChanged = true;
+            }
+            // Timer output edges are already driven before a phase ends.
+            if (timer && phases === 0) inputsChanged = driveTimerOutput(pitOutput) || inputsChanged;
+            if (reset || peripheralOutputsDirty) inputsChanged = drivePeripheralOutputs(reset) || inputsChanged;
+            if (inputsChanged) circuit.settle();
+            // The nets are settled here. Each of the following device
+            // transitions can skip a settle if it leaves its output latched.
+            let sampledDreq4, primaryEligible;
+            if (burstChannel !== null) {
+                const {model, readRequest} = streams.get(burstChannel);
+                const requestLevel = readRequest();
+                model.sampleRequest(requestLevel);
+                if (model.continuesGrant(requestLevel)) {
+                    const transfer = model.nextTransfer({granted: true});
+                    dmaJob = {...transfer, channel: burstChannel, completed: 0, readValue: 0};
+                    burstChannel = null;
+                } else {
+                    yieldISABus();
+                    if (driveDMAHold(Number(holdLevel))) circuit.settle();
+                }
+            } else if (isaDMA && !reset && !isaTransferGranted) {
+                if (requestsChanged() || resampleDMARequests) {
+                    for (const {model, readRequest} of dmaStreams) model.sampleRequest(readRequest());
+                    resampleDMARequests = false;
+                }
+                if (!busHeld && isaBusYield) isaBusYield--;
+                // Sampling, programming and terminal count maintain HRQ.
+                const primary = isaBusYield === 0 && isaDMA.core.hrq ? isaDMA.nextTransfer() : null;
+                if (driveDMAHold(Number(holdLevel || Boolean(primary)))) circuit.settle();
+                if (cascade) {
+                    sampledDreq4 = readCascadeRequest();
+                    primaryEligible = cascade.request(sampledDreq4);
+                }
+                // AT channel 4 has priority over the secondary's own channel 5.
+                const next = (!cascade || primaryEligible) && primary;
+                const wordChannel = !next && isaBusYield === 0 ? cascade?.pendingWord : undefined;
+                const transfer = next || wordChannel?.nextTransfer();
+                dmaJob = transfer ? {...transfer, channel: next ? 2 : wordChannel.systemChannel, completed: 0, readValue: 0} : null;
+            }
+            let timerReset;
             if (timer) {
-                const timerReset = circuit.require('pit', 'reset');
+                timerReset = readTimerReset();
                 timerPhases = timerReset ? 0 : (timerPhases + 1) % (2 * PIT_CLOCK_HALF_PERIOD);
-                const clockLevel = Math.floor(timerPhases / PIT_CLOCK_HALF_PERIOD) % 2;
-                circuit.drive('pit_clock', {clk: clockLevel});
-                circuit.settle();
-                const clock = circuit.require('pit', 'clk0');
+                const clockLevel = Number(timerPhases >= PIT_CLOCK_HALF_PERIOD);
+                if (clockLevel !== drivenTimerClock) {
+                    if (driveTimerClock(clockLevel) && !deferTimerClock) circuit.settle();
+                    drivenTimerClock = clockLevel;
+                }
+                const clock = readTimerClock ? readTimerClock() : clockLevel;
                 if (timerReset) {
                     timer.reset();
+                    sampledPITGate = undefined;
                     pitOutput = 0;
                     pitTicks = 0;
                 } else {
-                    timer.counters[0].setGate(circuit.require('pit', 'gate0'));
+                    const gate = fixedTimerGate && sampledPITGate !== undefined ? sampledPITGate : readTimerGate();
+                    if (gate !== sampledPITGate) {
+                        setPITGate(gate);
+                        sampledPITGate = gate;
+                    }
                     if (pitClock === 1 && clock === 0) {
-                        timer.advance(1);
+                        tickPIT();
                         pitTicks++;
                     }
                 }
                 pitClock = clock;
             }
             if (controller) {
-                if (timer) {
-                    circuit.drive('pit', {out0: pitOutput});
-                    circuit.settle();
-                }
-                if (circuit.require('pic', 'reset')) {
+                if (timer && driveTimerOutput(pitOutput)) circuit.settle();
+                if (readPICReset ? readPICReset() : timerReset) {
+                    // Reset bypasses the PIC's normal INT change callback.
+                    picOutputDirty ||= controller.intActive;
                     controller.reset();
                     previousIRQ = 0;
+                    sampleAfterPICReset = true;
                 } else samplePIC();
-                if (interrupts) {
-                    circuit.drive('pic', {int: Number(controller.intActive)});
-                    circuit.settle();
+                if (interrupts && picOutputDirty) publishPICInterrupt();
+            }
+            if (cascade) {
+                const reuse = reuseCascadeRequest && sampledDreq4 !== undefined;
+                const dreq4 = reuse ? sampledDreq4 : reset ? 0 : readCascadeRequest();
+                cascadeLines.dreq4 = dreq4;
+                const primaryHold = reuse ? primaryEligible : cascade.request(dreq4);
+                cascadeLines.hold = Number(dmaJob?.channel >= 5 || primaryHold);
+                if (driveCascadeHold(cascadeLines.hold)) circuit.settle();
+            }
+            if (cpuPins) {
+                // Capture the previous levels before beginPhase reuses the
+                // vector. Only changed groups need a pin-driver update.
+                const {address: previousAddress, data: previousData,
+                    controlValue: previousControl, controlZ: previousRelease} = cpuVector;
+                const {address, data, controlValue, controlZ} = cpu.beginPhase(readCPUTerminal, 'vector', cpuVector);
+                const addressChanged = address !== previousAddress &&
+                    driveAddress(address ?? 0, address === null ? 0x3fffffff : 0);
+                const dataChanged = data !== previousData &&
+                    driveData(data ?? 0, data === null ? 0xffffffff : 0);
+                const controlChanged = (controlValue !== previousControl || controlZ !== previousRelease) &&
+                    driveCPUControl(controlValue, controlZ);
+                if (addressChanged || dataChanged || controlChanged) circuit.settle();
+            } else {
+                circuit.drive('cpu', cpu.beginPhase(readCPUTerminal));
+                circuit.settle();
+            }
+            if (cascade) {
+                const granted = cascadeLines.hold && readCascadeGrant();
+                const grantWord = granted && dmaJob?.channel >= 5;
+                const ack = Number(!granted || grantWord);
+                if (driveCascadeGrant(ack, Number(grantWord))) circuit.settle();
+                cascadeLines.dack4_n = readCascadeAcknowledge ? readCascadeAcknowledge() : ack;
+            }
+
+            const held = hold && readHLDA() === 1;
+            busHeld = held;
+            if (hold) holdAcknowledge = readHoldProbe ? readHoldProbe() : Number(held);
+            const dmaDrive = dmaBus && (dmaJob || reset) ? beginDMA(held, reset) : false;
+            if (pipelining) settleAddressLatch();
+            const verifyActive = dmaDrive === 'verify';
+            // An active cycle can carry zero data or leave the lanes at Z.
+            const dmaActive = dmaDrive !== false && !verifyActive;
+            const busActive = !held || dmaActive;
+            const write = busActive && readWrite() === 1;
+            const nextPosting = !held && readPOSTSelect() === 1;
+            const nextWritingRam = write && readRAMSelect() === 1;
+            posting = nextPosting;
+            writingRam = nextWritingRam;
+            if (reset || !busActive) busPhase = 0;
+            else if (busPhase || addressIssued || readAddressStrobe() === 0) busPhase++;
+            if (busPhase < 2) {
+                pipelinedCycle = addressIssued && busPhase === 1;
+                addressIssued = false;
+            }
+            // Memory which needs a wait state meets an early address without one.
+            const cyclePhases = pipelining && !pipelinedCycle ? PIPELINE_START_PHASES : MEMORY_CYCLE_PHASES;
+            const acknowledge = !holdReady && busPhase >= cyclePhases && busPhase % 2 === 0;
+            let verifyComplete = false;
+            if (verifyActive) {
+                dmaJob.verifyPhases = (dmaJob.verifyPhases ?? 0) + 1;
+                // The 8237 ignores READY during verify.
+                verifyComplete = dmaJob.verifyPhases === 4;
+            }
+            if (isaDMA) {
+                const active = verifyActive || (dmaActive && busPhase !== 0);
+                if (active || lastHandshakeStream !== undefined || pollIdleHandshakes) {
+                    driveISAHandshake(dmaDrive, active, acknowledge || verifyComplete);
                 }
             }
-            circuit.drive('cpu', cpu.beginPhase(readCPUTerminal));
-            circuit.settle();
-
-            const write = readControl('w_r') === 1;
-            signals = {
-                posting: readControl('post_selected') === 1,
-                writingRam: write && readControl('ram_selected') === 1
-            };
-            if (reset) busPhase = 0;
-            else if (busPhase || readControl('ads_n') === 0) busPhase++;
-            const acknowledge = !holdReady && busPhase >= 4 && busPhase % 2 === 0;
             if (interrupts) {
                 if (reset) {
                     intaBeat = null;
                     wiredVector = null;
-                } else if (busPhase === 1) {
-                    intaBeat = decodeI80386DXInterruptAcknowledge(pin => circuit.read('control', pin));
+                } else if (!dmaActive && busPhase === 1) {
+                    intaBeat = readINTAControls && readINTAControls() !== 0 ? null :
+                        decodeI80386DXInterruptAcknowledge(readControl);
                 }
-                circuit.drive('control', {inta_n: Number(intaBeat === null)});
-                circuit.settle();
+                if (driveINTA(Number(intaBeat === null))) circuit.settle();
                 if (intaBeat === 2 && circuit.require('pic', 'inta_n') === 0) {
                     if (wiredVector === null) throw new CircuitFault('INTA_ORDER', 'second INTA requires the first acknowledgement');
-                    circuit.drive('pic', bitDrives(DATA.slice(0, 8), wiredVector));
+                    if (deviceDataOutputs) driveDeviceWord('pic', wiredVector, 0xffffff00);
+                    else driveDeviceData('pic', bitDrives(DATA.slice(0, 8), wiredVector));
                 }
             }
-            circuit.drive('control', {ready_n: Number(!acknowledge)});
-            settleBusMemories(circuit, chips);
-            if (readCPU('ready_n') !== Number(!acknowledge)) {
-                throw new CircuitFault('READY_MISMATCH', 'controller and CPU disagree on READY#');
+            if (pipelining && !dmaActive && intaBeat === null && busPhase >= (pipelinedCycle ? 1 : 3) &&
+                driveNextAddress(0)) circuit.settle();
+            if (acknowledge) {
+                driveReady(0);
+                releaseReady = true;
+            }
+            settleMemory();
+            const readReady = dmaActive ? readDMAReady : readCPUReady;
+            if (readReady && readReady() !== Number(!acknowledge)) {
+                throw new CircuitFault('READY_MISMATCH', 'controller and bus master disagree on READY#');
+            }
+            if (acknowledge && dmaActive && (readRAMSelect() !== 1 ||
+                write !== (dmaJob.kind === 'memory-write'))) {
+                throw new CircuitFault('DMA_SRAM_SELECT', 'DMA requests require the selected SRAM and matching direction');
             }
 
             let nextPost = null;
             let deviceAccess = null, deviceByte = null;
             if (acknowledge && intaBeat === null) {
-                if (readCPU('bs16_n') !== 1) {
+                const size = dmaActive ? readDMASize() : readCPUSize();
+                if (size !== 1) {
                     throw new CircuitFault('UNSUPPORTED_INPUT', 'this memory board only has 32-bit banks');
                 }
-                for (const device of byteDevices) {
-                    const {id, base, size} = device;
-                    const access = byteIOAccess(circuit, id, base, size);
-                    if (!access) continue;
-                    if (deviceAccess || signals.posting || signals.writingRam) {
-                        throw new CircuitFault('IO_SELECT_OVERLAP', `${id} and another bus target both selected`);
-                    }
-                    deviceAccess = {...access, device};
-                }
+                deviceAccess = selectByteDevice();
                 if (deviceAccess) {
-                    const {register, lane, device: {id, core, preview, validate}} = deviceAccess;
+                    const {register, lane, device: {id, core, peek, preview, validate}} = deviceAccess;
                     if (circuit.require(id, 'w_r') !== Number(write)) {
                         throw new CircuitFault(`${id.toUpperCase()}_DIRECTION_MISMATCH`, `${id} and CPU disagree on W/R#`);
                     }
@@ -429,26 +1547,29 @@ export function createI80386DXMemoryBoard({
                         pin => circuit.require(id, pin));
                     validate?.(register, write, deviceByte);
                     if (!write) {
-                        preview.setState(core.getState());
-                        const value = preview.read(register);
-                        circuit.drive(id, bitDrives(DATA, value * 256 ** lane));
+                        if (!peek) preview.setState(core.getState());
+                        const value = peek ? peek(register) : preview.read(register);
+                        const word = (value * 256 ** lane) >>> 0;
+                        if (deviceDataOutputs) driveDeviceWord(id, word);
+                        else driveDeviceData(id, bitDrives(DATA, word));
                         circuit.settle();
                     }
-                } else if (signals.posting) nextPost = readBits(DATA.slice(0, 8), pin => circuit.require('post', pin));
-                else if (signals.writingRam) {
-                    circuit.drive('control', {ram_we_n: 0});
-                    settleBusMemories(circuit, chips);
-                    circuit.drive('control', {ram_we_n: 1});
-                    settleBusMemories(circuit, chips);
+                } else if (posting) nextPost = readBits(DATA.slice(0, 8), pin => circuit.require('post', pin));
+                else if (writingRam) {
+                    driveWriteEnable(0);
+                    settleMemory();
+                    driveWriteEnable(1);
+                    settleMemory();
                 } else if (write) throw new CircuitFault('UNMAPPED_CYCLE', 'no wired write target selected');
             }
 
             if (acknowledge && intaBeat !== null && circuit.require('pic', 'inta_n') !== 0) {
                 throw new CircuitFault('INTA_NOT_WIRED', 'the PIC did not receive INTA#');
             }
-            const completed = cpu.endPhase(readCPUTerminal);
-            if (Boolean(completed) !== acknowledge) {
-                throw new CircuitFault('BUS_PHASE_MISMATCH', 'controller and CPU disagree on completion');
+            const cpuTransfer = cpu.endPhase(readCPUTerminal, readCPUData);
+            const completed = dmaActive ? dmaBus.endPhase(readDMA, readDMAData) : cpuTransfer;
+            if ((dmaActive && cpuTransfer) || Boolean(completed) !== acknowledge) {
+                throw new CircuitFault('BUS_PHASE_MISMATCH', 'controller and bus master disagree on completion');
             }
             if (acknowledge) {
                 if (completed.kind === 'interrupt-acknowledge' ? completed.beat !== intaBeat : intaBeat !== null) {
@@ -458,66 +1579,813 @@ export function createI80386DXMemoryBoard({
                 if (intaBeat === 2) wiredVector = null;
                 intaBeat = null;
                 busPhase = 0;
+                addressIssued = pipelining && !dmaActive && readAddressStrobe() === 0;
+                if (completed.kind === 'memory-write') directMemory?.noteWrite(completed.address, completed.width);
             }
             if (deviceAccess) {
-                const {register, device: {core, preview}} = deviceAccess;
-                if (write) core.write(register, deviceByte);
-                else core.setState(preview.getState());
+                const {register, device: {core, peek, preview}} = deviceAccess;
+                if (write) {
+                    core.write(register, deviceByte);
+                    // Master-clear can erase a sampled DREQ while the wire
+                    // remains asserted. Recheck after programming a DMA port.
+                    if (core === isaDMA?.core || core === cascade?.port) resampleDMARequests = true;
+                } else if (peek) core.read(register);
+                else {
+                    core.setState(preview.getState());
+                    // A previewed PIC poll can acknowledge an interrupt.
+                    // Installing its state bypasses the INT change callback.
+                    if (core === controller) picOutputDirty = true;
+                }
+                if (core === diskette) peripheralOutputsDirty = true;
             }
             if (timer) {
-                circuit.drive('pit', {out0: pitOutput});
-                circuit.settle();
-                timerLevel = circuit.read('pit_probe', 'in');
+                // With a PIC, the timer's clock and gate effects were
+                // driven before sampling its IRQ. Only a PIT register
+                // access can change OUT again before the end of the phase.
+                if ((!controller || deviceAccess?.device.core === timer) && driveTimerOutput(pitOutput)) circuit.settle();
+                timerLevel = readTimerProbe();
             }
             if (controller) {
-                if (timer && write && deviceAccess?.device.core === timer) samplePIC();
-                circuit.drive('pic', {int: Number(controller.intActive)});
-                circuit.settle();
-                picLevel = circuit.read('pic_probe', 'in');
+                const accessed = deviceAccess?.device.core;
+                if (uartIRQ && accessed === uart) {
+                    driveUARTInterrupt();
+                    circuit.settle();
+                    samplePIC();
+                } else if (timer && write && accessed === timer) samplePIC();
+                if (picOutputDirty) publishPICInterrupt();
+                picLevel = readPICProbe();
             }
             if (nextPost !== null) {
                 postByte = nextPost;
                 postWrites++;
             }
             phases++;
-            return completed;
+            if (verifyComplete) {
+                const {kind, address, width} = dmaJob;
+                return finishDMA({kind, address, width, waits: 0});
+            }
+            return dmaActive && completed ? finishDMA(completed) : completed;
         } catch (error) {
             fault = {code: error.code ?? 'ERROR', message: error.message};
             throw error;
         }
     }
 
+    // On the board's own nets the decoder, controller and memory banks give an
+    // unwaited memory cycle a fixed result: four phases, one word, no device
+    // access except those which move no interrupt or DMA request: COM1 line-status
+    // polls and sent bytes, floppy command and result bytes, DMA channel setup
+    // and a lone EOI. An interrupt acknowledge is as regular. Batches carry out
+    // such cycles directly and publish the closing levels of the last one.
+    // Authored wires may form those nets in any order, permute a memory chip's
+    // address or data lines, or move a PIC request. Any other change keeps
+    // every phase on the nets.
+    const memoryMap = compiled && !nmi && !pipelining && (!hold || dma) && nativeBusModule === undefined &&
+        nativePITModule === undefined && nativeUARTModule === undefined ? recoverMemoryMap({
+            nets: circuit.parent, stock: stockNets,
+            memories: [...memories].map(([id, chip]) => ({id, readOnly: chip.kind === '28c256'})),
+            banks: [
+                {bank: 'ram', readOnly: false, count: ramChips, addressBits: sramBytes === 0x10000 ? 14 : 15,
+                    selects: Array.from({length: ramChips}, (_, chip) => `decode.${ramSelect(chip)}`)},
+                {bank: 'rom', readOnly: true, count: ENABLE.length, addressBits: 14, selects: ['decode.rom_cs_n']},
+                ...(serialTeletype ? [{bank: 'text', readOnly: false, count: ENABLE.length, addressBits: 14,
+                    selects: ENABLE.map((_, lane) => `decode.${textSelect(lane)}`)}] : [])
+            ],
+            address: ADDRESS.slice(0, 15).map(pin => `cpu.${cpuTerminal(pin).toLowerCase()}`),
+            data: DATA.map(pin => `cpu.${cpuTerminal(pin).toLowerCase()}`),
+            requests: controller ? PIC_IRQ.map(pin => `pic.${pin}`) : [],
+            requestSources: ['inputs.gnd', 'inputs.vcc', ...(timer ? ['pit.out0'] : []),
+                ...(uartIRQ ? ['com1.irq'] : []), ...(floppyIRQ ? ['fdc.irq6'] : [])],
+            powerHigh: 'inputs.vcc', powerLow: 'inputs.gnd',
+            outputEnable: 'decode.ram_oe_n', writeEnable: 'control.ram_we_n'
+        }) : null;
+    const directMemory = memoryMap ? createDirectMemory() : null;
+    const readCPUHold = directMemory && hold ? bindInput('cpu', cpuTerminal('hold')) : null;
+    const readCPUInterrupt = directMemory && interrupts ? bindInput('cpu', cpuTerminal('intr')) : null;
+
+    function createDirectMemory() {
+        const lanes = bank => memoryMap[bank].map(({id}) => memories.get(id));
+        const ram = lanes('ram'), romChips = lanes('rom');
+        const text = serialTeletype ? lanes('text') : null;
+        // A chip with permuted lines gets a copy of its bytes in address order.
+        // The chip keeps the bits as wired; writes reach both.
+        const permuted = Object.entries(memoryMap).flatMap(([bank, places]) => places.flatMap(({id, order}, index) =>
+            order ? [{bank, index, order, chip: memories.get(id), bytes: new Uint8Array(order.offsets.length)}] : []));
+        const inAddressOrder = new Map(permuted.map(entry => [entry.chip, entry]));
+        const copyFromChip = ({chip: {state: {mem}}, order: {offsets, load}, bytes}) => {
+            for (let i = 0; i < bytes.length; i++) bytes[i] = load[mem[offsets[i]]];
+        };
+        // Each byte lane's array. A restored chip may replace its array.
+        const ramCells = ram.map(() => null), romCells = romChips.map(() => null), textCells = ENABLE.map(() => null);
+        const models = [...new Map(chips.map(chip => [chip.model, chip])).values()];
+        const isROM = address => address >= 0xffff0000 || (romLowAlias && address >= 0xf0000 && address < 0x100000);
+        const isText = address => text !== null && address >= WIRED_TEXT_BASE &&
+            address < WIRED_TEXT_BASE + WIRED_TEXT_PAGE_BYTES;
+        const ramLane = address => (address >>> 17) * ENABLE.length + (address & 3);
+        const gather = (data, lane, offset, width) => {
+            let value = data[lane][offset];
+            for (let shift = 8; shift < width * 8; shift += 8) value |= data[++lane][offset] << shift;
+            return value >>> 0;
+        };
+        // A write gives its 16-byte line a new stamp. Every bank counts its writes,
+        // so one from outside the board shows, and the next batch renews them all.
+        const stamps = new Int32Array(STAMP_LINES);
+        let stamp = 0, knownWrites = -1;
+        const stampWrite = address => {
+            stamps[stampOf(address)] = ++stamp;
+            // An instruction may start in the line before.
+            stamps[stampOf(address - 8)] = stamp;
+        };
+        const direct = {
+            ramBytes: sramBytes,
+            decoded: createDecodedInstructions(),
+            fetched: createFetchedInstructions(),
+            stamps,
+            completed: 0,
+            // The count at which the last locked sequence ended.
+            lockedAt: 0,
+            wrote: false,
+            // A byte sent by COM1 ends the batch while `pauseOnSend` is set.
+            pauseOnSend: false,
+            paused: false,
+            memoryOnly: false,
+            last: {kind: null, address: 0, width: 0, value: 0},
+            begin() {
+                this.completed = this.lockedAt = 0;
+                this.wrote = false;
+                this.paused = false;
+                let writes = 0, replaced = false;
+                for (const chip of chips) writes += chip.writes;
+                for (let i = 0; i < ram.length; i++) {
+                    replaced ||= ramCells[i] !== ram[i].state.mem;
+                    ramCells[i] = ram[i].state.mem;
+                }
+                for (let i = 0; i < ENABLE.length; i++) {
+                    replaced ||= romCells[i] !== romChips[i].state.mem;
+                    romCells[i] = romChips[i].state.mem;
+                    if (text) textCells[i] = text[i].state.mem;
+                }
+                if (stamp > 0x3fffffff) {
+                    // Start again well before a stamp could wrap and repeat.
+                    stamp = 0;
+                    this.decoded = createDecodedInstructions();
+                    this.fetched = createFetchedInstructions();
+                    replaced = true;
+                }
+                if (replaced || writes !== knownWrites) stamps.fill(++stamp);
+                knownWrites = writes;
+            },
+            // The nets have carried this write to the banks.
+            noteWrite(address, width) {
+                stampWrite(address);
+                knownWrites += width;
+            },
+            get available() { return models.every(chip => chip.usesRegisteredModel); },
+            read(address, width) {
+                if (address < sramBytes) return gather(ramCells, ramLane(address), (address & (SRAM_BANK_BYTES - 1)) >>> 2, width);
+                if (isROM(address)) return gather(romCells, address & 3, (address & 0xffff) >>> 2, width);
+                if (isText(address)) return gather(textCells, address & 3, (address & 0xffff) >>> 2, width);
+                return -1;
+            },
+            // Four code bytes from one region, or -1 where they are not that simple.
+            peekCode(address) {
+                let cells, lane = address & 3, offset;
+                if (address + 3 < sramBytes) {
+                    cells = ramCells;
+                    lane = ramLane(address);
+                    offset = (address & (SRAM_BANK_BYTES - 1)) >>> 2;
+                    // The four chips of a bank do not reach past its end.
+                    if ((address & (SRAM_BANK_BYTES - 1)) + 3 >= SRAM_BANK_BYTES) return -1;
+                } else if (address + 3 <= 0xffffffff && isROM(address) && isROM(address + 3)) {
+                    cells = romCells;
+                    offset = (address & 0xffff) >>> 2;
+                } else return -1;
+                const base = lane & ~3;
+                lane &= 3;
+                let value = 0;
+                for (let shift = 0; shift < 32; shift += 8) {
+                    value |= cells[base + lane][offset] << shift;
+                    if (++lane === 4) {
+                        lane = 0;
+                        offset++;
+                    }
+                }
+                return value >>> 0;
+            },
+            // Both acknowledge beats. Nothing else raises a request before the next batch.
+            acknowledgeInterrupt: () => controller.acknowledge(),
+            get interruptLevel() { return Number(controller.intActive); },
+            // Polling COM1's line status changes nothing without an overrun.
+            pollPort(address) {
+                if (this.memoryOnly) return -1;
+                if (diskette && (address & ~7) === FDC_PORT_BASE) {
+                    return diskette.readsQuietly(address & 7) ? diskette.read(address & 7) : -1;
+                }
+                return address === COM1_BASE + 5 && uart && !uart.overrun ? uart.peek(5) : -1;
+            },
+            // Nor does a byte sent by COM1 raise an interrupt while that source is off.
+            sendPort(address, value) {
+                if (this.memoryOnly) return false;
+                if (diskette && address === FDC_PORT_BASE + 5) {
+                    if (!diskette.extendsCommand(value)) return false;
+                    diskette.write(5, value);
+                    return true;
+                }
+                if (isaDMA && address < 0x10) {
+                    if (!isaDMA.programsQuietly(address, value)) return false;
+                    isaDMA.core.write(address, value);
+                    return true;
+                }
+                if (isaDMA && address === 0x81) {
+                    if (value * 0x10000 >= sramBytes) return false;
+                    isaDMA.page.write(1, value);
+                    return true;
+                }
+                if (controller && address === PIC_BASE) {
+                    // With no other request, an EOI leaves INT low.
+                    if (value !== 0x20 || controller.irr || !picInitialized(controller)) return false;
+                    controller.write(0, value);
+                    return true;
+                }
+                if (address !== COM1_BASE || !uart || (uart.lcr & 0x80) || (uart.mcr & 0x10) || (uart.ier & 2)) return false;
+                uart.write(0, value);
+                this.paused = this.pauseOnSend;
+                return true;
+            },
+            canWrite: address => address < sramBytes || isText(address),
+            write(address, width, value) {
+                let bank = ram, data = ramCells, lane = address & 3, offset = (address & 0xffff) >>> 2;
+                if (address < sramBytes) {
+                    lane = ramLane(address);
+                    offset = (address & (SRAM_BANK_BYTES - 1)) >>> 2;
+                    stampWrite(address);
+                } else if (isText(address)) {
+                    bank = text;
+                    data = textCells;
+                } else return false;
+                for (let i = 0; i < width; i++) {
+                    data[lane + i][offset] = value >>> (i * 8);
+                    bank[lane + i].writes++;
+                }
+                knownWrites += width;
+                this.wrote = true;
+                return true;
+            }
+        };
+        return permuted.length ? withPermutedChips() : direct;
+
+        function withPermutedChips() {
+            const {begin, noteWrite, write} = direct;
+            const cells = {ram: ramCells, rom: romCells, text: textCells};
+            const copyWrite = (address, width, transfer) => {
+                const ramWrite = address < sramBytes;
+                const bank = ramWrite ? ram : text;
+                const first = ramWrite ? ramLane(address) : address & 3;
+                const offset = (address & (ramWrite ? SRAM_BANK_BYTES - 1 : 0xffff)) >>> 2;
+                for (let lane = first; lane < first + width; lane++) {
+                    const entry = inAddressOrder.get(bank[lane]);
+                    if (entry) transfer(entry, offset);
+                }
+            };
+            const toChip = ({chip, order: {offsets, store}, bytes}, offset) => {
+                chip.state.mem[offsets[offset]] = store[bytes[offset]];
+            };
+            const fromChip = ({chip, order: {offsets, load}, bytes}, offset) => {
+                bytes[offset] = load[chip.state.mem[offsets[offset]]];
+            };
+            let arrays = permuted.map(() => null);
+            direct.begin = function() {
+                let writes = 0;
+                for (const chip of chips) writes += chip.writes;
+                if (writes !== knownWrites || permuted.some(({chip}, i) => chip.state.mem !== arrays[i])) {
+                    arrays = permuted.map(({chip}) => chip.state.mem);
+                    permuted.forEach(copyFromChip);
+                    // Let the shared part renew every stamp.
+                    knownWrites = -1;
+                }
+                // The shared part compares each chip's array with its last one.
+                permuted.forEach(({bank, index}, i) => { cells[bank][index] = arrays[i]; });
+                begin.call(this);
+                for (const {bank, index, bytes} of permuted) cells[bank][index] = bytes;
+            };
+            direct.noteWrite = (address, width) => {
+                noteWrite(address, width);
+                if (address < sramBytes || isText(address)) copyWrite(address, width, fromChip);
+            };
+            direct.write = function(address, width, value) {
+                if (!write.call(this, address, width, value)) return false;
+                copyWrite(address, width, toChip);
+                return true;
+            };
+            return direct;
+        }
+    }
+
+    // Once is enough for every later board in this process.
+    if (directMemory?.available && !instructionsRehearsed) {
+        instructionsRehearsed = true;
+        const saved = chips.map(chip => ({chip, writes: chip.writes, bytes: chip.state.mem.slice()}));
+        new I80386DXBootCPU({enabled}).rehearse(directMemory);
+        for (const {chip, writes, bytes} of saved) {
+            chip.state.mem.set(bytes);
+            chip.writes = writes;
+        }
+        directMemory.begin();
+    }
+
+    // Levels which the previous phase left to be driven or sampled, and any
+    // transfer in progress, need a full phase.
+    function netsQuiet() {
+        if (fault || drivenReset !== false || busPhase || busHeld || dmaJob || intaBeat !== null ||
+            !writeEnableInitialized || peripheralOutputsDirty || dataDriversToRelease.size) return false;
+        if (dma && (releaseDMAPins || burstChannel !== null || readCPUHold() !== 0)) return false;
+        if (isaDMA) {
+            if (requestsChanged()) resampleDMARequests = true;
+            if (resampleDMARequests || isaTransferGranted ||
+                lastHandshakeStream !== undefined || pollIdleHandshakes) return false;
+        }
+        if (cascade && (cascade.pendingWord || cascadeLines.dreq4 || cascadeLines.hold)) return false;
+        if (timer && (sampledPITGate !== 1 || pitClock !== Number(timerPhases >= PIT_CLOCK_HALF_PERIOD))) return false;
+        if (controller) {
+            if (picInputsChanged()) sampleAfterPICReset = true;
+            if (sampleAfterPICReset || picOutputDirty) return false;
+        }
+        return directMemory.available;
+    }
+
+    // Nothing but the CPU can act before the next timer edge.
+    const memoryCyclesOnly = () => !(isaDMA && (isaBusYield || isaDMA.core.hrq)) && netsQuiet();
+
+    // The previous phase released every CPU output.
+    const cpuOutputsIdle = () => !releaseReady && cpuVector.address === null && cpuVector.data === null &&
+        cpuVector.controlZ === 0 && cpuVector.controlValue === I80386DX_IDLE_CONTROL;
+
+    // Stop short of the tick that moves OUT0.
+    const phasesBeforeTimerEdge = () => timer ?
+        timer.counters[0].ticksToEdge() * 2 * PIT_CLOCK_HALF_PERIOD - 1 - timerPhases : Infinity;
+
+    /**
+     * Each single-mode floppy byte takes the same phases: yield, HOLD, one
+     * SRAM write and the release of the bus. A running CPU completes one
+     * memory cycle before it grants the bus, which takes two more phases.
+     * Start at the first clock boundary after the previous byte released it
+     * and move whole bytes to that same point. The byte ending a sector or
+     * the count stays on the nets.
+     */
+    function runFloppyBytes(budget) {
+        if (isaBusYield !== ISA_BUS_YIELD_PHASES - 1 || busHeld || budget < FLOPPY_BYTE_PHASES || !cascade || !diskette ||
+            !netsQuiet() || !cpuOutputsIdle() ||
+            eopSwitches.some(input => input.asserted)) return 0;
+        const {masked, cascadeMode, disabled} = cascade.inspect();
+        if (masked || !cascadeMode || disabled) return 0;
+        const interruptLevel = readCPUInterrupt ? readCPUInterrupt() : 0;
+        const available = isaDMA.plainFloppyBytes;
+        const quiet = Math.min(budget, phasesBeforeTimerEdge());
+        if (available <= 0 || quiet < FLOPPY_BYTE_PHASES) return 0;
+        directMemory.begin();
+        let transfer, elapsed = 0, failure = null;
+        for (let count = 0; count < available; count++) {
+            let period = FLOPPY_BYTE_PHASES;
+            if (!cpu.haltedAt(interruptLevel)) {
+                period = SHARED_FLOPPY_BYTE_PHASES;
+                if (elapsed + period > quiet) break;
+                try {
+                    if (!runSharedCycle(interruptLevel)) break;
+                } catch (error) {
+                    failure = error;
+                    break;
+                }
+            } else if (elapsed + period > quiet) break;
+            transfer = isaDMA.nextTransfer();
+            directMemory.write(transfer.address, 1, isaDMA.writeUnit);
+            isaDMA.acknowledge(transfer, {terminalCount: false});
+            elapsed += period;
+        }
+        if (transfer) dmaResult = {...transfer, channel: 2, completed: 1, readValue: 0, status: 'complete'};
+        if (failure) {
+            // The next byte has asked for the bus by the end of this cycle.
+            fault = {code: failure.code ?? 'ERROR', message: failure.message};
+            dmaJob = {...isaDMA.nextTransfer(), channel: 2, completed: 0, readValue: 0};
+            cascadeLines.dreq4 = cascadeLines.hold = 1;
+            publishMemoryCycles(elapsed + MEMORY_CYCLE_PHASES, directMemory.last);
+            throw failure;
+        }
+        if (!elapsed) return 0;
+        advanceTimer(elapsed);
+        phases += elapsed;
+        return elapsed;
+    }
+
+    /** One CPU cycle between two floppy bytes; false leaves it to the nets. */
+    function runSharedCycle(interruptLevel) {
+        directMemory.completed = 0;
+        directMemory.memoryOnly = true;
+        try {
+            cpu.runMemoryCycles(1, interruptLevel, directMemory);
+        } finally {
+            directMemory.memoryOnly = false;
+        }
+        return directMemory.completed === 1;
+    }
+
+    /** Complete idle clocks or whole memory cycles within the budget; returns their phases. */
+    function runQuietPhases(budget) {
+        if (budget < MEMORY_CYCLE_PHASES || !memoryCyclesOnly()) return 0;
+        const quiet = Math.min(budget, phasesBeforeTimerEdge());
+        const interruptLevel = readCPUInterrupt ? readCPUInterrupt() : 0;
+        if (cpu.haltedAt(interruptLevel)) {
+            if (!cpuOutputsIdle()) return 0;
+            const elapsed = quiet - quiet % 2;
+            if (elapsed <= 0) return 0;
+            advanceTimer(elapsed);
+            settleMemory();
+            phases += elapsed;
+            return elapsed;
+        }
+        const {last} = directMemory;
+        directMemory.begin();
+        let failure = null;
+        try {
+            cpu.runMemoryCycles(Math.floor(quiet / MEMORY_CYCLE_PHASES), interruptLevel, directMemory);
+        } catch (error) {
+            failure = error;
+            fault = {code: error.code ?? 'ERROR', message: error.message};
+        }
+        const elapsed = directMemory.completed * MEMORY_CYCLE_PHASES;
+        if (elapsed) publishMemoryCycles(elapsed, last);
+        if (failure) throw failure;
+        return elapsed;
+    }
+
+    function advanceTimer(elapsed) {
+        if (!timer) return;
+        const total = timerPhases + elapsed, period = 2 * PIT_CLOCK_HALF_PERIOD;
+        const ticks = Math.floor(total / period);
+        if (ticks) timer.counters[0].advance(ticks);
+        pitTicks += ticks;
+        timerPhases = total % period;
+        pitClock = Number(timerPhases >= PIT_CLOCK_HALF_PERIOD);
+        driveTimerClock(pitClock);
+        drivenTimerClock = pitClock;
+    }
+
+    function publishMemoryCycles(elapsed, last) {
+        advanceTimer(elapsed);
+        if (controller && picOutputDirty) {
+            publishPICInterrupt();
+            picLevel = readPICProbe();
+        }
+        if (directMemory.wrote) {
+            // A bank still selected from an earlier read latched its output.
+            // Deselect it, since the byte behind an unchanged address may differ.
+            driveAddress(0, 0x3fffffff);
+            driveData(0, 0xffffffff);
+            driveCPUControl(I80386DX_IDLE_CONTROL, 0);
+            settleMemory();
+        }
+        const {address, data, controlValue, controlZ} = cpu.closeCompletedCycle(last, cpuVector,
+            directMemory.lockedAt === directMemory.completed);
+        driveAddress(address, 0);
+        driveData(data ?? 0, data === null ? 0xffffffff : 0);
+        driveCPUControl(controlValue, controlZ);
+        driveReady(0);
+        releaseReady = true;
+        settleMemory();
+        if (last.kind === 'io-read') {
+            const id = (last.address & ~7) === FDC_PORT_BASE ? 'fdc' : 'com1';
+            driveDeviceWord(id, (last.value * 256 ** (last.address & 3)) >>> 0);
+            circuit.settle();
+        }
+        posting = false;
+        writingRam = last.kind === 'memory-write';
+        // A receipt the CPU rejects leaves its closing phase uncounted.
+        phases += fault ? elapsed - 1 : elapsed;
+        busPhase = fault ? MEMORY_CYCLE_PHASES : 0;
+    }
+
+    /**
+     * Run until serial output is waiting at a multiple of `samplePhases`. A
+     * byte appears in the phase that completes its cycle, so one batch can
+     * pass every sample before it.
+     */
+    function runQuietBatch(budget, samplePhases) {
+        const sampleFrom = elapsed => Math.min(budget, Math.ceil(elapsed / samplePhases) * samplePhases);
+        let end = serialOutput.length ? sampleFrom(1) : budget;
+        for (let i = 0; i < end && !canStopAtHalt();) {
+            const waiting = serialOutput.length > 0;
+            if (directMemory) directMemory.pauseOnSend = !waiting;
+            i += runNext(end - i);
+            if (!waiting && serialOutput.length) end = sampleFrom(i);
+        }
+        if (directMemory) directMemory.pauseOnSend = false;
+    }
+
+    function runNext(budget) {
+        const elapsed = directMemory ? runFloppyBytes(budget) || runQuietPhases(budget) : 0;
+        if (elapsed) return elapsed;
+        stepPhase();
+        return 1;
+    }
+
+    function runBatch(budget) {
+        for (let i = 0; i < budget && !canStopAtHalt();) i += runNext(budget - i);
+    }
+
+    function inspectStream(channel) {
+        const {model, handshake} = streams.get(channel);
+        return {...model.inspect(), handshake: {...handshake}};
+    }
+
     function snapshot() {
+        const dmaWords = cascade ? Object.fromEntries([...cascade.words.keys()].map(channel =>
+            [channel, inspectStream(channel)])) : null;
         return {
-            phases, cpu: cpu.snapshot(), signals: {...signals},
+            phases, cpu: cpu.snapshot(), signals: {posting, writingRam},
             postByte, postWrites, fault: fault ? {...fault} : null,
+            ...(hold ? {hlda: holdAcknowledge} : {}),
+            ...(cascade ? {atDMA: {...cascade.inspect(), ...cascadeLines}} : {}),
+            ...(isaDMA ? {isa8237: inspectStream(2)} : {}),
+            ...(cascade ? {dma16: dmaWords[5], dmaWords} : {}),
+            ...(dma ? {dma: dmaJob ? {...dmaJob, status: 'pending'} : dmaResult ? {...dmaResult} : {status: 'idle'}} : {}),
+            ...(diskette ? {floppy: diskette.inspect()} : {}),
             ...(timer ? {pit: {clock: pitClock, ticks: pitTicks, out: timerLevel}} : {}),
             ...(controller ? {pic: {int: picLevel, inputs: previousIRQ, irr: controller.irr,
                 isr: controller.isr, mask: controller.imr}} : {})
         };
     }
 
+    // Only configuration and drive levels cross a checkpoint boundary.
+    // Bindings, net frontiers and pin readers belong to the newly built board.
+    const checkpointTopology = JSON.stringify({
+        netBackend, cpuPackage, romLowAlias, sramBytes, com1, pit, pic, interrupts,
+        nmi, atDMA, floppy, floppyBIOS, isa8237, dma, hold, floppyWritable, ...(pipelining ? {pipelining} : {}),
+        wires: editedWires
+    });
+    const checkpointFormat = 'bw-wired-386dx-v1';
+
+    function canCheckpoint() {
+        return !fault && cpu.canCheckpoint && !dmaJob && !busHeld &&
+            burstChannel === null && (!diskette || (diskette.mediaIdle && diskette.geometry != null));
+    }
+
+    function saveCheckpoint() {
+        if (!canCheckpoint()) {
+            throw new CircuitFault('CHECKPOINT_BUSY', 'requires an instruction boundary and idle DMA/media');
+        }
+        return structuredClone({
+            format: checkpointFormat, topology: checkpointTopology, rom: checkpointROM,
+            originalMedia: checkpointMedia, cpu: cpu.saveState(), dmaBus: dmaBus?.saveState(),
+            drives: [...circuit.drives],
+            banks: [...memories].map(([id, chip]) => ({id, state: chip.state, writes: chip.writes})),
+            disk: diskette && {image: diskette.exportImage(), state: diskette.getState()},
+            timer: timer?.getState(), controller: controller?.getState(), uart: uart?.getState(),
+            primaryDMA: isaDMA?.core.getState(), secondaryDMA: cascade?.port.getState(),
+            streams: [...streams].map(([channel, {model, handshake}]) => [channel, model.saveStream(), handshake]),
+            switches: [...eopInputs].map(([id, input]) => [id, input.asserted]),
+            serialOutput, releaseData: [...dataDriversToRelease],
+            phases, busPhase, postByte, postWrites, posting, writingRam,
+            intaBeat, wiredVector, holdAcknowledge, cascadeLines, drivenReset,
+            pitOutput, pitClock, pitTicks, timerLevel, timerPhases, previousIRQ, picLevel,
+            sampleAfterPICReset, releaseDMAPins, dmaResult, isaBusYield, isaTransferGranted
+        });
+    }
+
+    function restoreCheckpoint(saved) {
+        const sameBytes = (a, b) => a === b ||
+            (a instanceof Uint8Array && b instanceof Uint8Array && a.length === b.length &&
+                a.every((byte, i) => byte === b[i]));
+        if (saved?.format !== checkpointFormat || saved.topology !== checkpointTopology ||
+            !sameBytes(saved.rom, checkpointROM) || !sameBytes(saved.originalMedia, checkpointMedia)) {
+            throw new CircuitFault('CHECKPOINT_MISMATCH', 'wiring, firmware, media, or checkpoint format differs');
+        }
+        const state = structuredClone(saved);
+        if (!Number.isSafeInteger(state.phases) || state.phases < 1 ||
+            state.banks?.length !== memories.size || state.streams?.length !== streams.size ||
+            state.switches?.length !== eopInputs.size) {
+            throw new CircuitFault('CHECKPOINT_INVALID', 'incomplete wired state');
+        }
+        for (const [index, [id, bank]] of [...memories].entries()) {
+            const savedBank = state.banks[index];
+            if (savedBank?.id !== id || !(savedBank.state?.mem instanceof Uint8Array) ||
+                savedBank.state.mem.length !== bank.state.mem.length ||
+                !Number.isSafeInteger(savedBank.writes) || savedBank.writes < 0) {
+                throw new CircuitFault('CHECKPOINT_INVALID', `memory bank ${id}`);
+            }
+            bank.state = savedBank.state;
+            bank.writes = savedBank.writes;
+        }
+        for (const [channel, stream, handshake] of state.streams) {
+            const attached = streams.get(channel);
+            attached.model.restoreStream(stream);
+            attached.handshake = handshake;
+        }
+        for (const [id, asserted] of state.switches) eopInputs.get(id).asserted = asserted;
+        if (diskette) {
+            diskette.replaceImage(state.disk.image, !state.disk.state.drives[0].writeProtect);
+            diskette.setState(state.disk.state);
+        }
+        timer?.setState(state.timer);
+        controller?.setState(state.controller);
+        uart?.setState(state.uart);
+        isaDMA?.core.setState(state.primaryDMA);
+        cascade?.port.setState(state.secondaryDMA);
+        dmaBus?.restoreState(state.dmaBus);
+        cpu.restoreState(state.cpu);
+
+        const byPart = new Map();
+        for (const [terminal, value] of state.drives) {
+            const [part, pin] = terminal.split('.');
+            if (!byPart.has(part)) byPart.set(part, Object.create(null));
+            byPart.get(part)[pin] = value;
+        }
+        for (const [part, values] of byPart) circuit.drive(part, values);
+        circuit.settle();
+        for (const byte of state.serialOutput) serialOutput.push(byte);
+        dataDriversToRelease.clear();
+        for (const id of state.releaseData) dataDriversToRelease.add(id);
+        ({
+            phases, busPhase, postByte, postWrites, posting, writingRam,
+            intaBeat, wiredVector, holdAcknowledge, cascadeLines, drivenReset,
+            pitOutput, pitClock, pitTicks, timerLevel, timerPhases, previousIRQ, picLevel,
+            sampleAfterPICReset, releaseDMAPins, dmaResult, isaBusYield, isaTransferGranted
+        } = state);
+        if (!canCheckpoint()) throw new CircuitFault('CHECKPOINT_INVALID', 'not at a resumable boundary');
+    }
+
+    if (checkpoint !== undefined) restoreCheckpoint(checkpoint);
+
+    function canStopAtHalt() {
+        return cpu.haltedWithoutWake && !dmaJob && !isaDMA?.requesting &&
+            !cascade?.requesting && !(dma && busHeld);
+    }
+
+    function checkBudget(budget) {
+        if (!Number.isSafeInteger(budget) || budget < 1) throw new RangeError('positive phase budget required');
+    }
+
+    async function createNativeMemoryRegion(wasmBytes) {
+        if (phases || atDMA || dma || pic || nmi || hold || floppy) {
+            throw new CircuitFault('UNSUPPORTED_NATIVE_REGION',
+                'requires an unclocked board with ROM, SRAM, and optional COM1 and PIT');
+        }
+        if (pga) {
+            // The native bus samples the transaction pins. Admit the other
+            // package inputs only if their original fixed drivers still own
+            // those physical nets.
+            for (const [pin, signal] of Object.entries(I80386DX_PGA132)) {
+                const driver = signal === 'vss' ? 'gnd' : signal;
+                if ((signal === 'vcc' || signal === 'vss' || Object.hasOwn(packageInputs, signal)) &&
+                    !hasSoleDriver(`cpu.${pin.toLowerCase()}`, `inputs.${driver}`, circuit)) {
+                    throw new CircuitFault('UNSUPPORTED_NATIVE_REGION', `PGA ${pin} requires its fixed ${signal} driver`);
+                }
+            }
+        }
+        const regionCircuit = new Circuit({enabled, parts, wires: editedWires, compileEvaluators: compiled});
+        regionCircuit.drive('inputs', {...packageInputs, reset: 0, bs16_n: 1, vcc: 1, gnd: 0});
+        regionCircuit.drive('control', {ready_n: 1, ram_we_n: 1});
+        if (timer) {
+            regionCircuit.drive('pit_clock', {clk: 0});
+            regionCircuit.drive('pit', {out0: 0});
+        }
+        return createNativeMemoryCircuit({
+            enabled, circuit: regionCircuit, wasmBytes, admittedGraph: true, incrementalGraph: true,
+            banks: [...memories].map(([id, chip]) => ({id, kind: chip.kind,
+                contents: chip.device.params.contents, readOnly: chip.device.params.readOnly})),
+            dxRegion: {
+                drivers: [...ADDRESS, ...DATA, ...I80386DX_CONTROL_PINS].map(pin => `cpu.${cpuTerminal(pin).toLowerCase()}`)
+                    .concat('inputs.reset', 'control.ready_n', 'control.ram_we_n'),
+                inputs: [...['reset', 'ready_n', 'bs16_n'].map(pin => `cpu.${cpuTerminal(pin).toLowerCase()}`),
+                    'control.ads_n', 'control.w_r', 'control.ram_selected',
+                    ...DATA.map(pin => `cpu.${cpuTerminal(pin).toLowerCase()}`)],
+                ...(uart ? {uart: {
+                    drivers: DATA.map(pin => `com1.${pin}`),
+                    inputs: BYTE_IO_PINS.map(pin => `com1.${pin}`)
+                }} : {}),
+                ...(timer ? {pit: {
+                    drivers: DATA.map(pin => `pit.${pin}`),
+                    inputs: BYTE_IO_PINS.map(pin => `pit.${pin}`),
+                    clockDrivers: ['pit_clock.clk', 'pit.out0'],
+                    clockInputs: ['pit.reset', 'pit.clk0', 'pit.gate0', 'pit_probe.in']
+                }} : {})
+            }
+        });
+    }
+
+    async function createNativeExecution(wasmBytes) {
+        const region = await createNativeMemoryRegion(wasmBytes);
+        const interpreter = new I80386DXBootCPU({enabled});
+        interpreter.initializeNativeRegion(region);
+        return Object.freeze({
+            runPhases: (budget, options) => interpreter.runNativePhases(budget, options),
+            inspectMemory: region.inspectMemory,
+            ...(region.serialIn ? {serialIn: region.serialIn} : {})
+        });
+    }
+
     return {
         stepPhase,
         snapshot,
-        serialIn(byte) {
+        createNativeMemoryRegion,
+        createNativeExecution,
+        canCheckpoint,
+        saveCheckpoint,
+        serialIn(byte, {waitForRoom = false} = {}) {
             if (!uart) return false;
             if (!Number.isInteger(byte) || byte < 0 || byte > 255) throw new RangeError('serial byte must be 0–255');
+            if (waitForRoom && !uart.canReceiveByte) return false;
             uart.rxPush(byte);
+            peripheralOutputsDirty = true;
             return true;
         },
         drainSerial() { return serialOutput.splice(0); },
+        replaceFloppy(image, {writable = false} = {}) {
+            if (fault || !diskette?.mediaIdle) return false;
+            diskette.replaceImage(image, writable);
+            peripheralOutputsDirty = true;
+            return true;
+        },
+        ejectFloppy() {
+            if (fault || !diskette?.mediaIdle || !diskette.geometry) return false;
+            diskette.eject(0);
+            peripheralOutputsDirty = true;
+            return true;
+        },
+        exportFloppyImage() { return diskette?.exportImage() ?? null; },
+        requestDMA({kind, address, width, value = 0}) {
+            if (!dma || isaDMA || dmaJob || fault) return false;
+            if (kind !== 'memory-read' && kind !== 'memory-write') throw new RangeError('DMA supports SRAM reads and writes');
+            if (!Number.isInteger(width) || width < 1 || width > 4 || !Number.isInteger(address) ||
+                address < 0 || address + width > sramBytes) throw new RangeError('DMA request must fit in SRAM');
+            if (kind === 'memory-write' && (!Number.isInteger(value) || value < 0 || value >= 256 ** width)) {
+                throw new RangeError('DMA value must fit in the requested width');
+            }
+            dmaResult = null;
+            dmaJob = {kind, address, width, value: kind === 'memory-write' ? value : 0, completed: 0, readValue: 0};
+            return true;
+        },
+        stageDMA8237(dataOrLength, {channel = 2} = {}) {
+            if (fault || !streams.get(channel)?.model.stage(dataOrLength)) return false;
+            peripheralOutputsDirty = true;
+            return true;
+        },
+        setDMA8237Request(channel, asserted) {
+            if (typeof asserted !== 'boolean') throw new TypeError('DMA request level must be boolean');
+            const stream = streams.get(channel);
+            if (!stream || fault || !stream.model.setRequest(asserted)) return false;
+            peripheralOutputsDirty = true;
+            return true;
+        },
+        setDMA8237EOP(controller, asserted) {
+            if (typeof asserted !== 'boolean') throw new TypeError('DMA EOP level must be boolean');
+            const input = eopInputs.get(controller);
+            if (!input || fault) return false;
+            input.asserted = asserted;
+            peripheralOutputsDirty = true;
+            return true;
+        },
+        dma8237Output(channel = 2) {
+            return streams.get(channel)?.model.output() ?? new Uint8Array();
+        },
         describeTopology() {
             return {parts: describeParts(), wires: editedWires.map(link => ({...link}))};
         },
         runPhases(budget) {
-            if (!Number.isSafeInteger(budget) || budget < 1) throw new RangeError('positive phase budget required');
-            for (let i = 0; i < budget; i++) {
-                const state = cpu.snapshot();
-                if (state.status === 'halted' && !(interrupts && (state.eflags & 0x200))) break;
-                stepPhase();
-            }
+            checkBudget(budget);
+            runBatch(budget);
             return snapshot();
+        },
+        runWhileSerialQuiet(budget, samplePhases) {
+            checkBudget(budget);
+            checkBudget(samplePhases);
+            runQuietBatch(budget, samplePhases);
+            return snapshot();
+        },
+        runUntilEvent(budget, {stopOnBus = true, breakpoint, inputs} = {}) {
+            checkBudget(budget);
+            if (breakpoint && ![breakpoint.cs, breakpoint.eip].every(
+                value => Number.isInteger(value) && value >= 0 && value <= 0xffff)) {
+                throw new RangeError('breakpoint requires 16-bit CS and IP');
+            }
+            const atBreakpoint = () => breakpoint && cpu.atExecutionAddress(breakpoint.cs, breakpoint.eip);
+            let reason = 'budget', transfer = null;
+            for (let i = 0; i < budget; i++) {
+                if (atBreakpoint()) { reason = 'breakpoint'; break; }
+                if (!inputs && canStopAtHalt()) { reason = 'halted'; break; }
+                const held = busHeld, irq = previousIRQ, int = picLevel;
+                const pendingNMI = nmi && cpu.nmiPending;
+                const completed = stepPhase(inputs);
+                if (held !== busHeld || completed?.master === 'dma') reason = 'dma';
+                else if (irq !== previousIRQ || int !== picLevel || (nmi && pendingNMI !== cpu.nmiPending) ||
+                    completed?.kind === 'interrupt-acknowledge') reason = 'irq';
+                else if (completed && stopOnBus) reason = 'bus';
+                else if (atBreakpoint()) reason = 'breakpoint';
+                else if (!inputs && canStopAtHalt()) reason = 'halted';
+                if (reason !== 'budget') {
+                    transfer = completed;
+                    break;
+                }
+            }
+            return {reason, transfer, state: snapshot()};
         },
         inspectMemory(id) {
             const chip = memories.get(id);

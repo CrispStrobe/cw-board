@@ -106,6 +106,49 @@ for (const backend of ['reference', 'compiled']) {
         assert.throws(() => board.stepPhase({reset: true}), /FLOATING: pit\.clk0/);
     });
 
+    test(`${backend}: a second CLK0 driver still faults when the divider goes high`, () => {
+        const board = createBoard(backend, [], {
+            editWires: wires => [...wires, {
+                from: 'inputs', fromTerminal: 'gnd', to: 'pit', toTerminal: 'clk0'
+            }]
+        });
+        board.stepPhase({reset: true});
+        assert.throws(() => board.runPhases(240), /CONTENTION: pit\.clk0/);
+    });
+
+    test(`${backend}: an independent PIC reset is checked even when the PIT reset is wired`, () => {
+        const board = createBoard(backend, [], {
+            pic: true,
+            editWires: wires => wires.filter(link => link.to !== 'pic' || link.toTerminal !== 'reset')
+        });
+        assert.throws(() => board.stepPhase({reset: true}), /FLOATING: pic\.reset/);
+    });
+
+    test(`${backend}: contention appears when the held PIT output first changes`, () => {
+        const board = createBoard(backend, programCounter(0x14, 4), {
+            pic: true,
+            editWires: wires => [...wires, {
+                from: 'inputs', fromTerminal: 'gnd', to: 'pic', toTerminal: 'ir0'
+            }]
+        });
+        board.stepPhase({reset: true});
+        clockToTransfer(board, 'code-read', 0xf0103);
+        assert.equal(board.snapshot().pit.out, 0);
+        assert.throws(() => board.runPhases(240), /CONTENTION: pic\.ir0/);
+    });
+
+    test(`${backend}: rewired PIT select still detects overlap with SRAM`, () => {
+        const board = createBoard(backend, [0xb0, 0x3c, 0xa2, 0x40, 0x00], {
+            com1: true,
+            editWires: wires => wires.map(link => link.to !== 'pit' || link.toTerminal !== 'm_io' ? link : {
+                ...link, from: 'inputs', fromTerminal: 'gnd'
+            })
+        });
+        board.stepPhase({reset: true});
+        assert.throws(() => board.runPhases(240), /IO_SELECT_OVERLAP: pit/);
+        assert.equal(board.inspectMemory('ram0').bytes[0x40 >>> 2], 0);
+    });
+
     test(`${backend}: selecting another counter faults before it changes the wired output`, () => {
         const board = createBoard(backend, write(control, 0x54));
         board.stepPhase({reset: true});

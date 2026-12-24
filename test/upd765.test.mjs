@@ -684,6 +684,22 @@ test('the digital input register latches disk change until a step pulse clears i
     assert.equal(fdc.read(R_DIR) & 0x80, 0, 'and moving the head is what clears the latch');
     fdc.eject(0);
     assert.equal(fdc.read(R_DIR) & 0x80, 0x80, 'ejecting sets it again');
+    seekTo(fdc, 2);
+    assert.equal(fdc.read(R_DIR) & 0x80, 0x80, 'stepping with no disk keeps the line asserted');
+});
+
+test('a partial recalibration clears the change line when the head moves', () => {
+    const { fdc } = pioMachine();
+    const image = new Uint8Array(imageSize(GEOMETRIES['1.44m']));
+    fdc.insert(0, image, '1.44m');
+    seekTo(fdc, 79);
+    fdc.insert(0, image, '1.44m');
+    assert.equal(fdc.read(R_DIR) & 0x80, 0x80);
+    command(fdc, [CMD.RECALIBRATE, 0]);
+    const status = exchange(fdc, [CMD.SENSE_INT]);
+    assert.ok(status[0] & ST0.EC);
+    assert.equal(status[1], 2);
+    assert.equal(fdc.read(R_DIR) & 0x80, 0);
 });
 
 test('a data command against a stopped motor is counted, not failed', () => {

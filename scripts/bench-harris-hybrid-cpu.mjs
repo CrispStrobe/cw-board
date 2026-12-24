@@ -30,7 +30,7 @@ const build = JSON.parse(readFileSync(join(dirname(process.env.HARRIS_NET_WASM),
 assert.equal(build.wasmSHA256, hash(wasmBytes), 'module must match build receipt');
 const sourceHashes = {};
 for (const [path, expectedHash] of Object.entries(build.sourceHashes)) {
-    assert.match(path, /^src\/experimental\/wired-kernel\/[a-z-]+\.c$/);
+    assert.match(path, /^src\/experimental\/wired-kernel\/[a-z0-9-]+\.c$/);
     const actual = hash(readFileSync(new URL(`../${path}`, import.meta.url)));
     assert.equal(actual, expectedHash, `rebuild for changed source: ${path}`); sourceHashes[path] = actual;
 }

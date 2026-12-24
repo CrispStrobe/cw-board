@@ -1,0 +1,185 @@
+{
+  "date": "2026-12-23",
+  "revisions": {
+    "367e8572": "367e857278436bffda2b211f6b40758702e66e1d",
+    "804270c8": "804270c8c986c7cba2c1e4601c81710bbf00d23c",
+    "367e8572+whole-instructions-only": "unpublished trial on 367e8572"
+  },
+  "host": {
+    "cpus": 4,
+    "node": "v24.22.1",
+    "note": "Shared server, load average 4 to 13. One run at a time, order reversed each round. Host CPU time only; wall time was not recorded."
+  },
+  "board": "PGA132, 640 KiB SRAM, COM1, PIT, PIC, AT DMA, floppy, compiled JavaScript scheduler",
+  "fixtures": {
+    "stockImageSha256": "552f7cbb0625960c050a3e682a4d2121cc2ffdfa9dc9d592ccd49edf179333dc",
+    "shellImageSha256": "3af1d6dfa9e8e3bc1fc37246fe09dbace71f25e6f79614580b5560ca552a3230"
+  },
+  "stockPrompt": "COM1 replies: 1 at the language menu, N at the install question. Timed to the A:\\> marker.",
+  "parity": "367e8572 and 804270c8 gave the same result JSON in both boots, timing aside: serial output, CPU state, signals, floppy, DMA, PIT, PIC and phases.",
+  "tests": "test/i80386dx-*.test.mjs: 963 passed, 0 failed, 25 skipped",
+  "sessions": [
+    {
+      "workloads": [
+        {
+          "workload": "cold stock",
+          "phases": 388004865,
+          "rounds": 10,
+          "cpuMs": {
+            "367e8572": [9418, 9187, 9044, 9347, 10355, 10002, 9736, 9343, 9143, 9471],
+            "367e8572+whole-instructions-only": [8703, 8860, 9493, 8885, 9425, 9460, 9281, 9221, 8827, 8974]
+          },
+          "medianCpuMs": {
+            "367e8572": 9382.5,
+            "367e8572+whole-instructions-only": 9097.5
+          },
+          "pairedSavingPercent": {
+            "367e8572 to 367e8572+whole-instructions-only": {
+              "median": 4.8,
+              "range": [-5.0, 9.0],
+              "faster": "9/10"
+            }
+          }
+        },
+        {
+          "workload": "cold shell",
+          "phases": 73020417,
+          "rounds": 10,
+          "cpuMs": {
+            "367e8572": [2603, 2858, 2861, 2901, 2792, 2872, 3090, 2679, 2871, 3088],
+            "367e8572+whole-instructions-only": [2447, 2345, 2431, 2640, 2434, 2517, 2510, 2452, 2412, 2367]
+          },
+          "medianCpuMs": {
+            "367e8572": 2866.0,
+            "367e8572+whole-instructions-only": 2440.5
+          },
+          "pairedSavingPercent": {
+            "367e8572 to 367e8572+whole-instructions-only": {
+              "median": 13.9,
+              "range": [6.0, 23.3],
+              "faster": "10/10"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "workloads": [
+        {
+          "workload": "cold stock",
+          "phases": 388004865,
+          "rounds": 10,
+          "cpuMs": {
+            "367e8572": [8920, 9082, 9227, 9036, 8790, 8976, 8767, 8896, 8632, 8935],
+            "367e8572+whole-instructions-only": [8852, 9292, 9133, 8781, 9350, 8748, 9032, 8485, 9130, 8970],
+            "804270c8": [8638, 8293, 8374, 8390, 8053, 8140, 8043, 7972, 7997, 7997]
+          },
+          "medianCpuMs": {
+            "367e8572": 8927.5,
+            "367e8572+whole-instructions-only": 9001.0,
+            "804270c8": 8096.5
+          },
+          "pairedSavingPercent": {
+            "367e8572 to 367e8572+whole-instructions-only": {
+              "median": 0.2,
+              "range": [-6.4, 4.6],
+              "faster": "5/10"
+            },
+            "367e8572 to 804270c8": {
+              "median": 8.5,
+              "range": [3.2, 10.5],
+              "faster": "10/10"
+            },
+            "367e8572+whole-instructions-only to 804270c8": {
+              "median": 9.5,
+              "range": [2.4, 13.9],
+              "faster": "10/10"
+            }
+          }
+        },
+        {
+          "workload": "cold shell",
+          "phases": 73020417,
+          "rounds": 10,
+          "cpuMs": {
+            "367e8572": [2967, 2731, 2832, 3180, 2635, 2736, 2728, 2686, 2669, 2802],
+            "367e8572+whole-instructions-only": [2370, 2488, 2435, 2379, 2352, 2385, 2487, 2245, 2429, 2406],
+            "804270c8": [2220, 2134, 2280, 2271, 2170, 2212, 2043, 2071, 2096, 2379]
+          },
+          "medianCpuMs": {
+            "367e8572": 2733.5,
+            "367e8572+whole-instructions-only": 2395.5,
+            "804270c8": 2191.0
+          },
+          "pairedSavingPercent": {
+            "367e8572 to 367e8572+whole-instructions-only": {
+              "median": 13.4,
+              "range": [8.8, 25.2],
+              "faster": "10/10"
+            },
+            "367e8572 to 804270c8": {
+              "median": 21.7,
+              "range": [15.1, 28.6],
+              "faster": "10/10"
+            },
+            "367e8572+whole-instructions-only to 804270c8": {
+              "median": 7.5,
+              "range": [1.1, 17.9],
+              "faster": "10/10"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "droppedBlockPrototype": {
+    "note": "A generated JavaScript function per hot block, on 367e8572. One or two runs per setting, so indicative only.",
+    "nanosecondsPerInstruction": {
+      "dec": [56, 6.5],
+      "alu": [55, 4.3],
+      "load": [95, 8.7],
+      "store": [121, 51],
+      "push": [100, 34],
+      "conditional": [64, 12],
+      "mix": [112, 36],
+      "call": [81, 109]
+    },
+    "coldSeconds": {
+      "shell without": "2.75 to 2.82",
+      "shell with": "3.0 to 3.8",
+      "stock without": 9.05,
+      "stock with": "8.75 to 9.08"
+    }
+  },
+  "gaps": [
+    "Wall time, DIR /B and a checkpointed window were not timed.",
+    "Only Node was measured, not a browser."
+  ],
+  "droppedWiderRehearsal": {
+    "note": "Unpublished trials on 804270c8, eight alternated rounds under a load average up to 15. No repeatable gain.",
+    "coldCpuMs": {
+      "stock": {
+        "804270c8": [9130, 8677, 8526, 8470, 8577, 9028, 9001, 8730],
+        "fresh CPU shapes": [8742, 8658, 9597, 8532, 9629, 8966, 9049, 9094],
+        "fresh CPU shapes, every opcode": [8820, 9082, 9306, 9034, 9028, 8896, 9164, 9331]
+      },
+      "shell": {
+        "804270c8": [2273, 2266, 2572, 2251, 2262, 2710, 2465, 2442],
+        "fresh CPU shapes": [2179, 2368, 2545, 2390, 2447, 2098, 2358, 2348],
+        "fresh CPU shapes, every opcode": [2465, 2371, 2482, 2529, 2327, 2480, 2334, 2438]
+      }
+    },
+    "medianCpuMs": {
+      "stock": {
+        "804270c8": 8703.5,
+        "fresh CPU shapes": 9007.5,
+        "fresh CPU shapes, every opcode": 9058.0
+      },
+      "shell": {
+        "804270c8": 2357.5,
+        "fresh CPU shapes": 2363.0,
+        "fresh CPU shapes, every opcode": 2451.5
+      }
+    }
+  }
+}

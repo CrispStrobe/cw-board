@@ -52,6 +52,35 @@ node --test --test-concurrency=1 test/i80386-pc-run.test.mjs \
   test/i80386-worker.test.mjs test/i80386-worker-session.test.mjs
 ```
 
+## FreeDOS prompt qualification
+
+The functional 386 cold-boot check uses the vendored Bochs BIOS and VGA
+option ROM and the original FreeDOS 1.4 1.2 MB boot floppy. It declines
+the installer, waits for `A:\>`, then runs `DIR C:` against a generated
+FAT16 disk. The guest lists `CMOUNTOK.TXT` and returns to the prompt.
+
+```sh
+WRITE_RECEIPT=0 FREEDOS_IMAGE=/path/to/120m/x86BOOT.img \
+  node scripts/run-i80386-free-bios-freedos.mjs
+```
+
+The `PROMPT` line reports the first screen sample showing the DOS
+prompt and the elapsed wall and host CPU time since reset. In two
+December 16 runs it appeared after 40,750,000 emulator steps, in
+21.2–25.8 seconds of wall time and 19.3–20.2 seconds of host CPU time.
+Both runs returned to the prompt with the FAT16 listing complete at
+45,800,000 steps. These timings apply to the headless functional check
+with that media and firmware. See the [earlier source-bound FreeDOS
+receipt](receipts/2026-09-28-i80386-free-bios-freedos.json) and the [wired
+386DX boot notes](I80386DX-BOOT-CPU.md#relocating-a-boot-sector-and-probing-a-raw-diskette).
+
+For interactive DOS, use the functional AT/VGA profile. Use the wired
+board when diagnosing CPU, memory, or peripheral pins. Its boot time
+counts individual bus phases and needs a separate measurement from
+reset to the same prompt. The experimental WASM blocks accelerate
+eligible 32-bit code. The real-mode FreeDOS bootstrap still runs
+through the interpreter.
+
 ## Independent install
 
 Build the versioned ESM package with `npm run pack:pc-emulator -- /tmp/pc-dist`.

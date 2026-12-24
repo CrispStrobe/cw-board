@@ -64,7 +64,7 @@ export function createAcceptedBusStageAttribution(rawBusMethods) {
         resetJSStageAttribution:()=>{for(const name of Object.keys(values))values[name]=0;}};
 }
 export async function createNativeMemoryCircuit({enabled=false,circuit,banks,wasmBytes,phase=null,bus=null,admittedGraph=false,incrementalGraph=false,
-    stageAttribution=false}={}) {
+    stageAttribution=false,dxRegion=null}={}) {
     captureKernelEvaluatorImage({enabled,circuit});
     if(typeof admittedGraph!=='boolean')throw new TypeError('admittedGraph');
     if(typeof incrementalGraph!=='boolean'||incrementalGraph&&!admittedGraph)throw new TypeError('incrementalGraph requires admittedGraph:true');
@@ -93,6 +93,32 @@ export async function createNativeMemoryCircuit({enabled=false,circuit,banks,was
     const busBinding=bus===null?null:prepareBusCircuit({circuit,image,bus,phase,banks:descriptors});
     if(!Number.isInteger(image.maxDeltas)||image.maxDeltas<1||image.maxDeltas>1024)throw new RangeError('native maxDeltas 1..1024');
     const terminals=new Map(image.terminals.map(t=>[t.name,t]));
+    let dxMapping=null, dxNames=null;
+    const dxHasUART=dxRegion?.uart!==undefined, dxHasPIT=dxRegion?.pit!==undefined;
+    if(dxRegion!==null) {
+        const checkIO=io=>io.drivers?.length===32&&io.inputs?.length===68;
+        if(!incrementalGraph||bus!==null||phase!==null||
+            dxRegion.drivers?.length!==75||dxRegion.inputs?.length!==38||
+            (dxHasUART&&!checkIO(dxRegion.uart))||(dxHasPIT&&
+                (!checkIO(dxRegion.pit)||dxRegion.pit.clockDrivers?.length!==2||dxRegion.pit.clockInputs?.length!==4)))
+            throw new TypeError('386DX memory region requires an incremental graph and exact pin mapping');
+        const groups=[['driver',dxRegion.drivers],['net',dxRegion.inputs]];
+        if(dxHasUART)groups.push(['driver',dxRegion.uart.drivers],['net',dxRegion.uart.inputs]);
+        else if(dxHasPIT)groups.push([null,new Array(100).fill(null)]);
+        if(dxHasPIT)groups.push(['driver',dxRegion.pit.drivers],['net',dxRegion.pit.inputs],
+            ['driver',dxRegion.pit.clockDrivers],['net',dxRegion.pit.clockInputs]);
+        dxNames=groups.flatMap(([,names])=>names);
+        const outputIds=[];
+        dxMapping=Uint32Array.from(groups.flatMap(([direction,names])=>names.map(name=>{
+            if(direction===null)return 0;
+            const value=terminals.get(name)?.[direction];
+            if(!Number.isInteger(value))throw new TypeError(`386DX memory region ${direction}: ${name}`);
+            if(direction==='driver')outputIds.push(value);
+            return value;
+        })));
+        if(new Set(outputIds).size!==outputIds.length)
+            throw new TypeError('386DX memory region duplicate driver');
+    }
     const inputNets=Uint32Array.from(descriptors.flatMap(b=>b.pins.map(pin=>terminals.get(`${b.id}.${pin}`).net)));
     const outputIds=Uint32Array.from(descriptors.flatMap(b=>Array.from({length:8},(_,i)=>terminals.get(`${b.id}.d${i}`).driver)));
     const {instance}=await WebAssembly.instantiate(wasmBytes,{}),e=instance.exports;
@@ -117,6 +143,7 @@ export async function createNativeMemoryCircuit({enabled=false,circuit,banks,was
     reserve('memoryFault',12);reserve('fault',16);reserve('context',35*4);
     phaseBinding?.reserve(reserve);
     busBinding?.reserve(reserve);
+    if(dxMapping)reserve('dxMapping',dxMapping.byteLength);
     if(!Number.isSafeInteger(end)||start<0||end-start>capacity||end>e.memory.buffer.byteLength)throw new RangeError('native memory circuit arena capacity');
     const view=new DataView(e.memory.buffer),bytes=(name,length)=>new Uint8Array(e.memory.buffer,p[name],length);
     const put=(name,array)=>array.forEach((v,i)=>view.setUint32(p[name]+4*i,v,true));
@@ -189,6 +216,130 @@ export async function createNativeMemoryCircuit({enabled=false,circuit,banks,was
         if(!Number.isInteger(maxPasses)||maxPasses<1||maxPasses>1024)throw new RangeError('maxPasses 1..1024');
         setDriverLevels(levels);memoryFault(e.settle_memory_circuit(p.context,maxPasses,p.fault));return inspect();
     };
+    let dxMethods;
+    if(dxMapping) {
+        if(e.dx_region_version?.()!==3)throw new TypeError('386DX memory region ABI mismatch');
+        put('dxMapping',dxMapping);
+        if(e.dx_region_initialize(p.context,p.dxMapping,Number(dxHasUART)|(Number(dxHasPIT)<<1)))throw new TypeError('invalid native 386DX memory mapping');
+        const result=new Uint32Array(e.memory.buffer,e.dx_region_result_ptr(),7);
+        const receipt=new Uint32Array(e.memory.buffer,e.dx_bus_receipt_ptr(),6);
+        const kinds=[null,'code-read','memory-read','memory-write','io-read','io-write'];
+        const writing=id=>id===3||id===5;
+        const uartState=dxHasUART?new Uint32Array(e.memory.buffer,e.dx_uart_state_ptr(),6):null;
+        const check=(code)=>{
+            if(!code)return;
+            const slot=result[3];
+            if(code===4){
+                const name=dxNames[slot],net=dxMapping[slot];
+                const state=inspect();
+                const level=state.levels[net];
+                throw new CircuitFault(state.conflicts[net]?'CONTENTION':level===3?'FLOATING':
+                    level===2?'UNKNOWN':'UNSUPPORTED_INPUT',name);
+            }
+            const codes={2:'NON_CONVERGENT',3:'NATIVE_MEMORY_FAULT',5:'BUS_UNAVAILABLE',
+                6:'READY_MISMATCH',7:'UNMAPPED_CYCLE',8:'UNSUPPORTED_PIT_PORT',9:'UNSUPPORTED_PIT_MODE'};
+            throw new CircuitFault(codes[code]??'INVALID_MEMORY_MAPPING',`native 386DX memory region (${slot})`);
+        };
+        const commands=new Uint32Array(e.memory.buffer,e.dx_region_commands_ptr(),1024*4);
+        const receipts=new Uint32Array(e.memory.buffer,e.dx_region_receipts_ptr(),1024*6);
+        const batch=new Uint32Array(e.memory.buffer,e.dx_region_batch_ptr(),2);
+        const commandId=(kind,address,width,value)=>{
+            const id=kinds.indexOf(kind);
+            const comPort=dxHasUART&&address>=0x3f8&&address<=0x3ff;
+            const pitPort=dxHasPIT&&(address===0x40||(id===5&&address===0x43));
+            if(id<1||!Number.isInteger(address)||address<0||address>0xffffffff||
+                !Number.isInteger(width)||width<1||width+(address&3)>4||
+                (id>=4&&(width!==1||(!comPort&&!pitPort)))||
+                (writing(id)&&(!Number.isInteger(value)||value<0||value>=2**(8*width))))
+                throw new RangeError('aligned-word 386DX memory or admitted byte port transfer required');
+            return id;
+        };
+        const decodeReceipt=(data,offset=0)=>{
+            const id=data[offset];
+            return {kind:kinds[id],address:data[offset+1],width:data[offset+2],
+                waits:data[offset+3],value:writing(id)?undefined:data[offset+5]};
+        };
+        const events=()=>({
+            ...(result[4]?{serialByte:result[4]-1}:{}),
+            ...(result[5]?{timerEdges:Array.from({length:result[5]},(_,i)=>(result[6]>>>i)&1)}:{})
+        });
+        const checkBudget=(budget,holdReady)=>{
+            if(!Number.isInteger(budget)||budget<1||budget>8192||typeof holdReady!=='boolean')
+                throw new RangeError('386DX memory budget 1..8192 phases and boolean READY hold');
+        };
+        const batchResult=code=>{
+            const completed=[];
+            for(let i=0;i<batch[0];i++)completed.push(decodeReceipt(receipts,i*6));
+            try {
+                check(code);
+            } catch(error) {
+                error.completedTransfers=completed;
+                error.phases=batch[1];
+                throw error;
+            }
+            return {phases:batch[1],transfers:completed,...events(),
+                ...(result[5]&&!result[1]?{pendingTransfer:true}:{})};
+        };
+        const transferResult=()=>({phases:result[0],transfer:result[1]?decodeReceipt(receipt):null,...events()});
+        dxMethods=Object.freeze({
+            resetMemoryBus(){check(e.dx_region_reset());return result[0];},
+            ...(dxHasUART?{
+                serialIn(byte,{waitForRoom=false}={}){
+                    if(!Number.isInteger(byte)||byte<0||byte>255)throw new RangeError('serial byte must be 0–255');
+                    if(waitForRoom&&uartState[0]>=(uartState[5]&1?16:1))return false;
+                    e.dx_uart_rx(byte);
+                    return true;
+                }
+            }:{}),
+            submitMemory({kind,address,width,value=0}){
+                check(e.dx_region_submit(commandId(kind,address,width,value),address,width,value));
+            },
+            ...(typeof e.dx_region_submit_run==='function'?{
+                submitAndRun(transfer,budget,holdReady){
+                    checkBudget(budget,holdReady);
+                    const {kind,address,width,value=0}=transfer;
+                    const id=commandId(kind,address,width,value);
+                    check(e.dx_region_submit_run(id,address,width,value,budget,Number(holdReady)));
+                    return transferResult();
+                }
+            }:{}),
+            runMemory(budget,{holdReady=false}={}){
+                checkBudget(budget,holdReady);
+                check(e.dx_region_run(budget,Number(holdReady)));
+                return transferResult();
+            },
+            runIdle(budget){
+                checkBudget(budget,false);
+                check(e.dx_region_idle(budget));
+                return {phases:result[0],...events()};
+            },
+            ...(typeof e.dx_region_fetch_code==='function'?{
+                fetchCodeTail(address,count,trace=false){
+                    if(!Number.isInteger(count)||count<2||count>15||
+                        !Number.isInteger(address)||address<0||address>0xffffffff-count+1)
+                        throw new RangeError('native code tail requires 2..15 consecutive bytes');
+                    const code=e.dx_region_fetch_code(address,count);
+                    if(code||trace)return batchResult(code);
+                    const bytes=[];
+                    for(let i=0;i<batch[0];i++)bytes.push(receipts[i*6+5]);
+                    return {phases:batch[1],bytes,...events(),
+                        ...(result[5]&&!result[1]?{pendingTransfer:true}:{})};
+                }
+            }:{}),
+            runMemoryBatch(transfers){
+                if(!Array.isArray(transfers)||!transfers.length||transfers.length>1024)
+                    throw new RangeError('386DX batch requires 1..1024 independent transfers');
+                for(let i=0;i<transfers.length;i++){
+                    const {kind,address,width,value=0}=transfers[i],offset=i*4;
+                    commands[offset]=commandId(kind,address,width,value);
+                    commands[offset+1]=address;
+                    commands[offset+2]=width;
+                    commands[offset+3]=value;
+                }
+                return batchResult(e.dx_region_run_batch(transfers.length));
+            }
+        });
+    }
     const phaseMethods=phaseBinding?.initialize({e,p,put,inspect,setDriverLevels,memoryFault});
     const rawBusMethods=busBinding?.initialize({e,p,put,inspect,inspectMemory,phaseMethods,memoryFault});
     const busMethods=stageAttribution?createAcceptedBusStageAttribution(rawBusMethods):rawBusMethods;
@@ -201,7 +352,7 @@ export async function createNativeMemoryCircuit({enabled=false,circuit,banks,was
     const resetStageAttribution=()=>{if(!stageAttribution)throw new TypeError('stage attribution disabled');
         e.reset_stage_attribution_counters();busMethods.resetJSStageAttribution();};
     return Object.freeze({capabilities:Object.freeze({experimental:true,netResolution:true,combinationalEvaluation:true,digitalMemoryBanks:true,
-        latchedMemoryClocks:!!phaseBinding,nativeMemoryBus:!!busBinding,admittedGraph,incrementalGraph,cpu:false,board:false,resumableSnapshot:false}),...(busMethods??phaseMethods??{settleMemories}),
+        latchedMemoryClocks:!!phaseBinding,nativeMemoryBus:!!busBinding,native386MemoryBus:!!dxMethods,native386COM1:dxHasUART,native386PIT:dxHasPIT,admittedGraph,incrementalGraph,cpu:false,board:false,resumableSnapshot:false}),...(dxMethods??busMethods??phaseMethods??{settleMemories}),
         inspect,inspectMemory,inspectWorkCounters,resetWorkCounters,inspectProducerCounters,resetProducerCounters,
         inspectMemoryAdmission,
         ...(stageAttribution?{inspectStageAttribution,resetStageAttribution}:{})});

@@ -1,0 +1,116 @@
+{
+  "date": "2026-12-20",
+  "revision": "42fffb487898843071de98c004d167610d6db189",
+  "host": {
+    "cpu": "Apple M1",
+    "node": "v26.4.0",
+    "note": "Sequential cold boots with concurrent host workloads. Use CPU time to compare engines."
+  },
+  "kernelSha256": "beb1a803306b725fd513498d6b20e881205c9ea4129244da6d2eea162db87121",
+  "coldShell": {
+    "compiledJs": {
+      "timing": {
+        "startupMilliseconds": 206.72920800000003,
+        "wallMilliseconds": 189371.059917,
+        "hostCpuMilliseconds": 126462.13,
+        "phasesExecuted": 73020416,
+        "phasesPerSecond": 385594,
+        "instructionsPerSecond": 34557
+      },
+      "dmaBytes": 152576,
+      "retired": 6544113
+    },
+    "perPhaseWasm": {
+      "timing": {
+        "startupMilliseconds": 296.87595799999997,
+        "wallMilliseconds": 159804.815083,
+        "hostCpuMilliseconds": 129820.659,
+        "phasesExecuted": 73020416,
+        "phasesPerSecond": 456935,
+        "instructionsPerSecond": 40951
+      },
+      "dmaBytes": 152576,
+      "retired": 6544113
+    },
+    "serialAndSnapshotMatch": true
+  },
+  "stockPromptReplay": [
+    {
+      "command": "VER",
+      "phases": 636928,
+      "compiledJsCpuMs": 2030.32,
+      "perPhaseWasmCpuMs": 2315.514
+    },
+    {
+      "command": "DIR /B",
+      "phases": 4943872,
+      "compiledJsCpuMs": 9085.764,
+      "perPhaseWasmCpuMs": 11825.772
+    }
+  ],
+  "pgaMemoryRegion": [
+    {
+      "phases": 1048576,
+      "compiled": {
+        "wallMs": 1376.321167,
+        "cpuMs": 1423.456
+      },
+      "hybrid": {
+        "wallMs": 1192.168583,
+        "cpuMs": 1148.581
+      }
+    },
+    {
+      "phases": 1048576,
+      "compiled": {
+        "wallMs": 1347.675209,
+        "cpuMs": 1397.824
+      },
+      "hybrid": {
+        "wallMs": 1116.358542,
+        "cpuMs": 1090.485
+      }
+    },
+    {
+      "phases": 1048576,
+      "compiled": {
+        "wallMs": 1467.97325,
+        "cpuMs": 1235.504
+      },
+      "hybrid": {
+        "wallMs": 1625.3974580000004,
+        "cpuMs": 1221.946
+      }
+    }
+  ],
+  "pgaNativeVariants": [
+    {
+      "phases": 1048576,
+      "cpuMs": {
+        "compiled": 995.902,
+        "native split": 1056.159,
+        "native fused": 1072.165,
+        "native batch": 1123.818
+      }
+    },
+    {
+      "phases": 1048576,
+      "cpuMs": {
+        "compiled": 1514.398,
+        "native split": 1293.536,
+        "native fused": 1276.136,
+        "native batch": 1245.226
+      }
+    },
+    {
+      "phases": 1048576,
+      "cpuMs": {
+        "compiled": 1544.773,
+        "native split": 1354.479,
+        "native fused": 1369.479,
+        "native batch": 1271.961
+      }
+    }
+  ],
+  "pgaMemoryRegionParity": "CPU snapshots and all 20 SRAM banks matched for each cycle budget."
+}

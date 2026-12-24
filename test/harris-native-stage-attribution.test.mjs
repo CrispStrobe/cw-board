@@ -112,6 +112,6 @@ test('stage counters aggregate preview writes and derive exact early-exit visit 
         ['phase','40+i+1','40+i'],['bus','72+p[6]','72']];
     for(const [file,from,to] of mutations){const changed={...files,[file]:files[file].replace(from,to)};assert.notEqual(changed[file],files[file],from);assert.throws(()=>assertDerivedStageCounterSources(changed),undefined,from);}
 });
-test('legacy producer receipt keeps C and exact header provenance separate',()=>{const runner=source('scripts/measure-harris-hybrid-producers.mjs');assert.match(runner,/assert\.match\(path, \/\^src\\\/experimental\\\/wired-kernel\\\/\[a-z-\]\+\\\.c\$\//);assert.match(runner,/assert\.deepEqual\(Object\.keys\(build\.headerHashes \?\? \{\}\), \[headerPath\]\)/);
+test('legacy producer receipt keeps C and exact header provenance separate',()=>{const runner=source('scripts/measure-harris-hybrid-producers.mjs');assert.match(runner,/assert\.match\(path, \/\^src\\\/experimental\\\/wired-kernel\\\/\[a-z0-9-\]\+\\\.c\$\//);assert.match(runner,/assert\.deepEqual\(Object\.keys\(build\.headerHashes \?\? \{\}\), \[headerPath\]\)/);
     assert.match(runner,/headerPath = 'src\/experimental\/wired-kernel\/stage-attribution\.h'/);assert.match(runner,/const headerHash = hash\(readFileSync/);assert.match(runner,/assert\.equal\(headerHash, build\.headerHashes\[headerPath\]/);assert.match(runner,/wasmSHA256: hash\(wasmBytes\), sourceHashes, headerHashes/);
 });

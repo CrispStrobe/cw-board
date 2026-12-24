@@ -1,0 +1,563 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {spawnSync} from 'node:child_process';
+import {existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {assembleRaw} from '../src/i8086-asm.js';
+import {GEOMETRIES, imageSize} from '../src/upd765.js';
+import {createI80386DXFloppyBIOSWriteImage, createI80386DXFloppyBootImage} from '../src/experimental/i80386dx-memory-board.js';
+
+const cli = fileURLToPath(new URL('../scripts/run-i80386dx-memory-board.mjs', import.meta.url));
+
+function runImage(context, change, ...flags) {
+    const directory = mkdtempSync(join(tmpdir(), 'wired-386dx-raw-floppy-'));
+    context.after(() => rmSync(directory, {force: true, recursive: true}));
+    const raw = Buffer.alloc(imageSize(GEOMETRIES['360k']));
+    raw.set(createI80386DXFloppyBootImage().floppyImage);
+    change(raw);
+    const path = join(directory, 'boot disk.img');
+    writeFileSync(path, raw);
+    const processResult = spawnSync(process.execPath, [cli, '--experimental', '--pga', '--compiled', `--floppy-image=${path}`, ...flags], {encoding: 'utf8'});
+    assert.ifError(processResult.error);
+    let progress = [];
+    if (flags.some(flag => flag.startsWith('--progress-phases=')) && processResult.stderr) {
+        progress = processResult.stderr.trim().split('\n').map(line => JSON.parse(line));
+    } else assert.equal(processResult.stderr, '');
+    assert.deepEqual(readFileSync(path), raw);
+    return {status: processResult.status, report: JSON.parse(processResult.stdout), progress};
+}
+
+test('raw floppy CLI uses the image geometry and preserves the disk file', context => {
+    const {status, report} = runImage(context, () => {});
+    assert.equal(status, 0);
+    assert.equal(report.outcome, 'guest-halt');
+    assert.equal(report.postByte, 0xb7);
+    assert.deepEqual(report.floppyGeometry, GEOMETRIES['360k']);
+    assert.equal(report.floppy.writeProtected, true);
+    assert.equal(report.isa8237.transferred, 512);
+});
+
+test('raw floppy CLI reports the stopped CS:IP and phase budget separately', context => {
+    const {status, report} = runImage(context, () => {}, '--phase-budget=5', '--timing');
+    assert.equal(status, 1);
+    assert.equal(report.outcome, 'phase-budget');
+    assert.equal(report.phaseBudget, 5);
+    assert.equal(report.timing.phasesExecuted, 5);
+    assert.ok(report.timing.wallMilliseconds > 0);
+    assert.ok(report.timing.hostCpuMilliseconds > 0);
+    assert.equal(report.timing.phasesPerSecond, Math.round(5000 / report.timing.wallMilliseconds));
+    assert.equal(report.timing.instructionsPerSecond,
+        Math.round(report.cpu.retired * 1000 / report.timing.wallMilliseconds));
+    assert.equal(report.fault, null);
+});
+
+test('raw floppy CLI accepts a long boot budget and stops early at a guest halt', context => {
+    const {status, report} = runImage(context, () => {}, '--phase-budget=12500000', '--timing');
+    assert.equal(status, 0);
+    assert.equal(report.phaseBudget, 12_500_000);
+    assert.equal(report.outcome, 'guest-halt');
+    assert.ok(report.timing.phasesExecuted < 24_000);
+});
+
+test('raw floppy CLI rejects a budget that would put the phase count outside the safe integer range', () => {
+    const result = spawnSync(process.execPath, [
+        cli, '--experimental', '--floppy-image=unused.img', `--phase-budget=${Number.MAX_SAFE_INTEGER}`
+    ], {encoding: 'utf8'});
+    assert.ifError(result.error);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /phase-budget.*safe integer range/);
+    assert.equal(result.stdout, '');
+});
+
+test('raw floppy CLI reports a breakpoint without a handler at the boot entry point', context => {
+    const {status, report} = runImage(context, raw => { raw[0] = 0xcc; });
+    assert.equal(status, 1);
+    assert.equal(report.outcome, 'fault');
+    assert.equal(report.fault.code, 'UNINITIALIZED_BOOT_VECTOR');
+    assert.equal(report.cpu.cs, 0);
+    assert.equal(report.cpu.eip, 0x7c00);
+    assert.equal(report.isa8237.transferred, 512);
+});
+
+test('raw floppy CLI keeps BIOS teletype output when guest execution later faults', context => {
+    const {status, report} = runImage(context, raw => raw.set(assembleRaw(`
+        mov ax,0e2eh
+        int 10h
+        db 0cch
+    `, 0x7c00)));
+    assert.equal(status, 1);
+    assert.equal(report.outcome, 'fault');
+    assert.equal(report.serial, '.');
+    assert.equal(report.fault.code, 'UNINITIALIZED_BOOT_VECTOR');
+    assert.equal(report.cpu.softwareInterruptCount, 1);
+    assert.equal(report.cpu.eip, 0x7c05);
+    assert.equal(report.isa8237.transferred, 512);
+});
+
+test('raw floppy CLI exposes the chosen conventional memory through INT 12h', context => {
+    const {status, report} = runImage(context, raw => raw.set(assembleRaw(`
+        int 12h
+        cmp ax,640
+        jne failed
+        mov ax,632
+        mov [0413h],ax
+        mov ax,0200h
+        mov ds,ax
+        int 12h
+        cmp ax,632
+        jne failed
+        mov al,0d6h
+        out 80h,al
+        hlt
+    failed:
+        mov al,0ffh
+        out 80h,al
+        hlt
+    `, 0x7c00)), '--ram-kib=640');
+    assert.equal(status, 0);
+    assert.equal(report.ramKiB, 640);
+    assert.equal(report.postByte, 0xd6);
+});
+
+test('raw floppy CLI prints the kernel-style teletype marker and restores BX and flags', context => {
+    const {status, report} = runImage(context, raw => raw.set(assembleRaw(`
+        mov sp,0705h
+        mov bx,0a5b6h
+        stc
+        push bx
+        pushf
+        mov ax,0e31h
+        mov bx,0f0h
+        int 10h
+        xor ax,ax
+        popf
+        pop bx
+        jnc failed
+        mov ax,bx
+        cmp ax,0a5b6h
+        jne failed
+        mov al,0d7h
+        out 80h,al
+        hlt
+    failed:
+        mov al,0ffh
+        out 80h,al
+        hlt
+    `, 0x7c00)));
+    assert.equal(status, 0);
+    assert.equal(report.serial, '1');
+    assert.equal(report.postByte, 0xd7);
+    assert.equal(report.cpu.sp, 0x0705);
+    assert.equal(report.cpu.softwareInterruptCount, 1);
+});
+
+test('raw floppy CLI waits for a guest marker and sends each key without UART overrun', context => {
+    const {status, report} = runImage(context, raw => raw.set(assembleRaw(`
+        mov ax,0100h
+        int 16h
+        jnz failed
+        mov ax,0e3dh
+        int 10h
+        mov ax,0e3eh
+        int 10h
+        xor ax,ax
+        int 16h
+        cmp al,'A'
+        jne failed
+        xor ax,ax
+        int 16h
+        cmp al,'B'
+        jne failed
+        xor ax,ax
+        int 16h
+        cmp al,13
+        jne failed
+        mov al,5ah
+        out 80h,al
+        hlt
+    failed:
+        mov al,0ffh
+        out 80h,al
+        hlt
+    `, 0x7c00)), '--serial-after==>', '--serial-input=AB\r');
+    assert.equal(status, 0);
+    assert.equal(report.outcome, 'guest-halt');
+    assert.equal(report.serial, '=>');
+    assert.equal(report.serialInputBytes, 3);
+    assert.equal(report.postByte, 0x5a);
+});
+
+test('raw floppy CLI reports zero input bytes when the guest halts before the marker', context => {
+    const {status, report} = runImage(context, () => {}, '--serial-after=Ready?', '--serial-input=1');
+    assert.equal(status, 0);
+    assert.equal(report.serial, '');
+    assert.equal(report.serialInputBytes, 0);
+    assert.equal(report.postByte, 0xb7);
+});
+
+test('raw floppy CLI waits for a new occurrence of each prompt before replying', context => {
+    const {status, report} = runImage(context, raw => raw.set(assembleRaw(`
+        mov ax,0e21h
+        int 10h
+        mov ax,0e3eh
+        int 10h
+        xor ax,ax
+        int 16h
+        cmp al,'A'
+        jne failed
+
+        mov cx,180
+    delay_prompt:
+        loop delay_prompt
+        mov ax,0100h
+        int 16h
+        jnz failed
+        mov ax,0e3eh
+        int 10h
+        xor ax,ax
+        int 16h
+        cmp al,'B'
+        jne failed
+        xor ax,ax
+        int 16h
+        cmp al,13
+        jne failed
+
+        mov ax,0e21h
+        int 10h
+        xor ax,ax
+        int 16h
+    failed:
+        mov al,0ffh
+        out 80h,al
+        hlt
+    `, 0x7c00)), '--serial-after=>', '--serial-input=A', '--serial-after=>', '--serial-input=B\r',
+    '--serial-until=!', '--timing');
+    assert.equal(status, 0);
+    assert.equal(report.outcome, 'serial-marker');
+    assert.equal(report.serial, '!>>!');
+    assert.equal(report.serialInputBytes, 3);
+    assert.equal(report.serialMarkerReached, true);
+    assert.ok(report.timing.phasesExecuted < report.phaseBudget);
+    assert.notEqual(report.postByte, 0xff);
+});
+
+test('raw floppy CLI matches a serial stop marker across batches without sending input', context => {
+    const {status, report} = runImage(context, raw => raw.set(assembleRaw(`
+        mov ax,0e4fh
+        int 10h
+        mov cx,180
+    delay_marker:
+        loop delay_marker
+        mov ax,0e4bh
+        int 10h
+        xor ax,ax
+        int 16h
+    `, 0x7c00)), '--serial-until=OK');
+    assert.equal(status, 0);
+    assert.equal(report.outcome, 'serial-marker');
+    assert.equal(report.serial, 'OK');
+    assert.equal(report.serialMarkerReached, true);
+    assert.equal(report.serialInputBytes, undefined);
+});
+
+test('raw floppy CLI fails a serial assertion when the guest halts before the marker', context => {
+    const {status, report} = runImage(context, () => {}, '--serial-until=Ready?');
+    assert.equal(status, 1);
+    assert.equal(report.outcome, 'guest-halt');
+    assert.equal(report.serialMarkerReached, false);
+    assert.equal(report.postByte, 0xb7);
+});
+
+test('raw floppy CLI requires a marker for every reply in a sequence', () => {
+    const result = spawnSync(process.execPath, [
+        cli, '--experimental', '--floppy-image=unused.img',
+        '--serial-after=First?', '--serial-input=A', '--serial-input=B'
+    ], {encoding: 'utf8'});
+    assert.ifError(result.error);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /Pair each input with a --serial-after=marker/);
+    assert.equal(result.stdout, '');
+});
+
+test('raw floppy CLI saves guest writes to a separate image', context => {
+    const directory = mkdtempSync(join(tmpdir(), 'wired-386dx-floppy-export-'));
+    context.after(() => rmSync(directory, {force: true, recursive: true}));
+    const path = join(directory, 'saved disk.img');
+    const {floppyImage} = createI80386DXFloppyBIOSWriteImage();
+    const raw = Buffer.alloc(imageSize(GEOMETRIES['360k']));
+    raw.set(floppyImage);
+    const {status, report} = runImage(context, disk => disk.set(raw), '--phase-budget=32000', `--save-floppy=${path}`);
+
+    assert.equal(status, 0);
+    assert.equal(report.outcome, 'guest-halt');
+    assert.equal(report.savedFloppy, path);
+    assert.equal(report.floppy.writeProtected, false);
+    assert.equal(report.postByte, 0xd6);
+    const expected = Buffer.from(raw);
+    expected.set([0xd6, 0x6b, 0x34, 0x21], 512);
+    expected.set([0xfe, 0xdc, 0xba, 0x98], 1020);
+    assert.deepEqual(readFileSync(path), expected);
+    assert.deepEqual(readdirSync(directory), ['saved disk.img']);
+});
+
+test('raw floppy CLI does not publish an image after an exhausted phase budget', context => {
+    const directory = mkdtempSync(join(tmpdir(), 'wired-386dx-floppy-export-'));
+    context.after(() => rmSync(directory, {force: true, recursive: true}));
+    const path = join(directory, 'saved.img');
+    const {status, report} = runImage(context, () => {}, '--phase-budget=5', `--save-floppy=${path}`);
+    assert.equal(status, 1);
+    assert.equal(report.outcome, 'phase-budget');
+    assert.equal(report.savedFloppy, undefined);
+    assert.equal(existsSync(path), false);
+});
+
+test('raw floppy CLI refuses to replace the input image even when it is also the save path', context => {
+    const directory = mkdtempSync(join(tmpdir(), 'wired-386dx-floppy-export-'));
+    context.after(() => rmSync(directory, {force: true, recursive: true}));
+    const path = join(directory, 'boot.img');
+    const {floppyImage} = createI80386DXFloppyBootImage();
+    const raw = Buffer.alloc(imageSize(GEOMETRIES['360k']));
+    raw.set(floppyImage);
+    writeFileSync(path, raw);
+    const result = spawnSync(process.execPath, [
+        cli, '--experimental', '--compiled', `--floppy-image=${path}`, `--save-floppy=${path}`
+    ], {encoding: 'utf8'});
+
+    assert.ifError(result.error);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /Could not save the raw diskette image: EEXIST/);
+    assert.equal(JSON.parse(result.stdout).savedFloppy, undefined);
+    assert.deepEqual(readFileSync(path), raw);
+    assert.deepEqual(readdirSync(directory), ['boot.img']);
+});
+
+test('raw floppy CLI can save an image at a requested serial marker while the guest is running', context => {
+    const directory = mkdtempSync(join(tmpdir(), 'wired-386dx-floppy-export-'));
+    context.after(() => rmSync(directory, {force: true, recursive: true}));
+    const path = join(directory, 'saved.img');
+    const boot = assembleRaw(`
+        mov ax,0e4bh
+        int 10h
+        xor ax,ax
+        int 16h
+    `, 0x7c00);
+    const {status, report} = runImage(context, disk => disk.set(boot), '--serial-until=K', `--save-floppy=${path}`);
+
+    assert.equal(status, 0);
+    assert.equal(report.outcome, 'serial-marker');
+    assert.equal(report.savedFloppy, path);
+    assert.equal(report.cpu.status, 'running');
+    const saved = readFileSync(path);
+    assert.equal(saved.length, imageSize(GEOMETRIES['360k']));
+    assert.deepEqual(saved.subarray(0, boot.length), Buffer.from(boot));
+});
+
+test('raw floppy CLI reports progress at phase boundaries without breaking scripted serial input', context => {
+    const {status, report, progress} = runImage(context, raw => raw.set(assembleRaw(`
+        mov ax,0e4bh
+        int 10h
+        xor ax,ax
+        int 16h
+        cmp al,'A'
+        jne failed
+        mov ax,0e58h
+        int 10h
+        xor ax,ax
+        int 16h
+    failed:
+        hlt
+    `, 0x7c00)), '--serial-after=K', '--serial-input=A', '--phase-budget=8000', '--progress-phases=2000', '--timing');
+
+    assert.equal(status, 1);
+    assert.equal(report.outcome, 'phase-budget');
+    assert.equal(report.serial, 'KX');
+    assert.equal(report.serialInputBytes, 1);
+    assert.deepEqual(progress.map(record => record.phases), [2000, 4000, 6000, 8000]);
+    assert.ok(progress.every(record => record.event === 'floppy-progress'));
+    assert.ok(progress.every((record, index) => !index || record.dmaBytes >= progress[index - 1].dmaBytes));
+    assert.equal(progress.at(-1).dmaBytes, 512);
+    assert.equal(progress.map(record => record.serial).join(''), 'KX');
+    assert.equal(progress.at(-1).cs, report.cpu.cs);
+    assert.equal(progress.at(-1).eip, report.cpu.eip);
+    assert.equal(progress.at(-1).retired, report.cpu.retired);
+    for (const [index, record] of progress.entries()) {
+        const {timing} = record;
+        assert.equal(timing.phasesExecuted, record.phases);
+        assert.equal(timing.phasesPerSecond, Math.round(record.phases * 1000 / timing.wallMilliseconds));
+        assert.equal(timing.instructionsPerSecond, Math.round(record.retired * 1000 / timing.wallMilliseconds));
+        assert.ok(timing.wallMilliseconds >= (progress[index - 1]?.timing.wallMilliseconds ?? 0));
+        assert.ok(timing.hostCpuMilliseconds >= (progress[index - 1]?.timing.hostCpuMilliseconds ?? 0));
+    }
+    assert.ok(report.timing.wallMilliseconds >= progress.at(-1).timing.wallMilliseconds);
+});
+
+test('raw floppy CLI rejects a progress interval of zero before opening the image', () => {
+    const result = spawnSync(process.execPath, [
+        cli, '--experimental', '--floppy-image=unused.img', '--progress-phases=0'
+    ], {encoding: 'utf8'});
+    assert.ifError(result.error);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /Use one positive --progress-phases with --floppy-image/);
+    assert.equal(result.stdout, '');
+});
+
+const formattedPromptBoot = assembleRaw(`
+    mov bx,0007h
+    mov cx,1
+    mov ax,095bh
+    int 10h
+    mov ax,0959h
+    int 10h
+    mov ax,092ch
+    int 10h
+    mov ax,094eh
+    int 10h
+    mov ax,095dh
+    int 10h
+    mov ax,093fh
+    int 10h
+    xor ax,ax
+    int 16h
+    cmp al,'N'
+    jne failed
+    mov ax,094fh
+    int 10h
+    mov ax,094bh
+    int 10h
+    xor ax,ax
+    int 16h
+failed:
+    hlt
+`, 0x7c00);
+
+test('raw floppy CLI matches painted prompt and stop markers through split ANSI commands', context => {
+    const {status, report, progress} = runImage(context, raw => raw.set(formattedPromptBoot),
+        '--serial-after=[Y,N]?', '--serial-input=N', '--serial-until=OK',
+        '--serial-match=plain', '--phase-budget=64000', '--progress-phases=257');
+
+    assert.equal(status, 0, JSON.stringify({
+        outcome: report.outcome, cpu: report.cpu, sent: report.serialInputBytes, serial: report.serial
+    }));
+    assert.equal(report.outcome, 'serial-marker');
+    assert.equal(report.serialInputBytes, 1);
+    assert.equal(report.serialMarkerReached, true);
+    assert.match(report.serial, /\x1b\[0;37;40m/);
+    assert.equal(report.serial.includes('[Y,N]?'), false);
+    assert.equal(report.serial.includes('OK'), false);
+    assert.ok(progress.some(({serial}) => /\x1b(?:\[[0-9;?]*)?$/.test(serial)));
+});
+
+test('raw floppy CLI preserves literal marker matching by default for a painted prompt', context => {
+    const {status, report} = runImage(context, raw => raw.set(formattedPromptBoot),
+        '--serial-after=[Y,N]?', '--serial-input=N', '--serial-until=OK');
+
+    assert.equal(status, 1);
+    assert.equal(report.outcome, 'phase-budget');
+    assert.equal(report.serialInputBytes, 0);
+    assert.equal(report.serialMarkerReached, false);
+    assert.match(report.serial, /\x1b\[0;37;40m\?/);
+});
+
+test('raw floppy CLI matches UTF-8 markers from styled CP437 cells', context => {
+    const boot = assembleRaw(`
+        mov bx,7
+        mov cx,1
+        mov ax,0982h
+        int 10h
+        mov ax,091bh
+        int 10h
+        xor ax,ax
+        int 16h
+        cmp al,'N'
+        jne done
+        mov ax,0e7fh
+        int 10h
+    done:
+        hlt
+    `, 0x7c00);
+    const {status, report} = runImage(context, raw => raw.set(boot),
+        '--serial-after=é←', '--serial-input=N', '--serial-until=⌂', '--serial-match=plain');
+
+    assert.equal(status, 0);
+    assert.equal(report.outcome, 'serial-marker');
+    assert.equal(report.serialInputBytes, 1);
+    const output = Buffer.from(report.serial, 'latin1').toString('utf8');
+    assert.match(output, /é\x1b8\x1b7\x1b\[0;37;40m←\x1b8⌂/);
+});
+
+test('raw floppy CLI matches a Unicode prompt written by BIOS string output', context => {
+    const boot = assembleRaw(`
+        xor ax,ax
+        mov es,ax
+        mov bp,offset prompt
+        mov ax,1302h
+        xor bx,bx
+        mov cx,2
+        xor dx,dx
+        int 10h
+        xor ax,ax
+        int 16h
+        cmp al,'Y'
+        jne done
+        mov ax,0e7fh
+        int 10h
+    done:
+        hlt
+    prompt:
+        db 82h,1eh,1bh,2fh
+    `, 0x7c00);
+    const {status, report} = runImage(context, raw => raw.set(boot),
+        '--serial-after=é←', '--serial-input=Y', '--serial-until=⌂', '--serial-match=plain');
+
+    assert.equal(status, 0);
+    assert.equal(report.outcome, 'serial-marker');
+    assert.equal(report.serialInputBytes, 1);
+    const output = Buffer.from(report.serial, 'latin1').toString('utf8');
+    assert.match(output, /é\x1b\[0;97;42m←\x1b8⌂/);
+});
+
+test('raw floppy CLI saves a serial boundary and resumes the same wired state', context => {
+    const directory = mkdtempSync(join(tmpdir(), 'wired-386dx-checkpoint-'));
+    context.after(() => rmSync(directory, {force: true, recursive: true}));
+    const path = join(directory, 'boot.img');
+    const checkpoint = join(directory, 'boot.chk');
+    const raw = Buffer.alloc(imageSize(GEOMETRIES['360k']));
+    raw.set(createI80386DXFloppyBootImage().floppyImage);
+    raw.set(assembleRaw(`
+        mov ax,0e3eh
+        int 10h
+        mov al,0b7h
+        out 80h,al
+        hlt
+    `, 0x7c00));
+    writeFileSync(path, raw);
+    const run = (...args) => spawnSync(process.execPath, [
+        cli, '--experimental', '--pga', '--compiled', `--floppy-image=${path}`, ...args
+    ], {encoding: 'utf8'});
+    const saved = run('--serial-until=>', `--save-checkpoint=${checkpoint}`);
+    assert.ifError(saved.error);
+    assert.equal(saved.status, 0, saved.stderr);
+    const boundary = JSON.parse(saved.stdout);
+    assert.equal(boundary.outcome, 'serial-marker');
+    assert.equal(boundary.serial, '>');
+    assert.ok(boundary.checkpointPhase >= boundary.phases);
+    const resume = run(`--resume-checkpoint=${checkpoint}`, '--timing');
+    assert.ifError(resume.error);
+    assert.equal(resume.status, 0, resume.stderr);
+    const result = JSON.parse(resume.stdout);
+    assert.equal(result.resumedFromPhase, boundary.checkpointPhase);
+    assert.equal(result.outcome, 'guest-halt');
+    assert.equal(result.postByte, 0xb7);
+    assert.equal(result.serial, '');
+    assert.equal(result.timing.phasesExecuted, result.phases - result.resumedFromPhase);
+
+    const terminal = run(`--resume-checkpoint=${checkpoint}`, '--terminal', '--phase-budget=1024');
+    assert.ifError(terminal.error);
+    assert.equal(terminal.status, 0, terminal.stderr);
+    assert.equal(terminal.stdout, '>');
+    assert.equal(JSON.parse(terminal.stderr).resumedFromPhase, boundary.checkpointPhase);
+    assert.deepEqual(readFileSync(path), raw);
+});

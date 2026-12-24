@@ -1,0 +1,266 @@
+{
+  "date": "2026-12-20",
+  "measuredRevision": "ee431db9a09b27e3a45b75d3a834093a30abcec6",
+  "mac": {
+    "cpu": "Apple M1",
+    "node": "v26.4.0",
+    "conditions": "Concurrent host workloads. Use CPU time for comparisons."
+  },
+  "images": {
+    "original.img": "552f7cbb0625960c050a3e682a4d2121cc2ffdfa9dc9d592ccd49edf179333dc",
+    "shell.img": "3af1d6dfa9e8e3bc1fc37246fe09dbace71f25e6f79614580b5560ca552a3230",
+    "wired-net-kernel.wasm": "0bb33c95daced7dbd86f8de3fa259b8e2f1673747ef1615111b88698fe794f35"
+  },
+  "board": {
+    "netBackend": "compiled",
+    "cpuPackage": "pga132",
+    "ramKiB": 640,
+    "readOnlyFloppy": true,
+    "busEngine": "wasm",
+    "uartEngine": "wasm",
+    "pitEngine": "wasm"
+  },
+  "coldShell": {
+    "machine": "shell-only disk",
+    "host": "mac",
+    "prompt": "A:\\>",
+    "timing": {
+      "startupMilliseconds": 1930.831209,
+      "wallMilliseconds": 1129649.191417,
+      "hostCpuMilliseconds": 210182.271,
+      "phasesExecuted": 73020416,
+      "phasesPerSecond": 64640,
+      "instructionsPerSecond": 5793
+    },
+    "dmaBytes": 152576,
+    "retired": 6544113
+  },
+  "originalPromptActions": {
+    "checkpoint": "original.img, saved at A prompt",
+    "commands": [
+      {
+        "event": "restored",
+        "phase": 388004615,
+        "sha256": "552f7cbb0625960c050a3e682a4d2121cc2ffdfa9dc9d592ccd49edf179333dc",
+        "elapsedMs": 1136.581167,
+        "mainThreadCpuMs": 220.269
+      },
+      {
+        "event": "dos-command",
+        "command": "ECHO BENCHMARK-OK",
+        "phases": 835584,
+        "retired": 76914,
+        "dmaBytes": 0,
+        "elapsedMs": 20860.721542,
+        "mainThreadCpuMs": 3316.041
+      },
+      {
+        "event": "dos-command",
+        "command": "VER",
+        "phases": 678912,
+        "retired": 61422,
+        "dmaBytes": 0,
+        "elapsedMs": 18799.580792,
+        "mainThreadCpuMs": 2658.164
+      },
+      {
+        "event": "dos-command",
+        "command": "DIR /B",
+        "phases": 4952064,
+        "retired": 414040,
+        "dmaBytes": 28160,
+        "elapsedMs": 149550.43175,
+        "mainThreadCpuMs": 18454.37
+      },
+      {
+        "event": "dos-command",
+        "command": "TYPE FDCONFIG.SYS",
+        "phases": 2802688,
+        "retired": 237944,
+        "dmaBytes": 512,
+        "elapsedMs": 56703.741916,
+        "mainThreadCpuMs": 10118.642
+      },
+      {
+        "event": "dos-command",
+        "command": "DIR",
+        "phases": 12674048,
+        "retired": 1094503,
+        "dmaBytes": 3584,
+        "elapsedMs": 278311.37154200004,
+        "mainThreadCpuMs": 40778.697
+      }
+    ],
+    "verified": [
+      "ECHO returned its text",
+      "VER reported FreeCOM 0.86",
+      "DIR /B matched five FAT12 root entries",
+      "TYPE matched FDCONFIG.SYS with normalized line endings",
+      "DIR returned a formatted listing",
+      "All commands returned to the prompt and the mounted floppy hash stayed the same"
+    ]
+  },
+  "interleavedBackendWindows": [
+    {
+      "workload": "cold-loader",
+      "round": 0,
+      "phases": 524288,
+      "cpuMs": {
+        "compiled JS": 2679.3360000000002,
+        "Wasm bus": 2921.683,
+        "Wasm UART/PIT": 2599.629,
+        "all three Wasm": 3029.0420000000004
+      }
+    },
+    {
+      "workload": "cold-loader",
+      "round": 1,
+      "phases": 524288,
+      "cpuMs": {
+        "compiled JS": 2512.6359999999995,
+        "Wasm bus": 2827.4219999999996,
+        "Wasm UART/PIT": 2533.8590000000004,
+        "all three Wasm": 2898.711
+      }
+    },
+    {
+      "workload": "DIR /B",
+      "round": 0,
+      "phases": 524288,
+      "cpuMs": {
+        "compiled JS": 2071.62,
+        "Wasm bus": 2278.4490000000005,
+        "Wasm UART/PIT": 1952.445,
+        "all three Wasm": 2293.651
+      }
+    },
+    {
+      "workload": "DIR /B",
+      "round": 1,
+      "phases": 524288,
+      "cpuMs": {
+        "compiled JS": 1897.458,
+        "Wasm bus": 2287.174,
+        "Wasm UART/PIT": 1848.7930000000001,
+        "all three Wasm": 2246.5130000000004
+      }
+    }
+  ],
+  "nativeMemoryRegionRomLoop": [
+    {
+      "phases": 524288,
+      "compiled": {
+        "wallMs": 6709.946917000001,
+        "cpuMs": 1577.167
+      },
+      "hybrid": {
+        "wallMs": 3001.315375,
+        "cpuMs": 861.051
+      }
+    },
+    {
+      "phases": 524288,
+      "compiled": {
+        "wallMs": 5372.0533749999995,
+        "cpuMs": 1156.166
+      },
+      "hybrid": {
+        "wallMs": 2647.672125000001,
+        "cpuMs": 821.156
+      }
+    },
+    {
+      "phases": 524288,
+      "compiled": {
+        "wallMs": 8754.838583,
+        "cpuMs": 1236.029
+      },
+      "hybrid": {
+        "wallMs": 6315.5769169999985,
+        "cpuMs": 856.919
+      }
+    }
+  ],
+  "verProfile": {
+    "nonIdleSamples": 3991,
+    "compiledNets": 1257,
+    "digitalMemory": 487,
+    "note": "Profile includes setup and the VER replay."
+  },
+  "coldShellActions": [
+    {
+      "event": "restored",
+      "nativeDevices": true,
+      "phase": 73020421,
+      "sha256": "3af1d6dfa9e8e3bc1fc37246fe09dbace71f25e6f79614580b5560ca552a3230",
+      "wallMilliseconds": 151.848416,
+      "hostCpuMilliseconds": 215.356
+    },
+    {
+      "event": "dos-command",
+      "command": "VER",
+      "phases": 548864,
+      "retired": 52199,
+      "dmaBytes": 0,
+      "wallMilliseconds": 2372.683959,
+      "hostCpuMilliseconds": 1866.628
+    },
+    {
+      "event": "dos-command",
+      "command": "DIR /B",
+      "phases": 1153024,
+      "retired": 108069,
+      "dmaBytes": 0,
+      "wallMilliseconds": 3856.766709,
+      "hostCpuMilliseconds": 2320.497
+    }
+  ],
+  "coldStock": {
+    "machine": "original FreeDOS 1.4 1.44 MB floppy",
+    "host": "Kaggle CPU worker",
+    "prompt": "A:\\>",
+    "timing": {
+      "startupMilliseconds": 365.207848,
+      "wallMilliseconds": 1006975.233359,
+      "hostCpuMilliseconds": 1012690.332,
+      "phasesExecuted": 388004864,
+      "phasesPerSecond": 385317,
+      "instructionsPerSecond": 36546
+    },
+    "dmaBytes": 496128,
+    "retired": 36800908
+  },
+  "stockHost": {
+    "cpu": "Intel Xeon CPU @ 2.20 GHz",
+    "node": "v22.23.4"
+  },
+  "macStockPartial": {
+    "stoppedAfterCpuWorkerFinished": true,
+    "timingAtLastProgress": {
+      "wallMilliseconds": 1499266.42475,
+      "hostCpuMilliseconds": 367006.299,
+      "phasesExecuted": 155189248,
+      "phasesPerSecond": 103510,
+      "instructionsPerSecond": 9859
+    }
+  },
+  "coldShellJavaScriptType": [
+    {
+      "event": "restored",
+      "nativeDevices": false,
+      "phase": 73020421,
+      "sha256": "3af1d6dfa9e8e3bc1fc37246fe09dbace71f25e6f79614580b5560ca552a3230",
+      "wallMilliseconds": 169.83608399999997,
+      "hostCpuMilliseconds": 241.357
+    },
+    {
+      "event": "dos-command",
+      "command": "TYPE FDCONFIG.SYS",
+      "phases": 1854464,
+      "retired": 171169,
+      "dmaBytes": 512,
+      "wallMilliseconds": 5076.621625,
+      "hostCpuMilliseconds": 4673.789
+    }
+  ]
+}

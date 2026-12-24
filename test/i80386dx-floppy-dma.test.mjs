@@ -1,0 +1,117 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {
+    createI80386DXFloppyDemoImage, createI80386DXFloppyROM, createI80386DXMemoryBoard
+} from '../src/experimental/i80386dx-memory-board.js';
+
+function boot(netBackend, {count, pic, cascade = true, ...options} = {}) {
+    const board = createI80386DXMemoryBoard({
+        enabled: true, netBackend, cpuPackage: 'pga132', floppy: true, atDMA: cascade, pic,
+        rom: createI80386DXFloppyROM({count, cascade, pic}), ...createI80386DXFloppyDemoImage(), ...options
+    });
+    board.stepPhase({reset: true});
+    return board;
+}
+
+function read(board, address, length) {
+    const banks = [0, 1, 2, 3].map(lane => board.inspectMemory(`ram${lane}`).bytes);
+    return Uint8Array.from({length}, (_, index) => {
+        const offset = address + index;
+        return banks[offset & 3][offset >>> 2];
+    });
+}
+
+test('compiled settled outputs match reference phases during floppy DMA and timer ticks', () => {
+    const reference = boot('reference', {count: 4, pic: true, pit: true});
+    const compiled = boot('compiled', {count: 4, pic: true, pit: true});
+    for (let phase = 0; phase < 1600; phase++) {
+        const inputs = {holdReady: phase % 17 < 3};
+        assert.deepEqual(compiled.stepPhase(inputs), reference.stepPhase(inputs));
+        const state = compiled.snapshot();
+        assert.deepEqual(state, reference.snapshot());
+        if (state.cpu.status === 'halted') {
+            assert.equal(state.isa8237.transferred, 4);
+            assert.ok(state.pit.ticks > 0);
+            assert.deepEqual(read(compiled, 0x600, 4), read(reference, 0x600, 4));
+            return;
+        }
+    }
+    assert.fail('floppy ROM did not finish the short DMA transfer');
+});
+
+for (const backend of ['reference', 'compiled']) {
+    test(`${backend}: ROM reads all 512 diskette bytes through the cascade and polls wired IRQ6`, () => {
+        const board = boot(backend, {pic: true});
+        assert.equal(board.stageDMA8237(Uint8Array.of(0xff)), false);
+        assert.equal(board.setDMA8237Request(2, false), false);
+        const snapshot = board.runPhases(10000);
+        assert.equal(snapshot.cpu.status, 'halted');
+        assert.equal(snapshot.cpu.eax, 0xc9a47f5a);
+        assert.equal(snapshot.postByte, 0x5a);
+        assert.equal(snapshot.isa8237.transferred, 512);
+        assert.equal(snapshot.isa8237.terminalCounts, 1);
+        assert.equal(snapshot.floppy.phase, 'command');
+        assert.equal(snapshot.floppy.irq6, 0);
+        assert.equal(snapshot.pic.isr, 0);
+        assert.deepEqual(read(board, 0x600, 512), createI80386DXFloppyDemoImage().floppyImage);
+        assert.deepEqual([...read(board, 0x510, 7)], [0, 0, 0, 1, 0, 1, 2]);
+        assert.equal(read(board, 0x518, 1)[0], 0x86);
+    });
+
+    test(`${backend}: without media the ROM reports an FDC error and performs no DMA`, () => {
+        const board = boot(backend, {floppyImage: undefined, floppyGeometry: undefined});
+        const snapshot = board.runPhases(2000);
+        assert.equal(snapshot.cpu.status, 'halted');
+        assert.equal(snapshot.floppy.diskInserted, false);
+        assert.equal(snapshot.isa8237.transferred, 0);
+        assert.equal(snapshot.postByte & 0xc0, 0x40);
+        assert.equal(read(board, 0x510, 1)[0], snapshot.postByte);
+        assert.deepEqual(read(board, 0x600, 4), new Uint8Array(4));
+    });
+
+    test(`${backend}: grounding DREQ2 keeps the floppy request off the DMA controller`, () => {
+        const board = boot(backend, {count: 4, editWires: wires => wires.map(link => link.to !== 'isa_dma' ||
+            link.toTerminal !== 'dreq2' ? link : {...link, from: 'inputs', fromTerminal: 'gnd'})});
+        const snapshot = board.runPhases(1300);
+        assert.equal(snapshot.floppy.phase, 'exec');
+        assert.equal(snapshot.floppy.requesting, true);
+        assert.equal(snapshot.isa8237.transferred, 0);
+        assert.equal(snapshot.hlda, 0);
+        assert.deepEqual(read(board, 0x600, 4), new Uint8Array(4));
+    });
+
+    test(`${backend}: a disconnected floppy DACK2# faults before SRAM receives a byte`, () => {
+        const board = boot(backend, {count: 4, editWires: wires => wires.filter(link => link.to !== 'fdc_dma' ||
+            link.toTerminal !== 'dack2_n')});
+        assert.throws(() => board.runPhases(1300), /FLOATING: fdc_dma\.dack2_n/);
+        assert.equal(board.snapshot().isa8237.transferred, 0);
+        assert.deepEqual(read(board, 0x600, 4), new Uint8Array(4));
+    });
+
+    test(`${backend}: a short transfer reaches result phase only when TC reaches the floppy`, () => {
+        const board = boot(backend, {count: 4, cascade: false});
+        assert.equal(board.runPhases(1300).cpu.status, 'halted');
+        assert.deepEqual([...read(board, 0x600, 5)], [0x5a, 0x7f, 0xa4, 0xc9, 0]);
+        const insulated = boot(backend, {count: 4, cascade: false, editWires: wires => wires.map(link =>
+            link.to === 'fdc_dma' && link.toTerminal === 'tc' ? {...link, from: 'inputs', fromTerminal: 'gnd'} : link)});
+        const done = insulated.runPhases(1300);
+        assert.equal(done.isa8237.transferred, 4);
+        assert.equal(done.isa8237.terminalCounts, 1);
+        assert.equal(done.floppy.phase, 'exec');
+        assert.equal(done.postWrites, 0);
+    });
+
+    test(`${backend}: the floppy byte traverses its physical source data pins`, () => {
+        const board = boot(backend, {count: 4, editWires: wires => wires.map(link =>
+            link.from === 'fdc_dma' && (link.fromTerminal === 'd0' || link.fromTerminal === 'd1') ?
+                {...link, fromTerminal: link.fromTerminal === 'd0' ? 'd1' : 'd0'} : link)});
+        const done = board.runPhases(1300);
+        assert.equal(done.cpu.status, 'halted');
+        assert.equal(done.postByte, 0x59);
+        assert.deepEqual([...read(board, 0x600, 4)], [0x59, 0x7f, 0xa4, 0xc9]);
+    });
+}
+
+test('floppy media geometry must match its image size', () => {
+    assert.throws(() => boot('compiled', {floppyImage: new Uint8Array(511)}), /image size must match/);
+});

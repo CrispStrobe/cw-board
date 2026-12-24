@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {DigitalCircuit, bitPins, bitDrives, readBits} from '../src/experimental/digital-circuit.js';
-import {I80386DXBus} from '../src/experimental/i80386dx-bus.js';
+import {I80386DXBus, I80386DX_CONTROL_PINS} from '../src/experimental/i80386dx-bus.js';
 
 const ADDRESS = bitPins('a', 32).slice(2);
 const DATA = bitPins('d', 32);
@@ -12,7 +12,7 @@ const ROM_WORD = 0x561234eb;
 const RESET_VECTOR = 0xfffffff0;
 const wire = (part, pin) => ({from: part, fromTerminal: pin, to: 'cpu', toTerminal: pin});
 
-function fixture({disconnect, narrowRom = false, mappedAddress = RESET_VECTOR} = {}) {
+function fixture({disconnect, narrowRom = false, mappedAddress = RESET_VECTOR, romWord = ROM_WORD} = {}) {
     const bus = new I80386DXBus({enabled: true});
     const controlPins = Object.keys(INACTIVE).filter(pin => !narrowRom || pin !== 'bs16_n');
     const romInputs = [...ADDRESS, ...ENABLE, 'w_r', 'm_io', 'd_c'];
@@ -24,10 +24,10 @@ function fixture({disconnect, narrowRom = false, mappedAddress = RESET_VECTOR} =
             const addressWord = readBits(ADDRESS, read);
             const selected = addressWord === mappedAddress / 4 && read('m_io') === 1;
             const enabled = selected && read('w_r') === 0;
-            if (!narrowRom) return enabled ? bitDrives(DATA, ROM_WORD) : RELEASED;
+            if (!narrowRom) return enabled ? bitDrives(DATA, romWord) : RELEASED;
             // Decode the lower word if either lower byte is enabled.
             const upper = read('be0_n') === 1 && read('be1_n') === 1;
-            const word = upper ? ROM_WORD >>> 16 : ROM_WORD & 0xffff;
+            const word = upper ? romWord >>> 16 : romWord & 0xffff;
             const lines = enabled ? bitDrives(DATA, 0xffff0000 | word) : RELEASED;
             return {...lines, bs16_n: Number(!selected)};
         }
@@ -68,6 +68,61 @@ function fixture({disconnect, narrowRom = false, mappedAddress = RESET_VECTOR} =
         }
     };
 }
+
+for (const reuse of [false, true]) test(`packed vectors match named pins through HOLD, a locked split and INTA (reuse=${reuse})`, () => {
+    const named = new I80386DXBus({enabled: true, hold: true});
+    const vector = new I80386DXBus({enabled: true, hold: true});
+    const target = reuse ? {} : undefined;
+    const inputs = {...INACTIVE, hold: 0};
+    const read = pin => inputs[pin] ?? 0;
+    const phase = changes => {
+        Object.assign(inputs, changes);
+        const expected = named.beginPhase(read, true);
+        const actual = vector.beginPhase(read, 'vector', target);
+        if (reuse) assert.equal(actual, target);
+        assert.equal(actual.address, expected.address);
+        assert.equal(actual.data, expected.data);
+        assert.deepEqual(Object.fromEntries(I80386DX_CONTROL_PINS.map((pin, index) => [
+            pin, (actual.controlZ & (1 << index)) ? 'Z' : (actual.controlValue >>> index) & 1
+        ])), expected.controls);
+        const receipt = named.endPhase(read);
+        assert.deepEqual(vector.endPhase(read), receipt);
+        return {...expected, receipt};
+    };
+
+    phase({reset: 1});
+    phase({reset: 0});
+    phase();
+    const held = phase({hold: 1});
+    assert.equal(held.controls.hlda, 1);
+    assert.equal(held.controls.ads_n, 'Z');
+    phase();
+    phase({hold: 0});
+    phase();
+
+    const write = {kind: 'memory-write', address: 0x1000, width: 4, value: 0x12345678, locked: true};
+    named.submit(write);
+    vector.submit(write);
+    const lower = phase({ready_n: 0, bs16_n: 0});
+    assert.equal(lower.controls.lock_n, 0);
+    assert.deepEqual(ENABLE.map(pin => lower.controls[pin]), [0, 0, 0, 0]);
+    for (let i = 0; i < 3; i++) phase();
+    const upper = phase();
+    assert.deepEqual(ENABLE.map(pin => upper.controls[pin]), [1, 1, 0, 0]);
+    for (let i = 0; i < 3; i++) phase();
+    named.releaseLock();
+    vector.releaseLock();
+
+    named.submitInterruptAcknowledge();
+    vector.submitInterruptAcknowledge();
+    assert.equal(phase({bs16_n: 1}).controls.lock_n, 0);
+    const beats = [];
+    for (let i = 0; i < 15; i++) {
+        const {receipt} = phase();
+        if (receipt) beats.push(receipt.beat);
+    }
+    assert.deepEqual(beats, [1, 2]);
+});
 
 test('the first code read recovers data from wired ROM after READY# at the end of T2', () => {
     const f = fixture();
@@ -167,8 +222,8 @@ test('rejects an unreset session and an operand spanning two bus words', () => {
     assert.throws(() => f.bus.submit({kind: 'memory-write', address: 0, width: 1, value: 256}), /byte lanes/);
 });
 
-test('all ten contiguous byte selections expose the expected active-low enables', () => {
-    const f = fixture();
+test('all ten contiguous byte selections expose the expected active-low enables and unsigned values', () => {
+    const f = fixture({romWord: 0xfedcba98});
     f.reset();
     for (let lane = 0; lane < 4; lane++) {
         for (let width = 1; width + lane <= 4; width++) {
@@ -179,7 +234,7 @@ test('all ten contiguous byte selections expose the expected active-low enables'
             f.end();
             f.phase();
             f.phase();
-            const bytes = [0xeb, 0x34, 0x12, 0x56].slice(lane, lane + width);
+            const bytes = [0x98, 0xba, 0xdc, 0xfe].slice(lane, lane + width);
             const value = bytes.reduce((sum, byte, index) => sum + byte * 256 ** index, 0);
             assert.equal(f.phase({ready_n: 0}).value, value);
         }

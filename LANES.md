@@ -41,6 +41,254 @@ Verification: 77 focused controller, Worker, session and 386 checks,
 13 offline package checks and two installed Worker ROM checks passed.
 The scaling controller and Worker regressions failed on the previous
 implementation. Hosted CI was skipped.
+## Wired 386DX shared I/O selection and peripheral data — DONE CANDIDATE, 2026-12-16
+
+Owner: Codex. Base: `5163eca3`. Branch: `perf/wired-386dx-io-select`.
+Scope: share I/O selection for devices on identical physical nets and
+drive compiled peripheral data by word and release mask. Two interleaved
+524,288-phase FreeDOS pairs matched guest state, serial and SRAM. Host
+CPU time fell by 5.5–8.7%.
+
+## Wired 386DX steady control outputs — DONE CANDIDATE, 2026-12-16
+
+Owner: Codex. Base: `9b2ed089`. Branch: `perf/wired-386dx-output-latches`.
+Scope: retain unchanged compiled control output levels and DMA handshake
+words. Two interleaved 524,288-phase FreeDOS pairs matched guest state,
+serial output and all SRAM bytes and write counts. Host CPU time fell
+by about 7% in both orders.
+
+## Wired 386DX PGA input bindings and indexed net drivers — DONE CANDIDATE, 2026-12-16
+
+Owner: Codex. Base: `14d61d67`. Branch: `perf/wired-386dx-pga-inputs`.
+Scope: prebind physical PGA signal readers and use contiguous driver
+indices in the compiled solver. The repeated 524,288-phase FreeDOS
+slice matched all reported state and reduced host CPU time from
+13.64 seconds to 13.01 seconds. All 134 focused tests passed.
+
+## Wired 386DX stable memory pins — DONE CANDIDATE, 2026-12-16
+
+Owner: Codex. Base: `8bb4418b`. Branch: `perf/wired-memory-stable-pins`.
+Scope: skip compiled bank passes when settled inputs are steady and
+skip address and data changes when every bank is inactive. The
+1,048,576-phase FreeDOS replay matched all reported state and reduced
+host CPU time from 25.31 to 23.33 seconds.
+
+## Wired 386DX DMA arbitration and net settlement — DONE CANDIDATE, 2026-12-16
+
+Owner: Codex. Base: `f3076157`. Branch: `perf/wired-386dx-dma-arbitration`.
+Scope: skip redundant request updates in the wired 8237s, scan priority
+in place and reduce compiled net resolution and watcher work. Both
+300,000-phase FreeDOS pairs matched the reported state and reduced host
+CPU time by 9–14%. All 169 focused tests passed.
+
+## Wired 386DX bound read words — DONE CANDIDATE, 2026-12-16
+
+Owner: Codex. Base: `0445fcb9`. Branch: `perf/wired-386dx-phase-io`.
+Scope: sample acknowledged CPU and DMA data words through bound pins
+and bind memory control inputs. The 300,000-phase FreeDOS startup
+replay matched all reported state and reduced host CPU time from
+8.78 to 8.00 seconds.
+
+## Wired 386DX packed memory decoder — DONE CANDIDATE, 2026-12-16
+
+Owner: Codex. Base: `13d998e3`. Branch: `perf/wired-386dx-decoder`.
+Scope: stage the memory decoder's binary outputs at their compiled
+driver indices. The FreeDOS startup replay matched guest and device
+state. The reverse-order 150,000-phase pair reduced host CPU time
+from 5.44 seconds to 4.36 seconds.
+
+## Wired 386DX fixed pin access — DONE CANDIDATE, 2026-12-16
+
+Owner: Codex. Base: `cd7820f8`. Branch: `perf/wired-386dx-bound-pins`.
+Scope: prebind frequently sampled pins and skip repeated drives of
+unchanged CPU and DMA output words. The first 150,000 FreeDOS boot
+phases reported identical guest and device state and used 6.61 seconds
+of host CPU time, down from 7.51 seconds.
+
+## Wired 386DX net settlement — DONE CANDIDATE, 2026-12-16
+
+Owner: Codex. Base: `30e8bbf9`. Branch: `perf/wired-386dx-net-settle`.
+Scope: indexed compiled net and driver worklists, direct publication for
+nets without combinational work, and change-driven DMA handshake sampling.
+The first 150,000 phases of the original FreeDOS floppy reported identical
+guest and device state and used 7.17 seconds of host CPU time, down from
+8.86 seconds.
+
+## Wired 386DX control pin updates — DONE CANDIDATE, 2026-12-16
+
+Owner: Codex. Base: `be1a8940`. Branch: `perf/wired-386dx-bus-control`.
+Scope: bind CPU and DMA control pins to compiled vector drivers, including
+HOLD and bus release. A 150,000-phase FreeDOS startup slice reported identical
+guest and device state and used 8.88 seconds of host CPU time, down from
+11.24 seconds.
+
+## 386 DOS prompt timing — DONE CANDIDATE, 2026-12-16
+
+Owner: Codex. Base: `8c6606cb`. Branch: `docs/386-dos-boot-status`.
+Scope: time the functional FreeDOS proof from reset to its first shell
+prompt and record the separate wired-board cold boot. The functional
+guest reached `A:\>` at step 40,750,000 in 21.2–25.8 seconds and listed
+the marker file on its generated FAT16 C: drive. The wired board
+reached the kernel decompressor in 4,200,000 phases and 236.4 seconds
+wall time, with no circuit fault.
+
+## Wired 386DX memory output updates — DONE CANDIDATE, 2026-12-16
+
+Owner: Codex. Base: `22258632`. Branch: `perf/wired-386dx-memory-outputs`.
+Scope: drive compiled memory output bytes and high-impedance release
+through the existing vector driver and remove repeated net settlement.
+A 100,000-phase FreeDOS slice matched guest, DMA and serial state and
+used 7.20 seconds of host CPU time, down from 7.86 seconds.
+
+## Wired 386DX memory input sampling — DONE CANDIDATE, 2026-12-16
+
+Owner: Codex. Base: `b5425d72`. Branch: `perf/wired-386dx-memory-inputs`.
+Scope: sample compiled memory address and data nets as words and use
+the existing registered model for cycle transitions and write edges.
+A 100,000-phase FreeDOS cold-boot slice matched guest, DMA and serial
+state and used 6.83 seconds of host CPU time, down from 7.88 seconds.
+
+## Wired 386DX PGA validation during cold boot — DONE CANDIDATE, 2026-12-16
+
+Owner: Codex. Base: `710d3f0a`. Branch: `fix/wired-386dx-freedos-cold-qualification`.
+Scope: compiled-circuit net change notifications for package power,
+CLK2 and fixed inputs. Tests check stable inputs and faults on changed signals.
+The official FreeDOS 1.4 disk reached `0060:B585` from reset after
+2,097,152 phases before the run stopped under host contention.
+
+## Wired 386DX BIOS format parameter table — DONE CANDIDATE, 2026-12-16
+
+Owner: Codex. Base: `1f89f91d`. Branch: `fix/wired-386dx-bios-format-table`.
+Scope: INT 13h AH=05h reads the guest's INT 1Eh format parameters.
+Guest tests cover the fill byte, segment and physical range validation,
+tables across a RAM boundary, and the ROM defaults.
+
+## Wired 386DX BIOS format media selection — DONE CANDIDATE, 2026-12-16
+
+Owner: Codex. Base: `03239590`. Branch: `fix/wired-386dx-bios-format-media`.
+Scope: INT 13h AH=17h and AH=18h validate the mounted media before a
+format and expose the existing parameter table. Guest tests run media
+selection followed by a track format and check mismatch and empty-drive
+status without issuing DMA.
+
+## Wired 386DX BIOS sector verification — DONE CANDIDATE, 2026-12-16
+
+Owner: Codex. Base: `54128b0f`. Branch: `fix/wired-386dx-bios-sector-verify`.
+Scope: INT 13h AH=04h through floppy channel 2 verify mode with no
+guest memory or I/O data cycle. Tests exercise CHS limits, DACK and
+terminal count, ignored READY, and a cross-head verify on both solvers.
+
+## Wired 386DX BIOS disk change detection — DONE CANDIDATE, 2026-12-16
+
+Owner: Codex. Base: `05f7abd3`. Branch: `fix/wired-386dx-bios-disk-change`.
+Scope: INT 13h drive type and media-change status from the wired floppy
+controller on known multi-cylinder layouts. Guest tests check one-shot
+reporting, empty and absent drives, replacement reads and compatibility
+on single-cylinder media.
+
+## Wired 386DX floppy media replacement — DONE CANDIDATE, 2026-12-16
+
+Owner: Codex. Base: `9c7ce981`. Branch: `fix/wired-386dx-floppy-media-swap`.
+Scope: drive A ejection and same-geometry replacement at idle, wired
+DIR and CCR access, disk-change latch behavior, and BIOS not-ready
+status when accessing an empty drive. Guests exercise the swap and read
+the new media on both solver backends.
+
+## Wired 386DX BIOS multitrack floppy I/O — DONE CANDIDATE, 2026-12-16
+
+Owner: Codex. Base: `c2802f6a`. Branch: `fix/wired-386dx-bios-multitrack`.
+Scope: BIOS reads and writes across both heads of a double-sided cylinder
+using a single FDC command and DMA transfer. Guest tests cover the head
+transition, terminal count, cylinder and DMA limits, and write protection.
+
+## Wired 386DX BIOS format track — DONE CANDIDATE, 2026-12-16
+
+Owner: Codex. Base: `42de3bbf`. Branch: `fix/wired-386dx-bios-format-track`.
+Scope: INT 13h AH=05h for mounted writable floppy images through channel 2
+DMA. Guest tests cover formatting and preserving adjacent tracks on both
+solvers, plus write protection, a wrong-track sector ID, an invalid DMA
+buffer and an out-of-range record count.
+
+## Wired 386DX BIOS text mode setup — DONE CANDIDATE, 2026-12-16
+
+Owner: Codex. Base: `250bcbcf`. Branch: `fix/wired-386dx-bios-text-mode`.
+Scope: BIOS mode 03h and 83h, page-zero selection, and a consistent
+4 KiB text aperture and BIOS data area. Guest tests cover clearing,
+preserving contents, cursor reset and video-mode queries.
+
+## Wired 386DX BIOS string output — DONE CANDIDATE, 2026-12-16
+
+Owner: Codex. Base: `69b9f34c`. Branch: `fix/wired-386dx-bios-write-string`.
+Scope: INT 10h AH=13h on text page zero with uniform and inline
+attributes, cursor control, and UTF-8 output on COM1.
+Guest tests cover source offset wrapping, screen wrapping and scrolling,
+and Unicode prompt matching through the floppy CLI.
+
+## Wired 386DX BIOS text window scrolling — DONE CANDIDATE, 2026-12-16
+
+Owner: Codex. Base: `7092bb19`. Branch: `fix/wired-386dx-bios-window-scroll`.
+Scope: INT 10h scrolling up and down in text windows, including clipped
+bounds, exposed rows, and matching COM1 output. Preserve full-page
+terminal scrolling and verify overlapping copies on both wired solvers.
+
+## Wired 386DX BIOS text colors — DONE CANDIDATE, 2026-12-16
+
+Owner: Codex. Base: `9ffe0339`. Branch: `fix/wired-386dx-bios-text-colors`.
+Scope: INT 10h character-only writes and matching COM1 erase colors.
+Guest tests cover mixed attributes, cursor preservation, UTF-8 output,
+and page and rectangular erases on the wired solvers.
+
+## Wired 386DX CP437 console — DONE CANDIDATE, 2026-12-16
+
+Owner: Codex. Base: `eb06c7b9`. Branch: `fix/wired-386dx-cp437-console`.
+Scope: BIOS text cells and teletype glyphs rendered as UTF-8 over COM1.
+Guest tests verify raw CP437 bytes in video SRAM, UTF-8 glyphs and ANSI
+formatting on COM1, and Unicode prompt matching in the floppy CLI.
+
+## Wired 386DX BIOS keyboard buffer — DONE CANDIDATE, 2026-12-16
+
+Owner: Codex. Base: `622f82f6`. Branch: `fix/wired-386dx-bios-key-buffer`.
+Scope: BIOS data area keyboard ring, INT 16h keystroke insertion, and
+serial peeks through the same guest-visible queue. Tests cover capacity,
+wraparound, scan codes, guest flushing, and keys supplied by a timer hook
+during a blocking read.
+
+## Wired 386DX BIOS timer callback and keyboard wait — DONE CANDIDATE, 2026-12-16
+
+Owner: Codex. Base: `94cf79de`. Branch: `fix/wired-386dx-bios-timer-hook`.
+Scope: dispatch IRQ0 callbacks through INT 1Ch and preserve the caller's
+interrupt state during blocking BIOS keyboard input. The regression boots
+a guest from a floppy, installs its own hook, and checks tick order and
+interrupt masking on both wired solvers.
+
+## Wired 386DX BIOS serial and keyboard services — DONE CANDIDATE, 2026-12-16
+
+Owner: Codex. Base: `f78d5413`. Branch: `fix/wired-386dx-bios-console`.
+Scope: INT 14h COM1 transmit, receive and status and INT 16h shift flags.
+Tests boot a guest on both wired solvers and check COM1 data, status,
+pending keyboard input, receive timeout and the existing raw floppy
+CLI serial markers.
+
+## Wired 386DX reset boot phase cost — DONE CANDIDATE, 2026-12-16
+
+Owner: Codex. Base: `27f8fd68`. Branch: `feat/wired-386dx-freedos-menu-reset`.
+Scope: bind the compiled memory decoder and DMA signals to the wired nets.
+The 38 DMA and batch tests and two targeted decoder tests passed. The
+original FreeDOS 1.4 run from reset transferred 16,896 bytes at the
+524,288-phase checkpoint. The confirmation prompt remains unverified
+from reset.
+
+## Wired 386DX FreeDOS confirmation — DONE CANDIDATE, 2026-12-16
+
+Owner: Codex. Base: `1daad34d`. Branch: `feat/wired-386dx-freedos-confirmation`.
+Scope: match styled BIOS serial prompts in the raw floppy CLI.
+An original FreeDOS 1.4 checkpoint accepted N and Enter over COM1
+and echoed the choice through the wired board. The raw report retains
+terminal commands.
+
+## Portable 386 interpreter fetch — ACTIVE, 2026-12-16
+
+## Portable 386 native decode retry — ACTIVE, 2026-12-16
 
 ## PS/2 remote-mode motion polling — DONE, 2026-12-16
 
@@ -540,7 +788,577 @@ Verification: 15 Node 22 driver and Worker tests passed. The Bochs legacy BIOS
 booted an authored 1440 KiB floppy in the VGA profile and emitted `BWRUN`;
 PPM and byte-identical floppy capture succeeded. No hosted run or app build.
 
-## Wired 386DX BIOS INT 13h disk writes — CLAIMED, 2026-12-14
+## Wired 386DX FreeDOS boot diagnostics — CANDIDATE, 2026-12-16
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-from-reset`. Base: `a45d629a`.
+The raw-image CLI reports progress at phase boundaries without changing
+the final report. Setup and the installer use two additional register
+forms covered on both solvers. A cold run reached kernel decompression.
+
+## Wired 386DX FreeCOM writable floppy — CANDIDATE, 2026-12-16
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-write`. Base: `df967b7d`.
+The raw-image CLI can save guest writes to a new file. Six additional
+decoder forms support allocation during FreeCOM COPY. Replays verify
+the data sector, directory entry and mirrored FAT12 updates.
+The full COPY and TYPE sequence returns to the FreeDOS prompt.
+
+## Wired 386DX FreeCOM TYPE and COPY — CANDIDATE, 2026-12-16
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-type`. Base: `c9823d6b`.
+Ten additional instruction forms support the file-read path and COPY
+dispatch. The wired TYPE replay prints all 392 bytes of the original
+FreeDOS 1.4 `FDCONFIG.SYS` and returns to the prompt.
+COPY to NUL reads the same bytes and leaves the disk image intact.
+
+## Wired 386DX formatted FreeCOM DIR — CANDIDATE, 2026-12-16
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-full-dir`. Base: `a839b41b`.
+Ten additional instruction forms support the formatted listing. A wired
+replay from the original FreeDOS 1.4 prompt verified sizes, timestamps
+and free space against FAT12 metadata and returned to the prompt.
+
+## Wired 386DX FreeCOM directory listing — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-repeat`. Base: `e722ab8c`.
+Adds the instruction forms used by FreeCOM's bare directory listing,
+with split memory transactions and carry propagation tested on both
+wired solvers. A wired replay ran `VER` followed by `DIR /B`, listed
+all five visible entries on the FreeDOS 1.4 boot floppy, and returned
+to the prompt.
+
+## Wired 386DX FreeCOM command input — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-prompt`. Base: `f35d0927`.
+The raw-image CLI accepts sequenced prompt replies and can stop on
+a serial marker. Six wired decoder forms cover DOS idle handling and
+FreeCOM command entry. A staged replay accepts `ver` at the original
+FreeDOS 1.4 prompt and prints the full version line over COM1.
+
+## Wired 386DX FreeCOM table update and banner — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-sram-load`. Base: `1c156c59`.
+The wired decoder supports the far table add, the redundant prefix on
+the byte register test, and the XOR encoding used later in startup.
+A replay from before the table add emits the original banner over COM1.
+Both solvers exercise the instruction bytes in regression tests.
+
+## Wired 386DX FreeDOS serial input replay — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-freecom-validation`. Base: `6cec4549`.
+The raw floppy CLI can wait for a COM1 prompt and deliver scripted
+input one byte at a time as the UART receive buffer has room.
+
+## Wired 386DX FreeDOS console exchange — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-console-exchange`. Base: `98edaf56`.
+Byte and word memory XCHG assert LOCK# until the final write
+acknowledges. Tests cover the DOS console's CS-relative instruction,
+a split exchange contending with DMA, and reset during the lock.
+
+## Wired 386DX FreeDOS language menu and video query — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-kernel-services`. Base: `602744cd`.
+The wired CPU handles additional forms from the language menu and
+FreeCOM startup. The serial BIOS reports the current video mode,
+column count, and active page through INT 10h AH=0Fh.
+
+## Wired 386DX floppy waits through timer interrupts — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-drive-check`. Base: `81dcb682`.
+The floppy BIOS now checks IRQ6 completion after each wakeup during
+seek, transfer, reset and recalibration. A timer interrupt during
+sector DMA no longer sends the BIOS to the result FIFO early.
+
+## Wired 386DX FreeDOS welcome prompt — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-welcome-prompt`. Base: `c6ecaf70`.
+The serial BIOS scrolls page zero and fills the exposed rows with the
+requested text attribute. Staged replays cover the English welcome
+scroll and the translated `VASK` prompt receiving serial input after
+a wired timer interrupt.
+
+## Wired 386DX FreeDOS welcome screen — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-installer-welcome`. Base: `1dddee9e`.
+The serial BIOS writes repeated attributed cells to the page-zero
+text aperture and renders the CP437 horizontal-rule glyph over COM1.
+A staged replay of the installer’s `VECHO` command draws all 80 cells
+of the English welcome rule and reaches DOS termination with status 0.
+
+## Wired 386DX FreeDOS installer CPU detection — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-cpu-probe`. Base: `82838ffd`.
+The wired CPU supports the dword stack transfers and flag test used
+by `VINFO.COM /M`. Staged replays on both solvers reached its DOS exit
+request with status 3, which selects the 386 in `SETUP.BAT`.
+
+## Wired 386DX FreeDOS installer utilities — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-installer-menu`. Base: `739071e0`.
+The wired CPU handles additional register, stack and memory forms used
+by the stock `VINFO.COM` utility and FreeCOM's setup batch. Tests on both
+solvers cover split far-pointer reads, chained arithmetic, and indexed
+reads with segment overrides.
+
+## Wired 386DX FreeDOS text memory and VFONT — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-text-memory`. Base: `612bc281`.
+The serial floppy BIOS exposes one wired color text page. BIOS cell
+reads follow writes, teletype, window clears, and scrolls. A staged
+`VFONT.COM /D` run selects the default font and returns to FreeCOM.
+This branch includes the current functional worker snapshot update.
+
+## Wired 386DX FreeDOS color banner — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-installer-handoff`. Base: `35c6d2a0`.
+Staged runs read the original `FDBANNER.COM` sector through wired DMA
+and paint the opening cells over COM1. The serial BIOS tracks the
+page-zero cursor and writes individual attributed cells. This branch
+includes the functional 386 worker session update from current master.
+
+## Wired 386DX FreeCOM startup batch execution — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-batch-execution`. Base: `01698561`.
+Staged runs verified the first FreeCOM environment assignments and
+the two remaining `FDAUTO.BAT` sectors through the wired controller and
+DMA. The batch expansion and late file-lookup instruction forms have
+regressions on both solvers. This branch includes the functional 386
+worker input update and current master.
+
+## Wired 386DX FreeCOM startup batch file — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-autoexec`. Base: `8a789ec6`.
+The wired CPU now handles the first FreeCOM batch file offset updates
+and the redundant segment prefix on its register test. A staged
+replay reads the first `FDAUTO.BAT` sector through the floppy
+controller and DMA. Both solvers cover split offsets and the
+batch command table's indirect call.
+
+## Wired 386DX FreeCOM version banner — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-resource-load`. Base: `2eb8f954`.
+Staged replays cover resource-table traversal and the DOS console
+handoff. The compiled board prints the FreeCOM version line over
+wired COM1. This branch also integrates packed phase batches and
+the functional PC worker.
+
+## Wired 386DX FreeCOM console and resource startup — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-console-startup`. Base: `46f0ac40`.
+The wired CPU now reaches beyond the first unsupported FreeCOM console
+instruction. Both solvers cover BP+SI addressing, early heap updates,
+and the far pointers used to locate shell resources.
+
+## Wired 386DX FreeCOM startup — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-freecom`. Base: `3eefebf6`.
+The original FreeDOS EXEC handoff now transfers control to FreeCOM in a
+staged wired replay. Tests on both solvers cover executable relocation,
+environment pointers, stack setup and saved startup state.
+
+## Wired 386DX phase cost — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-disk-startup`. Base: `3eefebf6`.
+The compiled board schedules memory updates from resolved pin changes,
+journals SRAM writes, and releases only peripheral drivers used in the
+previous phase. Three paired local runs reduced median host CPU time
+by 24% for 24,000 phases of original FreeDOS floppy startup. Board
+snapshots, SRAM and serial output matched across each pair.
+
+## Wired 386DX FreeDOS command interpreter loader — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-country-shell`. Base: `21efe99c`.
+Adds the instruction forms traced during the original FreeDOS 1.4
+request to launch `COMMAND.COM`. Tests on both solvers cover segment
+overrides, split word transfers, FAT12 offset arithmetic and DOS arena
+updates. A staged shell-file read transferred 13 sectors through wired
+DMA and matched all 6,656 bytes in SRAM. This branch also integrates the
+post-menu screen and file-processing updates.
+
+## Wired 386DX FreeDOS post-menu file processing — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-disk-startup`. Base: `db0d97f7`.
+Both solvers cover post-menu arithmetic, split SRAM records and
+ES-relative byte comparisons. The original FreeDOS checkpoint ran
+50,000 phases on the compiled wired board and ended at `8F99:9962`
+when the phase budget expired.
+
+## Wired 386DX FreeDOS post-menu clear — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-disk-startup`. Base: `21efe99c`.
+Clip oversized BIOS clear windows to the serial text area and publish
+its dimensions in the BIOS data area. The staged menu selection
+advanced through a floppy DMA transfer and reached the 125,000-phase
+limit without a circuit fault.
+
+## Wired 386DX FreeDOS language-menu output — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-config-parse`. Base: `d54ee36b`.
+The serial video BIOS translates cursor placement and window erasure
+into terminal commands. Staged original FreeDOS checkpoints verify the
+menu's clear and cursor calls and the title sent over wired COM1. The
+menu input checkpoint also accepts the `1` key over COM1.
+
+## Wired 386DX FreeDOS configuration parsing — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-disk-startup`. Base: `d54ee36b`.
+Replayed the original configuration-sector transfer through wired
+DMA and exercised a later parser checkpoint. Register-only MOV and
+the indexed handler and arithmetic forms have tests on both solvers.
+The last bounded replay was still running at `8F99:56C9`.
+
+## Wired 386DX FreeDOS configuration-file lookup — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-config-file`.
+This branch integrates the handle-setup and low-memory DMA work.
+Both solvers cover the arithmetic, split SRAM transfers and pointer
+fields used in the configuration-file lookup. The staged kernel read the FAT12 root
+directory and the sector containing `FDCONFIG.SYS` through wired DMA.
+
+## Wired 386DX FreeDOS file-read counters — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-disk-startup`. Base: `0d77c6cf`.
+Integrated low-SRAM floppy DMA from `36de9427`. The staged replay
+read the original boot sector through wired DMA and verified its
+bytes in SRAM. Register compares and split file-read counters now
+run on both solvers. The next stop is `8F99:0774` on an indexed MUL.
+
+## Wired 386DX FreeDOS handle setup — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-disk-startup`. Base: `1023f868`.
+The wired adapter now covers additional system file table and handle
+operations. The original FreeDOS checkpoint ran for 82,137 phases
+on the compiled board before reaching `MOV [BP-2], ES` at
+`8F99:30FA`. Both solvers cover the added forms. A full boot to
+a DOS prompt remains open.
+
+## Wired 386DX FreeDOS path lookup and disk reads — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-path-lookup`.
+This branch integrates the parallel file-table and device-open work.
+The BIOS accepts DOS DMA buffers below `8000h` and checks reserved BIOS
+memory, the active stack, SRAM size and DMA page bounds. A staged
+original FreeDOS request transferred the first floppy sector to
+`182Ch`. All 512 bytes matched the image.
+
+## Wired 386DX FreeDOS path normalization — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-disk-startup`. Base: `d48f8459`.
+Integrated device opens from `94774d6d` and advanced the staged FreeDOS
+kernel through path normalization and a file-table lookup. Both
+solvers cover the new memory operations. The compiled probe stopped
+at `8F99:2ED8` on a byte store. A full boot remains open.
+
+## Wired 386DX FreeDOS file-table allocation — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-disk-startup`. Base: `232a5483`.
+This branch also incorporates floppy drive discovery from `d5e642bd`.
+Both solvers cover the added forms. After 69,805 phases, the staged
+FreeDOS kernel reached the file-table loop's `CMP DI, -1` at
+`8F99:C6D0`. A full boot remains open.
+
+## Wired 386DX FreeDOS device opens — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-disk-geometry`.
+This branch integrates the drive-table and BIOS discovery candidates.
+The wired adapter now executes the device-record forms used during
+DOS device opens. A staged FreeDOS 1.4 run reaches the DOS path lookup
+at `8F59:98C6`. A cold boot to a DOS prompt remains unverified.
+
+## Wired 386DX FreeDOS drive tables — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-disk-startup`. Base: `0e762c11`.
+The original FreeDOS 1.4 checkpoint moved through drive-count arithmetic,
+ES-relative stores and drive-table updates on the compiled board.
+Both solvers cover the added forms. The next unsupported operation
+was `CMP SI, CX` at `8F99:E0F7`.
+
+## Wired 386DX FreeDOS drive discovery — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-file-setup`. Base: `0e762c11`.
+FreeDOS can query the wired floppy type and check whether media-change
+detection is available. The next group of wired instruction forms
+handles drive-table addressing and arithmetic. A staged FreeDOS 1.4
+checkpoint printed `no hard disks detected` through COM1 and reached
+`8F59:E0F7`. A cold boot to a DOS prompt remains unverified.
+
+## Wired 386DX FreeDOS device configuration — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-disk-startup`. Base: `3a161a30`.
+This branch integrates the BIOS clock and device-driver branches and
+adds the stack and memory forms used to initialize device records.
+Both solvers cover the added forms. The original FreeDOS checkpoint
+continued through 20,053 phases on the compiled board and reached
+`DEC CL` at `8F99:D3F6`. A cold boot to a DOS prompt remains open.
+
+## Wired 386DX FreeDOS BIOS ticks — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-bios-ticks`. Base: `5413448e`.
+The floppy BIOS reads and sets its tick count through INT 1Ah. The
+wired PIT and PIC drive the tick interrupt and midnight rollover.
+The raw floppy CLI enables this path. Both net solvers exercise tick
+get and set, counter carry, midnight rollover, and RTC absence.
+A staged FreeDOS checkpoint advanced through the tick read and
+RTC write. A cold boot to a DOS prompt remains unverified.
+
+## Wired 386DX FreeDOS device-driver far calls — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-device-call`. Base: `447fe27a`.
+The wired adapter reads far-call pointers and stages the return address
+through ordered SRAM bus writes. Both solvers cover split transfers,
+READY# waits, reset recovery, segment limits, and RETF argument
+cleanup. The original FreeDOS driver strategy and interrupt routines
+both returned to the kernel in a compiled-board checkpoint probe.
+The candidate also separates the BIOS serial and keyboard ROM entries
+and tests both interrupts in one boot. The DOS prompt and Brickwright
+integration remain open.
+
+## Wired 386DX FreeDOS device setup and clock discovery — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-console-device`. Base: `550d9b9d`.
+The original FreeDOS 1.4 checkpoint now runs through device setup and
+uses the BIOS RTC error path for time and date. It reached the legacy
+BIOS tick-count request after 21,162 phases on the compiled board.
+Both solvers cover the newly admitted device operations and the two
+RTC queries. A DOS prompt remains unverified.
+
+## Wired 386DX FreeDOS device-driver call — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-driver-call`. Base: `447fe27a`.
+The wired CPU executes the indirect far call used by the FreeDOS
+kernel to enter its device driver and tracks return writes through
+READY#. The raw floppy CLI can report host and guest throughput with
+`--timing`. A staged FreeDOS 1.4 checkpoint entered the original
+driver and returned to the kernel. INT 14h and INT 16h occupy
+separate ROM addresses, and INT 16h accepts extended keyboard
+requests. A cold boot to a DOS prompt remains open.
+
+## Wired 386DX FreeDOS equipment and serial initialization — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-bios-query`. Base: `48516f2e`.
+The disk BIOS reports the wired equipment through INT 11h. INT 14h
+initializes COM1 over its I/O pins, and the boot adapter dispatches DOS
+software vectors from the wired IVT. FreeDOS reached the indirect far
+CALL to an initial device driver from its equipment-probe checkpoint.
+The DOS prompt and Brickwright integration remain open.
+
+## Wired 386DX FreeDOS BIOS register thunk — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-drive-inventory`. Base: `22fd72ce`.
+The wired adapter runs the formatter and BIOS register thunk used
+after the kernel banner. Both solvers cover the INT 12h round trip,
+indexed stack transfers, split writes, wait states, and segment limits.
+A DOS prompt and Brickwright integration remain open.
+
+## Wired 386DX FreeDOS vector setup and banner — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-drives`. Base: `d460cae3`.
+The wired phase adapter handles the kernel's vector setup and startup
+output. FreeDOS installs its own INT 29h handler and sends its startup
+banner through a nested BIOS INT 10h and the wired COM1 UART. Both
+solvers cover guest vector installation and dispatch, a zero vector,
+and indexed and absolute operand forms used in startup. The original
+kernel was tested from staging checkpoints. A DOS prompt and
+Brickwright integration remain open.
+
+## Wired 386DX FreeDOS high-memory startup — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-startup`. Base: `7d52eeab`.
+The phase adapter admits the unpacked kernel's memory-size arithmetic,
+backward relocation, and segment load at its high-memory entry. A
+corrected probe used the original loader's stack and matched the
+unpacked code against a headless QEMU boot from the original floppy.
+The unpacked checkpoint printed all three startup markers through
+wired COM1. The next checkpoint passed split LDS/LES loads and
+drive-table stores. Both solvers exercise the relocation with 256
+and 640 KiB and verify the FLAGS probe and its saved registers. A DOS
+prompt and Brickwright integration remain open.
+
+## Wired 386DX FreeDOS decompression handoff — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-kernel-relocation`. Base: `07f023b7`.
+The phase adapter admits the compressed kernel's second relocation and
+far return, stages its SI-relative bitstream reads, and handles the
+saved BX and FLAGS used by the kernel's first teletype call. Both
+solvers cover split and wrapped stack words, segment limits, backward
+transfers, and a short bitstream fixture. The original FreeDOS 1.4
+kernel crossed both relocation loops and reached its decompressor on
+the compiled board. The 66 focused checks passed. Full FreeDOS startup
+and Brickwright integration remain open.
+
+## Wired 386DX conventional memory — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-conventional-memory`. Base: `8c7197e4`.
+The wired board can populate five four-chip SRAM banks for 640 KiB, and
+its disk BIOS reports the installed capacity through INT 12h. Both
+solvers boot from disk and DMA a sector through the last conventional
+address. The raw disk CLI accepts `--ram-kib` with its existing 256 KiB
+default. The full FreeDOS kernel boot and Brickwright integration remain
+open.
+
+## Wired 386DX FreeDOS kernel entry — DONE CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-kernel-entry`.
+Base: `0635325c`. The 386 phase adapter admits the register forms in
+the FreeDOS 1.4 kernel's entry relocation stub. A sparse diagnostic
+loads and verifies the original kernel's first and last sectors via
+the wired FDC, then reaches `0060:B585`. The authored payload tests
+complete the overlapping relocation and new-stack handoff for both
+boot-drive values and both solvers. Full kernel execution is pending.
+
+## Wired 386DX loader string operations and far assembly — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-loader-string-forms`. Base: `1aa378c7`.
+The adapter adds repeated LODS and STOS and the SCAS forms to the wired
+operand scheduler. The 8086 assembler encodes explicit FAR memory JMP
+and CALL as indirect segment:offset branches. A reduced floppy using
+the FreeDOS 1.4 boot sector loaded a synthetic file from clusters 2 and 5,
+then ran the loaded payload, which emitted the byte from cluster 5.
+The final focused suite passed 199 cases with seven external-corpus or
+tool-dependent cases skipped. The full FreeDOS kernel and Brickwright
+integration remain open.
+
+## Wired 386DX FreeDOS FAT12 loader — DONE CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-fat`. Base:
+`8b02d804` with the REPNE candidate `110e9840`.
+The phase adapter admits the FAT12 loader's word string transfers,
+BP-relative DS load, cluster arithmetic, and indirect far handoff.
+Both solvers exercise a packed FAT chain, split stack and SRAM operands,
+direction flags, and segment limits. The compact FreeDOS 1.4 probe
+walks the complete 91-sector kernel chain and reaches the first kernel
+INT 13h request before the phase budget ends.
+
+## Wired 386DX FreeDOS directory scan — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-directory`. Base:
+`1ecab5fd` and the serial keyboard candidate `a218c51a`.
+The phase adapter admits CMPSB and CMPSW, their REPE forms, and the
+loader's ES-relative directory entry operands. It stages both physical
+reads and leaves compare flags and repeat decisions to the core.
+Both solvers cover mismatches, complete matches, backward unaligned
+words, zero counts, operand limits and ES-relative entry reads.
+The AT DMA tests check the fault code for unsupported MOV DS operands,
+repairing the two failing assertions from hosted run 49462970345.
+
+## Wired 386DX boot loader read-modify-write — DONE CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-rmw`. Base: wired BIOS
+DMA pages. The loader's BP-relative ADD and ADC forms read and write
+their operands over the wired SRAM bus. Both solvers verify split
+transfers, carry propagation, and retirement after READY#.
+The FreeDOS 1.4 probe has started the second root-directory sector
+with DMA page 2 still selected when the 30,000-phase budget ends.
+
+## Wired 386DX string comparison — DONE CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-string-compare`. Base: `a218c51a`.
+CMPSB and CMPSW schedule one physical source read and one destination
+read before executing each iteration. REPE and REPNE share the existing
+386 repeat semantics. All 25 focused tests passed, including repeated
+comparisons, aliased operands, split words, and segment limits. The
+candidate also includes the published FreeDOS read-modify-write forms.
+
+## Wired 386DX serial BIOS keyboard — DONE CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-bios-keyboard`. Base: `dfc5eb4e`.
+The floppy BIOS routes INT 16h AH=00h and AH=01h through the wired COM1
+receiver. A single buffered byte supports repeated peeks and a later read.
+Both solvers exercise a relocated stack, status flags, and registers.
+With the earlier page-zero disk BIOS, FreeDOS 1.4 waits for keyboard input after its disk
+read error. Injecting Enter returns from INT 16h and reaches its unsupported
+INT 19h reboot call at `1FE0:7D5B`. The Brickwright pin is unchanged.
+
+## Wired 386DX disk BIOS DMA pages — DONE CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-bios-dma-pages`. Base: `c4a0a28b`.
+The built-in BIOS sizes its DMA range from installed SRAM and programs
+the page latch from the caller's physical ES:BX address. It rejects
+cross-page and out-of-SRAM requests before the seek, keeps BIOS status
+at physical 441h with nonzero guest SS, and restores caller DS.
+FreeDOS 1.4 reads and copies its first directory sector via page 2.
+The next unsupported instruction is a stack-local ADD at `1FE0:7DD7`.
+
+## Wired 386DX boot teletype and floppy CHS conversion — DONE CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-console`. Base: `9351c273`.
+The built-in floppy BIOS can deliver INT 10h AH=0Eh to the wired COM1
+UART with the guest's registers and flags preserved. The loader's CHS
+conversion now reaches the first directory read from the original
+FreeDOS 1.4 image. The trace shows AH=09h at the INT 13h return for
+buffer `1FE0:63A0`. The serial output is `.Error!`, followed by the
+unsupported INT 16h keyboard wait. DMA buffers above page zero remain
+the first disk BIOS blocker.
+
+## Wired 386DX FreeDOS boot setup — DONE CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-setup`. Base: `43af73c6`.
+The original FreeDOS 1.4 floppy image now runs through stack-local
+initialization, FAT and root-directory arithmetic, and its first
+nested subroutines. Both circuit solvers stop at the same first INT 10h
+teletype call in the relocated sector at `1FE0:7D41`. The patch admits the
+specific early boot instruction forms and leaves the existing shared
+386 core in charge of execution. Video BIOS and subsequent disk reads
+remain pending.
+
+## Wired 386DX boot sector relocation — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex. Branch: `feat/wired-386dx-boot-relocation`. Base: `c736d74f`.
+The CPU adapter admits the early FreeDOS setup forms and schedules MOVS as
+physical source reads and destination writes, one repetition at a time.
+The raw-floppy diagnostic reports the final guest address, controller
+state and any circuit fault without changing the image file. The official
+FreeDOS 1.4 1.44 MiB boot sector relocates to `1FE0:7C00` and now reaches
+its `C7 /0` store at `1FE0:7C69`. All 512 relocated bytes match the source,
+and 29 focused tests passed across boot, relocation and the raw-media CLI.
+General DOS boot remains pending.
+
+## Wired 386DX diskette geometry and transfer bounds — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex. Branch: `feat/wired-386dx-bios-media`. Base: geometry
+candidate `d2c75176` and Board master `0d5c4eb6`. The built-in disk
+BIOS and INT 13h CLI share the floppy controller's resolved geometry.
+When the layout is known, the firmware rejects invalid CHS requests
+before seeking or transferring data, preventing a partial write on
+requests that run past the end of the track. Both circuit solvers test
+the media bounds and valid writes at the end of the disk.
+
+## Wired 386DX BIOS diskette geometry — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex. Branch: `feat/wired-386dx-bios-geometry`. Base: `9fd74ff8`.
+AH=08h returns CHS geometry, the drive count and type, and the same diskette
+parameter table referenced by INT 1Eh. The CLI supplies the configured
+floppy geometry to both ROM and controller. The query requires no disk
+transfer, and the reset service preserves the configured table. All 52
+focused tests passed, including six geometry tests. The compiled PGA seek
+and BIOS-write CLI checks passed. The GUI firmware pin and general DOS
+boot remain pending.
+
+## Wired 386DX BIOS disk reset — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex. Branch: `feat/wired-386dx-bios-reset`. Base: `8bd3a205`.
+AH=00h resets the wired floppy controller, restores its DMA configuration,
+and recalibrates drive A to track zero. The same saved status and carry
+conventions apply to reset, read and write. The reference and compiled
+circuit tests cover clearing a saved error, recovering an unread FDC
+result, recalibration from cylinder 255, rejecting an unsupported drive,
+and transferring sectors after reset. Geometry and app integration remain
+pending.
+
+## Wired 386DX BIOS disk status and write CLI — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex. Branch: `feat/wired-386dx-bios-status`. Base: `de55feca`.
+AH=01h reports the last disk status through AH and carry using the BIOS
+Data Area. Success clears the saved error. The `--floppy-bios-write`
+CLI exercises AH=02h and AH=03h from a boot sector and verifies the
+complete exported sector and readback buffer on both circuit solvers.
+Five focused cases, five existing read regressions, and all eight
+upstream BIOS write cases passed with the status handler in place.
+The original direct-DMA write CLI also passed. Firmware reset, geometry
+and app integration remain pending.
+
+## Wired 386DX BIOS INT 13h disk writes — DONE CANDIDATE, 2026-12-14
 
 Owner: Codex. Branch: `feat/wired-386dx-int13-write`. Base: caller-DS
 candidate `ae219b39` and floppy write DMA candidate `6d14d756`.
@@ -551,7 +1369,33 @@ protection. Cover readback, write protection and invalid requests
 on the wired board. Keep the two supplier branches and the app
 pins fixed.
 
-## Preserve the caller data segment during wired INT 13h reads — CLAIMED, 2026-12-14
+The service selects the DMA direction and FDC command while sharing
+the seek, ES:BX, sector-count and status handling. Protected media
+returns AH=03h and carry. Failed count, sector, page and seek requests
+leave the image untouched. At a track boundary, already committed
+sectors survive and the next head remains unchanged.
+
+All 357 wired 386DX tests passed, including eight new BIOS write cases.
+Both solvers wrote and read back 1,024 bytes from a different head
+using nonzero DS and ES and verified the exported media. The ordinary
+Board master CI was already green. No app pins were moved.
+
+## Wired 386DX diskette sector write DMA — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex. Branch: `feat/wired-386dx-floppy-write`. Base: `5d36f1ff`
+with Board master through `e3ff6529`.
+Scope: optional writable diskette media. WRITE DATA samples the byte on
+the FDC's wired lanes after a DMA memory read. Drive A starts protected
+unless configured writable, and the caller can export a copy of the
+modified media. The parallel INT 13h caller-DS lane remains independent.
+
+All 526 focused tests passed. Six new cases cover write and readback,
+image ownership, write
+protection, a short write terminated by TC, reset of a pending write,
+and a rerouted data lane. The ROM reads, patches, writes, and reads back
+one sector. BIOS INT 13h writes and app integration remain pending.
+
+## Preserve the caller data segment during wired INT 13h reads — DONE CANDIDATE, 2026-12-14
 
 Owner: Codex. Branch: `feat/wired-386dx-int13-ds`. Base: `237fbff6`
 plus current Board master `894fcc63`. Scope: wire SS overrides for
@@ -560,6 +1404,336 @@ accesses to SS, and prove that callers with nonzero DS retain their
 data and receive the BIOS result. Verify both circuit solvers and the
 existing INT 13h, DMA, COM1 and memory suites. Keep the existing
 multi-sector candidate, shared 386 core, and Brickwright pins intact.
+
+The current Board master and original cylinder-seek candidate
+`5d36f1ff` are both in the ancestry. The original implementation
+overwrote the caller's marker and faulted when DS was unmapped.
+The new tests exercise both solvers, carry on refusal, and a
+cylinder seek with separate nonzero DS and ES. All 343 tests in
+the wired 386DX suite passed, including the seven new cases.
+The compiled PGA CLI exercised the seek image through three IRQ6
+deliveries, 1,536 DMA bytes, POST D2h and Stage 2 output on COM1.
+
+## Wired 386DX BIOS cylinder seeks — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex. Branch: `feat/wired-386dx-int13-seek`. Base: `237fbff6`.
+Scope: INT 13h uses CH and DH, issues SEEK and verifies SENSE INTERRUPT
+STATUS on IRQ6 before programming DMA. The caller's ES:BX is translated
+to a physical address and checked against the installed 64 KiB fixture.
+The seek demo boots from cylinder 0 and loads its payload from cylinder 1,
+head 1, sectors 2 and 3.
+
+All 482 focused tests passed. Five new cases cover cylinder and head
+selection, a nonzero ES, an
+out-of-range seek, DMA page rejection and two calls that move the head
+back to cylinder 0. No Brickwright pin changed.
+
+## Wired 386DX multi-sector INT 13h reads — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex. Branch: `feat/wired-386dx-int13-track`. Base: `7292a8a7`.
+Scope: INT 13h AH=02h programs one 8237 count for up to 63 contiguous
+sectors on a single track, with head 0 or 1. The ROM rejects a buffer
+whose last byte would exceed FFFFh. The controller reports an error
+at the physical end of the addressed track, even after a partial read.
+
+All 477 focused tests passed. Five new tests cover the boot payload,
+head 1, the exact page edge,
+a page crossing, and the track-end guard. The authored loader reads
+sectors 2 and 3 together and proves the last sector by reading its
+marker. No Brickwright pin changed.
+
+## Wired 386DX BIOS INT 13h disk read — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex. Branch: `feat/wired-386dx-int13`. Base: `9914ae13`.
+Scope: the authored ROM exposes AH=02h for one floppy sector on drive A
+from the first head and cylinder into the fixture's upper 32 KiB.
+The CPU reads the software interrupt vector from wired SRAM and pushes
+the real-mode frame. The ROM programs DMA, accepts IRQ6, and returns
+status via AH and the carry bit in the saved FLAGS word.
+
+All 472 focused tests passed. Six new cases cover the IVT access,
+physical IRQ6 and software frame,
+caller-selected sector and buffer, a missing sector, unsupported
+service, and a DMA page crossing. General BIOS and Brickwright integration
+remain separate work.
+
+## Wired 386DX diskette second-stage boot — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex. Branch: `feat/wired-386dx-floppy-stage2`. Base: `b9ca9814`.
+Scope: the authored first-sector code at 0000:7C00 programs a second
+DMA transfer to 0000:8000, waits for a new IRQ6, and checks the result,
+terminal count, and signature before far jumping. The second stage
+writes its media marker and sends a line through COM1.
+
+All 466 focused tests passed across the regression and new suites.
+Four new cases verify the two stages on both solvers and report errors
+for a missing second sector or an invalid signature.
+The ROM and the first stage use the same controller-programming and
+handoff sequences. No Brickwright pin changed.
+
+## Wired 386DX diskette boot sector handoff — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex. Branch: `feat/wired-386dx-floppy-boot`. Base: `07591515`.
+Scope: an owned reset ROM uses wired floppy DMA to load CHS 0/0/1
+into SRAM at 0000:7C00. It services IRQ6 through both INTA cycles,
+validates the floppy result, DMA terminal count, and boot signature,
+then far jumps to the loaded sector. General PC BIOS services stay
+outside this fixture.
+
+All 462 focused tests passed. Seven new cases exercise the real
+handoff, a marker supplied by the disk, missing media, an invalid
+signature, premature TC, and grounded IRQ6. Both PGA CLI solvers
+reported vector 0Eh, POST B7h, and the marker 335742B7h read by the
+running payload. No Brickwright pin changed.
+
+## Wired 386DX diskette sector DMA — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex. Branch: `feat/wired-386dx-floppy-dma`. Base: `286d5f8d`.
+Scope: connect a read-only uPD765 diskette controller to the 386DX
+I/O bus, primary DMA channel 2 and optional PIC IRQ6. The controller
+drives the byte lanes under DACK2# and advances its sector only on
+acknowledged DMA beats. The Harris 286 and 386DX use the same
+pin-transfer core.
+
+All 487 focused tests passed, including 13 new fixture cases.
+Both PGA CLI solvers verified every byte of the 512-byte sector,
+the seven FDC results, PIC poll result 86h, and POST 5Ah.
+No Brickwright pin changed. BIOS/DOS boot and disk writes remain separate.
+
+## Wired 386DX DMA external EOP and auto-initialize — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex. Branch: `feat/wired-386dx-at-dma-eop`. Base: `9e032de4`.
+Scope: separate wired EOP inputs for both AT DMA controllers. Sample a
+pulse on an active cycle, complete the unit at READY#, then terminate
+the service. Auto-initialize restores the base address and count on
+external EOP or natural TC, and leaves the channel unmasked.
+
+All 392 focused tests passed. The 20 new cases cover late READY#, EOP isolation and rewiring, reset,
+simultaneous TC and EOP, and a fresh buffer after reload. Both PGA CLI
+solvers stopped the first service after one word and wrote the complete
+second buffer without reprogramming the controller. No app pin changed.
+
+## Wired 386DX DMA demand and block transfers — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex. Branch: `feat/wired-386dx-at-dma-modes`. Base: `cd287c9d`.
+Scope: demand and block transfers on the primary channel 2 and AT word
+channels 5–7. Retain the physical grant between beats. Demand resumes
+at the saved counter after DREQ returns. Block keeps the grant through
+terminal count. The current unit commits only after READY#.
+
+All 372 focused tests passed. Twenty-two new cases cover DREQ drops,
+READY# stalls, resume, grant priority, buffer exhaustion and reset
+across both solvers. Twelve PGA CLI combinations of route, mode, and
+solver returned EAX 89ABCDEFh and POST EFh. No Brickwright pin changed.
+
+## Wired 386DX expanded SRAM and AT DMA page wrap — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex. Branch: `feat/wired-386dx-at-dma-128k`. Base: `3efc97b3`.
+Scope: optional 128 and 256 KiB circuit SRAM layouts, physical A16
+and bank selection, 64 KiB primary DMA pages, and 128 KiB AT word
+DMA pages. The default 64 KiB topology keeps its original wiring.
+
+All 350 focused tests passed. Sixteen cases cover physical address
+wiring, byte and word counter wrapping, readback, range refusal, and
+the boot MOV DS operand guard. Both PGA CLI solvers transferred to
+3FFFEh and 20000h and reported POST EFh then ABh. No Brickwright pin changed.
+
+## Wired 386DX AT 8237 channels 6 and 7 — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex. Branch: `feat/wired-386dx-at-dma-channels`. Base: `398d613`.
+Scope: wire individual requests, acknowledgements, terminal count and
+data terminals for word channels 6 and 7. Preserve channel 5 and the
+primary cascade. The secondary provides fixed-priority service, with
+one acknowledged word per grant and isolated AT page latches.
+
+All 334 focused tests passed, with 16 new cases across both solvers.
+The PGA CLI ROM reported POST 0xEF on each word channel with both
+solvers. The fixture still has 64 KiB of SRAM and single transfer mode.
+No Brickwright pin changed.
+
+## Wired 386DX AT 8237 channel 5 — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex. Branch: `feat/wired-386dx-at-dma16`. Base: `964435b`.
+Scope: an independently wired 16-bit channel 5 moves data to and from
+SRAM page zero. DREQ5, DACK5# and terminal count connect its peripheral.
+The existing channel 4 cascade retains priority at grant boundaries.
+
+All 318 focused tests passed. Fourteen new cases cover word reads and
+writes, arbitration, cut DACK5#, grounded DREQ5, READY# holds, reset and
+the out-of-range guard across both solvers. Both PGA CLI DMA ROMs passed
+with both solvers. The word ROM transferred two words and returned
+EAX 0x89ABCDEF and POST 0xEF. No Brickwright pin changed.
+
+## Wired 386DX AT 8237 cascade — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex. Branch: `feat/wired-386dx-dma-cascade`. Base: `9f32ee3`.
+Scope: a secondary 8237 channel 4 forwards primary HRQ into HOLD and
+returns HLDA through wired DACK4#. Program the cascade through AT ports
+D6h and D4h. Channels 5–7 and app adoption remain independent.
+
+All 304 focused tests passed. Both solvers covered masked channel 4,
+grounded DREQ4, cut DACK4#, primary address changes before a grant, and
+reset after the first acknowledged byte. The compiled PGA CLI moved all
+four bytes through the cascade and reported POST 0xEF.
+
+## Wired 386DX 8237 peripheral DACK2# and TC — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex. Branch: `feat/wired-386dx-8237-handshake`. Base:
+`a35c965` with Board master through `fd54331`.
+Scope: wire DACK2#, TC and peripheral data lanes. The peripheral
+drives or samples the data nets under DACK2#, and sees external TC
+independently from the 8237 status register. Preserve the native app
+supplier branch and the merged Pico 2 GPIO corrections.
+
+All 292 focused tests passed. Both solvers exercised DACK2# across
+each transfer, TC on the final READY# acknowledgement, cut DACK2#
+and TC, data-lane rewiring, and the original channel 2 scenarios.
+
+## Wired 386DX primary 8237 channel 2 — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex. Branch: `feat/wired-386dx-8237`. Base: `e5bf7c8`.
+Scope: attach the existing I8237 model to the CPU port bus, accept
+single-mode channel 2 requests from a wired byte peripheral, and commit
+DMA counts only on completed SRAM transactions. Keep the existing
+programmatic DMA route, native release pins, and app source cut intact.
+
+All 284 focused tests passed. Both solvers exercised single-byte grants,
+both directions, terminal count, READY# holds, grounded DREQ, SRAM page
+wrap, and refused modes. The compiled PGA CLI transferred four bytes,
+saw terminal count once, released HLDA, and reported POST 0xEF.
+
+## Wired 386DX DMA transfers through shared SRAM — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex. Branch: `feat/wired-386dx-dma`. Base: `b3908b1`.
+Scope: an optional bus master requests HOLD, waits for wired HLDA and reads
+or writes SRAM through the existing byte decoder and READY# handshake.
+The headless ROM verifies the CPU sees the DMA write. An ISA 8237 and the
+app supplier pin changes remain independent.
+
+All 232 focused tests passed. Both solvers exercised an unaligned write,
+a read while CPU HLT persists, wait and reset after an acknowledged byte,
+and disconnected grant, data and select wires. Rewiring A2/A3 changed the
+physical SRAM destination. The compiled PGA CLI returned POST 0xEF,
+read back 0x89ABCDEF and released HLDA.
+
+## Wired 386DX HOLD and HLDA — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex. Branch: `feat/wired-386dx-hold`. Base: `39d53ac`.
+Scope: optional logical-phase HOLD arbitration, released CPU nets
+during HLDA, and a board switch and probe. Keep DMA-controller transfers
+and app adoption separate from this signal and bus-ownership milestone.
+
+All 220 focused tests passed. Both solvers exercised a second bus driver,
+READY# waits, BS16# split reads, LOCK# across INTA, reset, NMI during hold,
+and grounded and cut wires. The compiled PGA headless lesson released
+the bus and reached the original POST 0x5A.
+
+## Wired 386DX NMI switch — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex. Branch: `feat/wired-386dx-nmi`. Base: `dc6f02e`.
+Scope: route NMI from an explicit switch into the board, latch one pending
+rising edge, and use the real-mode vector 2 frame over the wired SRAM bus.
+The headless `--nmi` ROM waits after CLI and returns to HLT. Keep app
+release pins and the native integration source cut stable.
+
+Local qualification: 206 tests passed. Both solvers covered IF clear,
+NMI priority, pending-edge coalescing while in service, a held-high
+switch, reset, and disconnected and grounded input controls. The
+compiled PGA CLI delivered vector 2 and restored SP to 0x8000.
+
+## Wired 386DX COM1 receive interrupts — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex. Branch: `feat/wired-386dx-com1-irq`. Base: `7107cd7`.
+Scope: route a solved UART interrupt on PIC IR4, add the COM1 IRQ echo
+ROM and headless lesson, and keep the UART IRQ line current on FIFO
+threshold changes. No app pins or native source-cut changes.
+
+All 194 focused tests passed. Both solvers covered FIFO bursts, OUT2,
+masked UART sources and loopback, READY# during RBR reads, and a cut
+IR4 wire. Both COM1 CLI routes streamed input before EOF.
+
+## Real-mode unaligned stack transfers for the wired 386DX — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex. Branch: `feat/wired-386dx-unaligned-stack`. Base: `c50e6bf`.
+Scope: split real-mode interrupt stack words across physical bus boundaries
+and schedule IRET reads at wrapped 16-bit offsets. Keep native integration
+pins stable while its current source cut is being qualified.
+
+The previous adapter failed six new cases on odd SP and wrapped IRET across
+the two solvers. After the change, 180 focused tests passed. Negative coverage
+includes a return word outside SS and reset after one acknowledged byte of a
+split push. The staged Board and Circuit UI pair also passed 23 editor checks
+before this separate stack extension.
+
+## Combined wired 386DX and Pico 2 supplier candidate — 2026-12-14
+
+Owner: Codex. Branch: `integrate/wired-386dx-irq-pico2`.
+Inputs: current Board master `35b3c313`, the complete wired interrupt
+candidate `a0197c443`, and the app's Pico 2 GPIO producer `86cb7bee`.
+Preserve the Pico 2 producer's four source files byte for byte and
+retain the native integration ancestry. Adoption and hosted qualification
+remain coordinated with the Brickwright native integration lane.
+
+Local qualification: 210 focused 386DX, 8254/8259 and LabWired tests
+passed with zero skips. The compiled PGA timer lesson gave POST 0x86,
+vector 8 and SP 0x8000 at phase 433. The same build echoed COM1 input.
+No new independent hosted workflow run was queued.
+
+## Wired 386DX real-mode interrupt delivery — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex. Branch: `feat/wired-386dx-irq`. Base: `dadb699` with the
+current Board master ledger through `9dc0c0b`.
+Scope: wire PIC INT/INTA to the 386DX, accept INTR at instruction
+boundaries, perform IVT and aligned 16-bit SRAM stack cycles, and return
+with IRET. The original CLI lesson exercises HLT wake, IRQ0, EOI and a
+RAM marker sampled after return. App integration has its own lane.
+
+Local qualification: 172 tests passed. The CLI ran under both net
+solvers and both CPU terminal profiles. Every combination reported POST
+0x86, vector 8 and restored SP 0x8000. Negative controls cover cut INTA#,
+grounded INTR, reset between beats, and READY# holding the stack write.
+
+## Wired 386DX interrupt-acknowledge bus cycles — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex. Branch: `feat/wired-386dx-inta`. Base: `cfc9bc7`.
+Scope: implement the paired INTA phases, four-state idle gap, LOCK# and
+second-beat vector sampling. Decode the cycle start from solved bus pins.
+CPU interrupt recognition, stack and IVT transfers, and application
+integration are outside this bus milestone.
+
+Local qualification: 160 wired 386DX, 8254 and 8259 tests passed. The two
+solvers produced identical interrupt vectors in the connected 8259 fixture.
+Controls include waits on each beat, reset in the locked gap, open A2 and
+vector wires, and a spurious IRQ7. The PGA CLI COM1 echo and poll lesson
+also passed after the bus change.
+
+## Wired 386DX timer interrupt polling — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex. Branch: `feat/wired-386dx-pic`. Base: `761e75f`.
+Scope: add a single edge-triggered 8259 poll path over the existing wired
+byte bus and a runnable headless ROM. Wire PIT OUT0 to PIC IR0 and expose
+the solved INT probe. Use fixed priorities and explicit EOI. Keep CPU
+INTR/INTA and app integration outside this polling milestone.
+
+Local qualification: 148 tests passed across both wired 386DX solvers and
+the functional 8254/8259 suites. Running the CLI on the compiled PGA model
+returned POST 0x80 and a cleared ISR. Negative controls cover rewired,
+grounded and floating inputs, masking, unsupported initialisation and
+reset during a READY# wait.
+
+## Wired 386DX timer — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex. Branch: `feat/wired-386dx-pit`. Base: `b224976`.
+Scope: wire optional 8254 counter 0 into the standalone 386DX memory board.
+The solved CLK0, GATE0, OUT0 and byte bus lines govern the peripheral.
+Preserve the functional 8254 callback behavior, and use an explicit held
+mode 2 output pulse in the wired profile. GUI, PIC/INTA and supplier-pin
+changes are outside this candidate.
+
+Local qualification: 105 tests passed across the wired 386DX and existing
+8254 suites. Both solvers ran the ROMs, with separate controls for disconnected
+clock and data, grounding clock or gate, rewiring the probe, unsupported ports,
+READY# waits, count latching and reset.
 
 ## Pico 2 GPIO timing follow-through — CLAIMED, 2026-12-14
 

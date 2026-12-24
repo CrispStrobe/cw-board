@@ -3,24 +3,13 @@
  * without a DMA memory callback. See HARRIS-286-PHYSICAL-DMA.md for the limits.
  */
 import {UPD765} from '../upd765.js';
+import {PinTransferFDC} from './pin-transfer-fdc.js';
 import {CircuitFault,bitPins,bitDrives} from './digital-circuit.js';
 const A=bitPins('a',24),D=bitPins('d',16);
 const level=(read,p)=>{const v=read(p);if(v!==0&&v!==1)throw new CircuitFault(v==='Z'?'FLOATING':'UNKNOWN',p);return v;};
 const bits=(pins,read)=>pins.reduce((v,p,i)=>v+level(read,p)*2**i,0);
 const RELEASED_DATA=Object.freeze(Object.fromEntries(D.map(p=>[p,'Z'])));
 const released=()=>({...RELEASED_DATA});
-// This variant never enters the core's synchronous callback pump or automatic
-// PIO fallback. Bytes advance only after the external DACK edge below.
-class PinTransferFDC extends UPD765 {
-    _pio(){return this.nonDma;}
-    _pumpDma(){}
-    acceptPinByte(value,tc){
-        if(this.phase!=='exec')throw new CircuitFault('FDC_DMA_PHASE','DACK without execution');
-        if(tc)this.exec.tc=true;
-        if(this.exec.toHost)this._advanceOut();else this._acceptIn(value);
-        if(this.phase==='exec'&&this.exec.tc)this._endTransferOnTc();
-    }
-}
 export class HarrisFDCAdapter {
     #core;
     constructor({enabled=false,id='fdc',portBase=0x3f0,transferEnabled=false}={}) {

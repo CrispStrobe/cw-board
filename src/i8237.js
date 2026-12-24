@@ -285,7 +285,8 @@ export class I8237 {
     /** The channel that would be served next, or null. */
     pendingChannel() {
         if (this.command & CMD_DISABLE) return null;
-        for (const c of this._priorityOrder()) {
+        for (let offset = 1; offset <= 4; offset++) {
+            const c = this.channels[(this.lowestPriority + offset) & 3];
             if (!c.requesting()) continue;
             // Cascade channels request the bus for a downstream controller we
             // do not have, so they can request forever and never transfer.
@@ -374,6 +375,28 @@ export class I8237 {
         }
         // XFER_VERIFY falls through: counters move, no bus cycle happens.
 
+        this._advanceChannel(ch);
+    }
+
+    /**
+     * Commit one unit already acknowledged on an external bus. The bus
+     * adapter owns arbitration and may be finishing a grant after DREQ drops.
+     */
+    completeExternalTransfer(channel, {endOfProcess = false} = {}) {
+        const ch = this.channels[channel];
+        if (!ch || ch.masked || (this.command & CMD_DISABLE) ||
+            ch.mode === MODE_CASCADE || ch.transferType === XFER_ILLEGAL) return false;
+        this._advanceChannel(ch);
+        if (endOfProcess) {
+            if (!ch.tcHit) this._terminalCount(ch);
+            ch.swRequest = false;
+        }
+        ch.tcHit = false;
+        this._updateHrq();
+        return true;
+    }
+
+    _advanceChannel(ch) {
         // Increment or decrement WITHIN sixteen bits. The mask is the model:
         // FFFFh+1 becomes 0000h in the same page, it does not become 10000h
         // and it does not touch ch.page. Widen this to 20 bits and every
