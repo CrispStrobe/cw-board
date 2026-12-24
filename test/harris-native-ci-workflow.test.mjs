@@ -21,7 +21,8 @@ function contract(source) {
     assert.match(source, /node scripts\/build-wired-net-kernel\.mjs "\$HARRIS_RECEIPT_DIR"/);
     assert.match(source, /HARRIS_NET_WASM=\$HARRIS_RECEIPT_DIR\/wired-net-kernel\.wasm/);
     for (const file of ['harris-native-*.test.mjs', 'harris-80c286-memory-board.test.mjs',
-        'harris-80c286-boot-cpu.test.mjs', 'harris-boot-cpu-batching.test.mjs', 'harris-run-transactions.test.mjs']) assert.ok(source.includes(`test/${file}`), file);
+        'harris-80c286-boot-cpu.test.mjs', 'harris-boot-cpu-batching.test.mjs', 'harris-run-transactions.test.mjs',
+        'i80386dx-native-*.test.mjs', 'i80386dx-com1-cli.test.mjs']) assert.ok(source.includes(`test/${file}`), file);
     assert.match(source, /--test-concurrency=1 --test-reporter=tap/);
     assert.ok(source.includes('/^# skipped 0$/m'));
     assert.ok(source.includes('/^# tests [1-9][0-9]*$/m'));

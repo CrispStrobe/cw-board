@@ -78,6 +78,8 @@ jobs:
           test -s "$HARRIS_NET_WASM"
           node --test --test-concurrency=1 --test-reporter=tap \
             test/harris-native-*.test.mjs \
+            test/i80386dx-native-*.test.mjs \
+            test/i80386dx-com1-cli.test.mjs \
             test/harris-80c286-memory-board.test.mjs \
             test/harris-80c286-boot-cpu.test.mjs \
             test/harris-boot-cpu-batching.test.mjs \
