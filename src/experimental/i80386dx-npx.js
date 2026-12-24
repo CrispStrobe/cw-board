@@ -142,13 +142,15 @@ export class Wired386DXNPX {
     peek(port) {
         // No instruction reads the opcode port; it shows the status word.
         if (port === NPX_OPCODE_PORT) return this.#unit.status;
+        // The logic of an AT makes the CPU finish a store which ended in an error.
+        if (this.#state === 'idle' && this.#error) return 0xffffffff;
         if (this.#state !== 'result') throw new CircuitFault('NPX_PROTOCOL', 'the 387 has no result to read');
         return littleEndian(this.#bytes, this.#moved);
     }
 
     /** A read cycle has ended. */
     read(port) {
-        if (port === NPX_OPCODE_PORT) return;
+        if (port === NPX_OPCODE_PORT || this.#state !== 'result') return;
         this.#moved += 4;
         if (this.#moved < this.#bytes.length) return;
         this.#state = 'idle';

@@ -1211,6 +1211,7 @@ export class I80386DXBootCPU {
     #serialTeletype;
     #floppyBIOS;
     #atPIC;
+    #npxPort;
     #holdEnabled;
     #hasNMI;
     #nmiLevel = 0;
@@ -1309,12 +1310,13 @@ export class I80386DXBootCPU {
     #nativePending = false;
     #nativePhases = 0;
 
-    constructor({enabled = false, interrupts = false, nmi = false, hold = false, serialTeletype = false, floppyBIOS = false, atPIC = false, pipelining = false, haltCycle = false, npx = false, nativeBusModule} = {}) {
+    constructor({enabled = false, interrupts = false, nmi = false, hold = false, serialTeletype = false, floppyBIOS = false, atPIC = false, pipelining = false, haltCycle = false, npx = false, npxPort = false, nativeBusModule} = {}) {
         this.#haltCycle = haltCycle;
         this.#interrupts = interrupts;
         this.#serialTeletype = serialTeletype;
         this.#floppyBIOS = floppyBIOS;
         this.#atPIC = atPIC;
+        this.#npxPort = npxPort;
         this.#hasNMI = nmi;
         this.#holdEnabled = hold;
         this.#bus = nativeBusModule === undefined ? new I80386DXBus({
@@ -1450,6 +1452,11 @@ export class I80386DXBootCPU {
         return this.#nmiPending || this.#frame?.nmi === true || (this.#general.busy && this.#general.operation.nmi === true);
     }
 
+    /** Whether NMI was last sampled low, with no edge waiting. */
+    get nmiQuiet() {
+        return !this.#hasNMI || (this.#nmiLevel === 0 && !this.#nmiPending);
+    }
+
     get haltedWithoutWake() {
         // Only RESET ends a shutdown.
         return !this.#haltOwed && (this.#status === 'shutdown' || this.#status === 'halted' && !this.nmiPending &&
@@ -1488,7 +1495,10 @@ export class I80386DXBootCPU {
                 this.#nmiLevel = level;
             }
             if (!reset && this.#bus.canSubmit && (this.#bus.locked || !(this.#holdEnabled && read('hold') === 1))) {
-                if (this.#npx && this.#general.busy && this.#general.sampling && this.#general.sample(read)) this.#retireGeneral();
+                if (this.#npx && this.#general.busy && this.#general.sampling) {
+                    if (this.#general.sample(read)) this.#retireGeneral();
+                    else if (this.#general.waiting && this.#interruptAccepted(read)) this.#general.abandon();
+                }
                 if (this.#atInstructionBoundary()) this.#acceptInterrupt(read);
                 const request = this.#nextRequest();
                 if (request) {
@@ -1870,6 +1880,15 @@ export class I80386DXBootCPU {
             !this.#haltOwed && !this.#frame && !this.#general.busy && !this.#byteCount && !this.#memory && !this.#pendingOutput && !this.#pendingInput;
     }
 
+    /** Whether a wait for BUSY# ends in an interrupt. The wait is past the shadow of STI. */
+    #interruptAccepted(read) {
+        const cpu = this.#cpu;
+        if (this.#nmiPending && !cpu._nmiActive && !cpu._nmiShadow) return true;
+        if (!this.#interrupts || !(cpu.eflags & 0x200) || read('intr') !== 1) return false;
+        cpu._interruptShadow = 0;
+        return true;
+    }
+
     #acceptInterrupt(read) {
         const cpu = this.#cpu;
         if (cpu.shutdown) return;
@@ -2168,7 +2187,9 @@ export class I80386DXBootCPU {
         const clockService = this.#floppyBIOS &&
             (vector === 0x1c || (vector === 0x1a && functionNumber <= (this.#atPIC ? 0x07 : 0x05)) ||
                 // The alarm and IRQ9 handlers of the ROM pass these on.
-                (this.#atPIC && (vector === 0x4a || vector === 0x0a)));
+                (this.#atPIC && (vector === 0x4a || vector === 0x0a)) ||
+                // The IRQ13 handler passes a numeric error on.
+                (this.#npxPort && vector === 0x02));
         return !this.#projectBIOS || vector === 0x11 || vector === 0x12 || vector === 0x13 || guestInterrupt || clockService ||
             (this.#serialTeletype && (video || keyboard || serial));
     }

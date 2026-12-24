@@ -10,9 +10,9 @@ const install = (address, label) => `
 
 /**
  * Set up both PICs of an AT: vectors 08h to 0Fh and 70h to 77h, with only the
- * floppy and the cascade unmasked. A far call reaches it once a stack exists.
+ * floppy, the cascade and the coprocessor's IRQ13 unmasked. A far call reaches it once a stack exists.
  */
-export function assembleWiredPICSetup({rtc = false} = {}) {
+export function assembleWiredPICSetup({rtc = false, npx = false} = {}) {
     return assembleRaw(`
         push ax
         push ds
@@ -32,7 +32,7 @@ export function assembleWiredPICSetup({rtc = false} = {}) {
         out 0a1h,al
         mov al,0bbh
         out 21h,al
-        mov al,0ffh
+        mov al,${npx ? '0dfh' : '0ffh'}
         out 0a1h,al
 
         xor ax,ax
@@ -41,7 +41,8 @@ export function assembleWiredPICSetup({rtc = false} = {}) {
         ${install(0x4a * 4, 'no_alarm')}
         ${install(VECTOR(8), rtc ? 'clock_irq' : 'end_secondary')}
         ${install(VECTOR(9), 'redirect_irq9')}
-        ${[10, 11, 12, 13, 14, 15].map(irq => install(VECTOR(irq), 'end_secondary')).join('')}
+        ${[10, 11, 12, 13, 14, 15].map(irq => install(VECTOR(irq), npx && irq === 13 ? 'numeric_error' : 'end_secondary')).join('')}
+        ${npx ? install(2 * 4, 'no_alarm') : ''}
         pop ds
         pop ax
         retf
@@ -63,6 +64,17 @@ export function assembleWiredPICSetup({rtc = false} = {}) {
         pop ax
         jmp end_secondary
 
+${npx ? `    numeric_error:                  ; Programs handle a numeric error in INT 02h.
+        push ax
+        xor al,al
+        out 0f0h,al
+        mov al,20h
+        out 0a0h,al
+        out 20h,al
+        pop ax
+        int 2
+        iret
+` : ''}
     redirect_irq9:                  ; A card on the old IRQ2 line expects INT 0Ah.
         push ax
         mov al,20h

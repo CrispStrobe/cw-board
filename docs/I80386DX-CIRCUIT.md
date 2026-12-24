@@ -50,7 +50,8 @@ INTA# turns on CPU interrupts. A speaker turns on timer counter 2 and
 [halt cycle](I80386DX-BOOT-CPU.md#halt-and-shutdown-cycles). A part with the role `rtc` adds the
 [real-time clock](I80386DX-BOOT-CPU.md#real-time-clock), and one with the role
 `pic_secondary` the [second PIC](I80386DX-BOOT-CPU.md#second-pic). A part with a PEREQ
-terminal is the [387](I80386DX-BOOT-CPU.md#numeric-coprocessor). An address latch turns on
+terminal is the [387](I80386DX-BOOT-CPU.md#numeric-coprocessor), and one with an
+IRQ13 terminal the logic for its errors. An address latch turns on
 [pipelining](I80386DX-BUS.md#address-pipelining).
 
 A drawing which cannot be this board is refused before it runs, with the code
