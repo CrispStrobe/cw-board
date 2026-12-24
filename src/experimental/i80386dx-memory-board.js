@@ -1926,7 +1926,7 @@ export function createI80386DXMemoryBoard({
 
     /**
      * Each single-mode floppy byte takes the same phases: yield, HOLD, one
-     * SRAM write and the release of the bus. A running CPU completes one
+     * SRAM cycle and the release of the bus. A running CPU completes one
      * memory cycle before it grants the bus, which takes two more phases.
      * Start at the first clock boundary after the previous byte released it
      * and move whole bytes to that same point. The byte ending a sector or
@@ -1943,7 +1943,8 @@ export function createI80386DXMemoryBoard({
         const quiet = Math.min(budget, phasesBeforeTimerEdge());
         if (available <= 0 || quiet < FLOPPY_BYTE_PHASES) return 0;
         directMemory.begin();
-        let transfer, elapsed = 0, failure = null;
+        const {toMemory} = diskette;
+        let transfer, readValue = 0, elapsed = 0, failure = null;
         for (let count = 0; count < available; count++) {
             let period = FLOPPY_BYTE_PHASES;
             if (!cpu.haltedAt(interruptLevel)) {
@@ -1957,11 +1958,12 @@ export function createI80386DXMemoryBoard({
                 }
             } else if (elapsed + period > quiet) break;
             transfer = isaDMA.nextTransfer();
-            directMemory.write(transfer.address, 1, isaDMA.writeUnit);
-            isaDMA.acknowledge(transfer, {terminalCount: false});
+            if (toMemory) directMemory.write(transfer.address, 1, isaDMA.writeUnit);
+            else readValue = directMemory.read(transfer.address, 1);
+            isaDMA.acknowledge(transfer, {readValue, terminalCount: false});
             elapsed += period;
         }
-        if (transfer) dmaResult = {...transfer, channel: 2, completed: 1, readValue: 0, status: 'complete'};
+        if (transfer) dmaResult = {...transfer, channel: 2, completed: 1, readValue, status: 'complete'};
         if (failure) {
             // The next byte has asked for the bus by the end of this cycle.
             fault = {code: failure.code ?? 'ERROR', message: failure.message};

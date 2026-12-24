@@ -645,6 +645,57 @@ test('floppy bytes move whole beside a halted CPU at every batch length', () => 
     }
 });
 
+// Copy three sectors to the end of track 0, then format track 1.
+const floppyWriter = () => {
+    const options = {...floppyReader(), floppyWritable: true,
+        floppyGeometry: {cylinders: 2, heads: 1, sectors: 18, bytesPerSector: 512}};
+    const floppyImage = new Uint8Array(2 * 18 * 512);
+    floppyImage.set(options.floppyImage);
+    floppyImage.set(assembleRaw(`
+        mov ax,0
+        mov ds,ax
+        mov es,ax
+        mov bx,09001h
+        mov ax,0204h
+        mov cx,2
+        mov dx,0
+        int 13h
+        mov ax,0303h
+        mov cx,10
+        int 13h
+        jc done
+        mov bx,09601h
+        mov ax,0512h
+        mov cx,0100h
+        int 13h
+    done:
+        mov al,ah
+        out 80h,al
+        cli
+        hlt
+    `, 0x7c00));
+    // One cylinder, head, sector and size record for each sector of the track.
+    for (let sector = 1; sector <= 18; sector++) floppyImage.set([1, 0, sector, 2], 4 * 512 + (sector - 1) * 4);
+    return {...options, floppyImage};
+};
+
+test('floppy writes and formatting move whole bytes out of SRAM at every batch length', () => {
+    const options = floppyWriter();
+    const expected = options.floppyImage.slice();
+    expected.copyWithin(9 * 512, 512, 4 * 512);
+    expected.fill(0xf6, 18 * 512);
+    for (const [stepped, budgets] of [['reference', [1000]], ['compiled', [4096]], ['compiled', [11, 16, 17, 64, 97, 250]]]) {
+        const {state, offered, checkpoints, batched, reference} = compare(options, {limit: 120000, stepped, budgets});
+        assert.equal(state.cpu.status, 'halted');
+        assert.equal(state.postByte, 0);
+        assert.equal(state.isa8237.transferred, 8 * 512 + 18 * 4);
+        assert.deepEqual(batched.exportFloppyImage(), expected);
+        assert.deepEqual(reference.exportFloppyImage(), expected);
+        assert.ok(offered > 3000, `${offered} bytes`);
+        if (stepped === 'compiled') assert.ok(checkpoints > 0);
+    }
+});
+
 test('serial input, EOP# and edited wiring interrupt whole floppy bytes', () => {
     const during = (first, act) => {
         const seen = new Map();
@@ -947,6 +998,30 @@ test('floppy bytes share the bus with running code at every batch length', () =>
         assert.equal(state.isa8237.transferred, 512);
         assert.deepEqual(sram(batched, 0x600, 512), base.floppyImage.slice(0, 512));
     }
+    // The same code beside a sector going the other way, from the buffer it changes.
+    const writing = code => source(code).replace(out(0x0b, 0x46), out(0x0b, 0x4a)).replace('mov al,70\n', 'mov al,69\n');
+    const fill = 'mov ax,0\nmov ds,ax\nmov bx,0600h\nfill:\nmov [bx],bx\nadd bx,2\ncmp bx,0800h\njne fill\n';
+    const filled = Uint8Array.from({length: 512}, (_, i) => i & 1 ? 6 + (i >>> 8) : i);
+    const written = {...base, floppyWritable: true, rom: program(fill + writing(busy.replace('[0905h]', '[0705h]')))};
+    for (const [stepped, budgets] of [['reference', [1000]], ['compiled', [4096]], ['compiled', [8, 9, 10, 11, 14, 21, 97]]]) {
+        const {state, batched, reference, offered} = compare(written, {limit: 30000, stepped, budgets});
+        assert.equal(state.fault, null);
+        assert.equal(state.cpu.status, 'halted');
+        assert.equal(state.isa8237.transferred, 512);
+        assert.ok(offered > 0);
+        const sector = batched.exportFloppyImage();
+        assert.deepEqual(sector, reference.exportFloppyImage());
+        assert.deepEqual(sector.slice(0, 0x100), filled.slice(0, 0x100));
+        assert.notDeepEqual(sector, filled);
+    }
+    // Trade two data pins of the diskette adapter. They carry every fourth byte.
+    const swapped = compare({...written, rom: program(fill + writing('cli\nhlt')),
+        editWires: wires => wires.map(link => link.from === 'fdc_dma' && /^d[01]$/.test(link.fromTerminal) ?
+            {...link, fromTerminal: link.fromTerminal === 'd0' ? 'd1' : 'd0'} : link)}, {limit: 30000, budgets: [1000]});
+    assert.equal(swapped.offered, 0);
+    assert.equal(swapped.state.isa8237.transferred, 512);
+    assert.deepEqual(swapped.batched.exportFloppyImage(), filled.map((byte, i) =>
+        i & 3 ? byte : (byte & 0xfc) | ((byte & 1) << 1) | ((byte >> 1) & 1)));
     const outside = 'mov ax,0a000h\nmov ds,ax\n';
     let shared = 0;
     for (const fault of ['db 0fh,0ffh', `${outside}mov [0],ax`, `${outside}mov al,[0]`, 'mov ax,[0ffffh]']) for (let lead = 0; lead < 6; lead++) {
