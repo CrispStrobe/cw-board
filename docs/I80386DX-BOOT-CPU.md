@@ -2420,6 +2420,19 @@ bytes beside a halted CPU:
 in every run.
 [Floppy byte receipt](receipts/2026-12-23-wired-floppy-bytes.json)
 
+Bytes written to the diskette, by `COPY` or a format, now take the same path
+in the other direction. They were settled phase by phase before. One session
+copied files on a writable shell-only floppy:
+
+| Command at the prompt | Phases | `9715b5b5` | `0a143511` | Saving |
+| --- | ---: | ---: | ---: | ---: |
+| `COPY KERNEL.SYS K2.SYS` (46,485 bytes) | 6,621,184 | 4.14 s | 1.15 s | 72.4% |
+| `COPY SETUP.BAT S2.BAT` (39,560 bytes) | 10,316,800 | 2.79 s | 0.50 s | 82.1% |
+
+These are medians of five alternating rounds on a loaded shared host. Phases,
+board state, serial output and the resulting diskette matched in every run.
+[Floppy write receipt](receipts/2026-12-24-wired-floppy-writes.json)
+
 ### Batches across serial samples
 
 `runWhileSerialQuiet(budget, samplePhases)` returns at the first multiple of

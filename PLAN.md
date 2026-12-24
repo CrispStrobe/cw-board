@@ -87,6 +87,11 @@ took a paged ring 3 loop with locked cycles from about 69,000 to 386,000
 instructions a second and ordinary 32-bit loops to more than a million. See the
 [protected mode receipt](docs/receipts/2026-12-23-wired-protected-mode.json).
 
+Bytes written to the diskette now move whole as well (`0a143511`). Copying a
+46 KB file on a FreeDOS floppy fell from a median 4.14 s to 1.15 s of host CPU,
+with the same phases and diskette. See the
+[floppy write receipt](docs/receipts/2026-12-24-wired-floppy-writes.json).
+
 **Next.** Most of the time in protected code is now the shared core's own
 execution, so planned 32-bit forms would have to replace that. Code which uses
 address pipelining or NMI still runs on the nets, at about 4,000 instructions a
