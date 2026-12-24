@@ -33,6 +33,7 @@ import {
     assembleWiredVideo, assembleWiredVideoData, WIRED_TEXT_BASE, WIRED_TEXT_PAGE_BYTES, WIRED_VIDEO_ENTRY
 } from './i80386dx-video-rom.js';
 import {I80386DXPGA, I80386DX_PGA132, I80386DX_PGA_IDLE_INPUTS, i80386DXPackagePin} from './i80386dx-pga.js';
+import {assembleWiredPICSetup, WIRED_PIC_SETUP_ENTRY} from './i80386dx-pic-rom.js';
 import {RTC_BASE, Wired386DXRTC} from './i80386dx-rtc.js';
 import {joinNets, recoverMemoryMap} from './i80386dx-wiring.js';
 import {createMaskedBusMemorySettlement, DigitalBusMemoryAdapter, settleBusMemories} from './latched-memory-components.js';
@@ -62,6 +63,10 @@ const COM1_9600_8N1 = [
 ];
 const PIC_BASE = 0x20;
 const PIC_IRQ = bitPins('ir', 8);
+const SECONDARY_PIC_BASE = 0xa0;
+// The secondary PIC answers to the cascade address of the input it drives.
+const SECONDARY_PIC_LEVEL = 2;
+const CASCADE_ADDRESS = bitPins('cas', 3);
 const PIT_BASE = 0x40;
 const PORT_B_BASE = 0x60;
 const PIT_CLOCK_HALF_PERIOD = 4;
@@ -178,7 +183,7 @@ export function createI80386DXFloppyDemoImage() {
 
 function floppyTransferProgram({
     count, destination, cascade, pic, interrupts = false, initialize = true, sector = 1, resultsAt = 0x510,
-    write = false, irqAddress = 0x200
+    write = false, irqAddress = 0x200, atPIC = false
 }) {
     const resetReplies = Array.from({length: 4}, () => [0xb0, 0x08, 0xee, 0xec, 0xec]).flat();
     const dataCommand = [write ? 0x45 : 0x46, 0x00, 0x00, 0x00, sector, 0x02, sector, 0x1b, 0xff];
@@ -204,7 +209,9 @@ function floppyTransferProgram({
         ...(initialize ? [
             0xba, 0xf2, 0x03, 0xb0, 0x1c, 0xee,              // DOR: motor A, DMA and reset release
             0xba, 0xf5, 0x03, ...resetReplies,                // Drain four reset results
-            ...(pic ? [
+            ...(atPIC ? [
+                0x9a, WIRED_PIC_SETUP_ENTRY & 0xff, WIRED_PIC_SETUP_ENTRY >>> 8, 0x00, 0xf0
+            ] : pic ? [
                 0xb0, 0x13, 0xe6, 0x20, 0xb0, 0x08, 0xe6, 0x21,
                 0xb0, 0x01, 0xe6, 0x21, 0xb0, 0xbf, 0xe6, 0x21
             ] : []),
@@ -269,7 +276,7 @@ function biosDataWordInterrupt(address) {
     ];
 }
 
-export function createI80386DXFloppyBootROM({cascade = true, int13 = false, floppyGeometry, serialTeletype = false, sramBytes = 0x10000, pit = false, rtc = false} = {}) {
+export function createI80386DXFloppyBootROM({cascade = true, int13 = false, floppyGeometry, serialTeletype = false, sramBytes = 0x10000, pit = false, rtc = false, atPIC = false} = {}) {
     if (!I80386DX_SRAM_BYTES.includes(sramBytes)) throw new RangeError('SRAM must be 64, 128, 256 or 640 KiB');
     const rom = createI80386DXBootROM();
     const diskette = int13 ? wiredDisketteParameters(floppyGeometry) : null;
@@ -329,16 +336,16 @@ export function createI80386DXFloppyBootROM({cascade = true, int13 = false, flop
             0xb0, 0x36, 0xe6, 0x43,                          // PIT channel 0, mode 3, low/high bytes
             0xb0, 0x00, 0xe6, 0x40, 0xe6, 0x40              // Divisor 65,536
         ] : []),
-        ...floppyTransferProgram({count: 512, destination: 0x7c00, cascade, pic: true, interrupts: true}),
+        ...floppyTransferProgram({count: 512, destination: 0x7c00, cascade, pic: true, interrupts: true, atPIC}),
         // Keep IRQ0 masked while the bootstrap waits on the floppy IRQ.
-        ...(int13 && pit ? [0xb0, 0xbe, 0xe6, 0x21] : []),
+        ...(int13 && pit ? [0xb0, atPIC ? 0xba : 0xbe, 0xe6, 0x21] : []),
         ...floppyBootHandoff(0x7c00)
     ], bootstrap);
     if (int13) {
         rom.set(assembleWiredFloppyIRQ(0x200), 0x200);
         rom.set(biosDataWordInterrupt(BIOS_CONVENTIONAL_MEMORY_KIB), WIRED_MEMORY_SIZE_ENTRY);
         rom.set(biosDataWordInterrupt(BIOS_EQUIPMENT_WORD), WIRED_EQUIPMENT_ENTRY);
-        rom.set(assembleWiredClock({rtc}), clockEntry);
+        rom.set(assembleWiredClock({rtc, alarm: atPIC}), clockEntry);
         rom[WIRED_TIMER_HOOK_ENTRY] = 0xcf; // Default INT 1Ch handler returns immediately.
         if (pit) rom.set(assembleWiredTimerIRQ(), WIRED_TIMER_IRQ_ENTRY);
         const diskBIOS = assembleWiredInt13(diskette, sramBytes);
@@ -349,6 +356,7 @@ export function createI80386DXFloppyBootROM({cascade = true, int13 = false, flop
     } else {
         rom.set([0xb0, 0x20, 0xe6, 0x20, 0xcf], 0x200); // IRQ6 handler: PIC EOI and IRET
     }
+    if (atPIC) rom.set(assembleWiredPICSetup({rtc}), WIRED_PIC_SETUP_ENTRY);
     if (serialTeletype) {
         rom.set(assembleWiredVideo(COM1_BASE), WIRED_VIDEO_ENTRY);
         rom.set(assembleWiredKeyboard(), WIRED_KEYBOARD_ENTRY);
@@ -557,13 +565,23 @@ function picInitialized(controller) {
     return controller.initPhase === 0 && (controller.icw4 & ~2) === 1;
 }
 
-function validatePICAccess(controller, register, write, value) {
+/** `cascade` is ICW3 of a PIC on the two-PIC board: the primary's slave inputs or the secondary's address. */
+function validatePICAccess(controller, register, write, value, {cascade = null, secondary = false} = {}) {
     if (write && register === 0 && (value & 0x10)) {
-        if (value !== 0x13) throw new CircuitFault('UNSUPPORTED_PIC_MODE', 'ICW1 must select single edge-triggered PIC with ICW4');
+        if (value !== (cascade === null ? 0x13 : 0x11)) {
+            throw new CircuitFault('UNSUPPORTED_PIC_MODE',
+                `ICW1 must select ${cascade === null ? 'single' : 'cascaded'} edge-triggered PIC with ICW4`);
+        }
         return;
     }
     if (write && register === 1 && controller.initPhase === 1) return;
+    if (write && register === 1 && controller.initPhase === 2) {
+        if (value !== cascade) throw new CircuitFault('UNSUPPORTED_PIC_MODE', 'ICW3 must match the cascade on IR2');
+        return;
+    }
     if (write && register === 1 && controller.initPhase === 3) {
+        // The datasheet reserves automatic EOI for the primary.
+        if (secondary && (value & 2)) throw new CircuitFault('UNSUPPORTED_PIC_MODE', 'the secondary PIC has no automatic EOI');
         if ((value & ~2) !== 1) throw new CircuitFault('UNSUPPORTED_PIC_MODE', 'ICW4 must select 8086 mode without buffering or full nesting');
         return;
     }
@@ -591,6 +609,7 @@ export function createI80386DXMemoryBoard({
     rtcSeconds,
     pic = false,
     interrupts = false,
+    atPIC = false,
     nmi = false,
     atDMA = false,
     floppy = false,
@@ -614,6 +633,8 @@ export function createI80386DXMemoryBoard({
     const compiled = netBackend === 'compiled';
     if (typeof interrupts !== 'boolean') throw new TypeError('interrupts');
     if (interrupts && !pic) throw new RangeError('interrupts requires the wired PIC');
+    if (typeof atPIC !== 'boolean') throw new TypeError('atPIC');
+    if (atPIC && !interrupts) throw new RangeError('atPIC requires CPU interrupts');
     if (typeof nmi !== 'boolean') throw new TypeError('nmi');
     if (typeof hold !== 'boolean' || typeof dma !== 'boolean') throw new TypeError('hold and dma must be boolean');
     if (typeof pipelining !== 'boolean') throw new TypeError('pipelining');
@@ -640,10 +661,10 @@ export function createI80386DXMemoryBoard({
     const diskette = floppy ? new Wired386DXFloppy(floppyImage, floppyGeometry, floppyWritable) : null;
     if (rom === undefined) {
         rom = floppyBIOS
-            ? createI80386DXFloppyBootROM({cascade: atDMA, int13: true, floppyGeometry: diskette.geometry, serialTeletype, sramBytes, pit, rtc})
+            ? createI80386DXFloppyBootROM({cascade: atDMA, int13: true, floppyGeometry: diskette.geometry, serialTeletype, sramBytes, pit, rtc, atPIC})
             : createI80386DXBootROM();
     }
-    const cpuOptions = {enabled, interrupts, nmi, hold, serialTeletype, floppyBIOS, pipelining, haltCycle, nativeBusModule};
+    const cpuOptions = {enabled, interrupts, nmi, hold, serialTeletype, floppyBIOS, atPIC, pipelining, haltCycle, nativeBusModule};
     const cpu = pga ? new I80386DXPGA(cpuOptions) : new I80386DXBootCPU(cpuOptions);
     if (!(rom instanceof Uint8Array) || rom.length !== ROM_SIZE) throw new RangeError('ROM must be a 64 KiB Uint8Array');
     if (typeof com1 !== 'boolean') throw new TypeError('com1');
@@ -685,12 +706,15 @@ export function createI80386DXMemoryBoard({
     const tone = speaker ? timer.counters[2] : null;
     const portB = speaker ? new Wired386DXPortB() : null;
     const dateClock = !rtc ? null : new Wired386DXRTC({
-        seconds: rtcSeconds, nmi, memoryKiB: sramBytes >>> 10,
+        seconds: rtcSeconds, nmi, interrupts: atPIC, memoryKiB: sramBytes >>> 10,
         disketteType: floppyBIOS ? wiredDisketteParameters(diskette.geometry).type : 0,
         equipment: diskette ? 0x01 : 0
     });
     let picOutputDirty = true;
     const controller = pic ? new Wired8259({onInterrupt: () => { picOutputDirty = true; }}) : null;
+    let secondaryOutputDirty = true;
+    const secondary = atPIC ? new Wired8259({onInterrupt: () => { secondaryOutputDirty = true; }}) : null;
+    const clockIRQ = Boolean(dateClock && secondary);
     const byteDevices = [];
     if (uart) byteDevices.push({id: 'com1', base: COM1_BASE, size: 8, core: uart, peek: register => uart.peek(register)});
     if (timer) byteDevices.push({id: 'pit', base: PIT_BASE, size: 4, core: timer,
@@ -704,7 +728,11 @@ export function createI80386DXMemoryBoard({
             dateClock.validate(...args);
         }});
     if (controller) byteDevices.push({id: 'pic', base: PIC_BASE, size: 2, core: controller, preview: new Wired8259(),
-        validate: (register, write, value) => validatePICAccess(controller, register, write, value)});
+        validate: (register, write, value) => validatePICAccess(controller, register, write, value,
+            secondary ? {cascade: 1 << SECONDARY_PIC_LEVEL} : {})});
+    if (secondary) byteDevices.push({id: 'pic_secondary', base: SECONDARY_PIC_BASE, size: 2, core: secondary, preview: new Wired8259(),
+        validate: (register, write, value) => validatePICAccess(secondary, register, write, value,
+            {cascade: SECONDARY_PIC_LEVEL, secondary: true})});
     if (diskette) byteDevices.push({id: 'fdc', base: FDC_PORT_BASE, size: 8, core: diskette,
         peek: register => diskette.peek(register), validate: (...args) => diskette.validate(...args),
         matches: register => register === 2 || register === 4 || register === 5 || register === 7});
@@ -735,7 +763,7 @@ export function createI80386DXMemoryBoard({
         wordInputs.push(request);
         wordOutputs.push(ack, tc);
     }
-    let previousIRQ = 0, picLevel = 0;
+    let previousIRQ = 0, picLevel = 0, previousSecondaryIRQ = 0;
     const packageInputs = pga ? {...I80386DX_PGA_IDLE_INPUTS, clk2: 1} : {};
     if (interrupts) delete packageInputs.intr;
     if (nmi) delete packageInputs.nmi;
@@ -807,8 +835,10 @@ export function createI80386DXMemoryBoard({
     const uartIRQ = Boolean(uart && controller);
     const floppyIRQ = Boolean(diskette && controller);
     const secondaryOutputs = ['hold_out', 'dack4_n', 'word_grant', ...wordOutputs];
-    const devicePins = {dma_secondary: ['dreq4', 'hlda', 'eop_n', ...wordInputs, ...secondaryOutputs], isa_dma: ['dreq2', 'dack2_n', 'tc', 'eop_n'], com1: uartIRQ ? ['irq'] : [], fdc: floppyIRQ ? ['irq6'] : [], pit: ['clk0', 'gate0', 'reset', 'out0', ...(speaker ? ['clk2', 'gate2', 'out2'] : [])], port_b: ['gate2', 'speaker_data', 'out2'], pic: ['reset', ...PIC_IRQ, 'int', ...(interrupts ? ['inta_n'] : [])]};
-    const deviceOutputs = {dma_secondary: secondaryOutputs, isa_dma: ['dack2_n', 'tc'], com1: devicePins.com1, fdc: devicePins.fdc, pit: speaker ? ['out0', 'out2'] : ['out0'], port_b: ['gate2', 'speaker_data'], pic: ['int']};
+    const devicePins = {dma_secondary: ['dreq4', 'hlda', 'eop_n', ...wordInputs, ...secondaryOutputs], isa_dma: ['dreq2', 'dack2_n', 'tc', 'eop_n'], com1: uartIRQ ? ['irq'] : [], fdc: floppyIRQ ? ['irq6'] : [], pit: ['clk0', 'gate0', 'reset', 'out0', ...(speaker ? ['clk2', 'gate2', 'out2'] : [])], port_b: ['gate2', 'speaker_data', 'out2'], pic: ['reset', ...PIC_IRQ, 'int', ...(interrupts ? ['inta_n'] : []), ...(secondary ? CASCADE_ADDRESS : [])],
+        rtc: clockIRQ ? ['irq'] : [], pic_secondary: ['reset', ...PIC_IRQ, 'int', 'inta_n', ...CASCADE_ADDRESS]};
+    const deviceOutputs = {dma_secondary: secondaryOutputs, isa_dma: ['dack2_n', 'tc'], com1: devicePins.com1, fdc: devicePins.fdc, pit: speaker ? ['out0', 'out2'] : ['out0'], port_b: ['gate2', 'speaker_data'], pic: ['int', ...(secondary ? CASCADE_ADDRESS : [])],
+        rtc: devicePins.rtc, pic_secondary: ['int']};
     for (const {id} of byteDevices) {
         parts.push({id, pins: [...BYTE_IO_PINS, ...(devicePins[id] ?? [])],
             outputs: [...DATA, ...(deviceOutputs[id] ?? [])]});
@@ -833,7 +863,14 @@ export function createI80386DXMemoryBoard({
             if (pin === 'ir0' && timer) wires.push(wire('pit', 'out0', 'pic', pin));
             else if (pin === 'ir6' && floppyIRQ) wires.push(wire('fdc', 'irq6', 'pic', pin));
             else if (pin === 'ir4' && uartIRQ) wires.push(wire('com1', 'irq', 'pic', pin));
+            else if (pin === `ir${SECONDARY_PIC_LEVEL}` && secondary) wires.push(wire('pic_secondary', 'int', 'pic', pin));
             else wires.push(wire('inputs', 'gnd', 'pic', pin));
+        }
+        if (secondary) {
+            wires.push(wire('inputs', 'reset', 'pic_secondary'), wire('control', 'inta_n', 'pic_secondary'),
+                ...CASCADE_ADDRESS.map(pin => wire('pic', pin, 'pic_secondary')),
+                ...PIC_IRQ.map(pin => pin === 'ir0' && clockIRQ ? wire('rtc', 'irq', 'pic_secondary', pin) :
+                    wire('inputs', 'gnd', 'pic_secondary', pin)));
         }
     }
     const textChipOffset = (WIRED_TEXT_BASE & 0xffff) / ENABLE.length;
@@ -1125,6 +1162,14 @@ export function createI80386DXMemoryBoard({
     const driveToneGate = speaker ? bindOutput('port_b', 'gate2') : null;
     const driveSpeakerData = speaker ? bindOutput('port_b', 'speaker_data') : null;
     const drivePICInterrupt = controller ? bindOutput('pic', 'int') : null;
+    const driveSecondaryInterrupt = secondary ? bindOutput('pic_secondary', 'int') : null;
+    const cascadeAddressPins = compiled && secondary ? bindBusOutput(circuit.bind('pic'), CASCADE_ADDRESS) : null;
+    const driveCascadeAddress = cascadeAddressPins ?? (level => {
+        circuit.drive('pic', bitDrives(CASCADE_ADDRESS, level));
+        return true;
+    });
+    const readSecondaryReset = secondary ? bindInput('pic_secondary', 'reset') : null;
+    const driveClockIRQ = clockIRQ ? bindOutput('rtc', 'irq') : null;
     const driveDMAHold = dma ? bindOutput('dma', 'hold_out') : null;
     const driveExternalHold = hold && !dma ? bindOutput('hold_switch', 'out') : null;
     const driveNMI = nmi ? bindOutput('nmi_switch', 'out') : null;
@@ -1139,7 +1184,10 @@ export function createI80386DXMemoryBoard({
     const driveFloppyIRQ = floppyIRQ ? bindOutput('fdc', 'irq6') : null;
     const driveUARTIRQ = uartIRQ ? bindOutput('com1', 'irq') : null;
     const picInputsChanged = compiled && controller ? circuit.bind('pic').watch(PIC_IRQ) : () => true;
-    let sampleAfterPICReset = true;
+    const secondaryInputsChanged = compiled && secondary ? circuit.bind('pic_secondary').watch(PIC_IRQ) : () => true;
+    let sampleAfterPICReset = true, sampleAfterSecondaryReset = true;
+    // The secondary PIC which holds the vector for the second INTA beat, if any.
+    let cascadeAddress = 0, secondaryVector = false;
     let dmaJob = null, dmaResult = null, busHeld = false, isaBusYield = 0, isaTransferGranted = false;
     let burstChannel = null;
     // Release every device data bus once, then only drivers used in the previous phase.
@@ -1182,6 +1230,7 @@ export function createI80386DXMemoryBoard({
         let changed = false;
         if (floppyIRQ) changed = driveFloppyIRQ(Number(diskette.irq));
         if (uartIRQ) changed = driveUARTInterrupt() || changed;
+        if (clockIRQ) changed = driveClockIRQ(dateClock.interruptLevel) || changed;
         if (portB) {
             changed = driveToneGate(portB.latch & 1) || changed;
             changed = driveSpeakerData((portB.latch >> 1) & 1) || changed;
@@ -1245,6 +1294,11 @@ export function createI80386DXMemoryBoard({
     }
 
     function samplePIC() {
+        if (secondary) sampleSecondaryPIC();
+        samplePrimaryPIC();
+    }
+
+    function samplePrimaryPIC() {
         const changed = picInputsChanged();
         // Reset clears the saved pin levels, even if a physical input stays high.
         if (!changed && !sampleAfterPICReset) return;
@@ -1257,6 +1311,58 @@ export function createI80386DXMemoryBoard({
             }
         }
         previousIRQ = irq;
+    }
+
+    function sampleSecondaryPIC() {
+        if (secondaryInputsChanged() || sampleAfterSecondaryReset) {
+            sampleAfterSecondaryReset = false;
+            const irq = readBits(PIC_IRQ, pin => circuit.require('pic_secondary', pin));
+            const rising = irq & ~previousSecondaryIRQ;
+            if (picInitialized(secondary) && rising) {
+                for (const index of PIC_IRQ.keys()) {
+                    if (rising & (1 << index)) secondary.setIRQ(index, 1);
+                }
+            }
+            previousSecondaryIRQ = irq;
+        }
+        if (secondaryOutputDirty) publishSecondaryInterrupt();
+    }
+
+    function publishSecondaryInterrupt() {
+        secondaryOutputDirty = false;
+        if (driveSecondaryInterrupt(Number(secondary.intActive))) circuit.settle();
+    }
+
+    /** An acknowledged PIC drops INT, so a further request makes a new edge. */
+    function dropSecondaryInterrupt() {
+        if (driveSecondaryInterrupt(0)) circuit.settle();
+        samplePrimaryPIC();
+        secondaryOutputDirty = true;
+    }
+
+    const secondarySelected = () => circuit.require('pic_secondary', 'inta_n') === 0 &&
+        readBits(CASCADE_ADDRESS, pin => circuit.require('pic_secondary', pin)) === SECONDARY_PIC_LEVEL;
+
+    /** The end of the first INTA beat, where the primary puts out the cascade address. */
+    function acknowledgeInterrupt() {
+        const cascaded = secondary !== null && controller._serviceable() === SECONDARY_PIC_LEVEL;
+        const vector = controller.acknowledge();
+        if (!cascaded) return vector;
+        cascadeAddress = SECONDARY_PIC_LEVEL;
+        if (driveCascadeAddress(cascadeAddress)) circuit.settle();
+        secondaryVector = secondarySelected() && picInitialized(secondary);
+        if (!secondaryVector) return vector;
+        const own = secondary.acknowledge();
+        dropSecondaryInterrupt();
+        return own;
+    }
+
+    function driveInterruptVector() {
+        // The primary leaves the bus to the PIC it has addressed.
+        if (cascadeAddress && !(secondaryVector && secondarySelected())) return;
+        const id = cascadeAddress ? 'pic_secondary' : 'pic';
+        if (deviceDataOutputs) driveDeviceWord(id, wiredVector, 0xffffff00);
+        else driveDeviceData(id, bitDrives(DATA.slice(0, 8), wiredVector));
     }
 
     function beginDMA(held, reset) {
@@ -1444,6 +1550,10 @@ export function createI80386DXMemoryBoard({
             if (diskette && reset) diskette.reset();
             if (portB && reset) portB.reset();
             if (dateClock && reset) dateClock.reset(phases);
+            if (clockIRQ && dateClock.wakeAt <= phases) {
+                dateClock.sync(phases);
+                peripheralOutputsDirty = true;
+            }
             if (dataDriversToRelease.size) {
                 for (const id of dataDriversToRelease) {
                     if (deviceDataOutputs) deviceDataOutputs.get(id)(0, 0xffffffff);
@@ -1531,13 +1641,22 @@ export function createI80386DXMemoryBoard({
             }
             if (controller) {
                 if (timer && driveTimerOutput(pitOutput)) circuit.settle();
+                if (secondary) {
+                    if (driveCascadeAddress(cascadeAddress)) circuit.settle();
+                    if (readSecondaryReset()) {
+                        secondary.reset();
+                        previousSecondaryIRQ = 0;
+                        sampleAfterSecondaryReset = true;
+                        publishSecondaryInterrupt();
+                    } else sampleSecondaryPIC();
+                }
                 if (readPICReset ? readPICReset() : timerReset) {
                     // Reset bypasses the PIC's normal INT change callback.
                     picOutputDirty ||= controller.intActive;
                     controller.reset();
                     previousIRQ = 0;
                     sampleAfterPICReset = true;
-                } else samplePIC();
+                } else samplePrimaryPIC();
                 if (interrupts && picOutputDirty) publishPICInterrupt();
             }
             if (cascade) {
@@ -1614,6 +1733,8 @@ export function createI80386DXMemoryBoard({
                 if (reset) {
                     intaBeat = null;
                     wiredVector = null;
+                    cascadeAddress = 0;
+                    secondaryVector = false;
                 } else if (!dmaActive && busPhase === 1) {
                     intaBeat = readINTAControls && readINTAControls() !== 0 ? null :
                         decodeI80386DXInterruptAcknowledge(readControl);
@@ -1621,8 +1742,7 @@ export function createI80386DXMemoryBoard({
                 if (driveINTA(Number(intaBeat === null))) circuit.settle();
                 if (intaBeat === 2 && circuit.require('pic', 'inta_n') === 0) {
                     if (wiredVector === null) throw new CircuitFault('INTA_ORDER', 'second INTA requires the first acknowledgement');
-                    if (deviceDataOutputs) driveDeviceWord('pic', wiredVector, 0xffffff00);
-                    else driveDeviceData('pic', bitDrives(DATA.slice(0, 8), wiredVector));
+                    driveInterruptVector();
                 }
             }
             if (pipelining && !dmaActive && intaBeat === null && busPhase >= (pipelinedCycle ? 1 : 3) &&
@@ -1688,8 +1808,12 @@ export function createI80386DXMemoryBoard({
                 if (completed.kind === 'interrupt-acknowledge' ? completed.beat !== intaBeat : intaBeat !== null) {
                     throw new CircuitFault('INTA_MISMATCH', 'controller and CPU disagree on the acknowledge cycle');
                 }
-                if (intaBeat === 1) wiredVector = controller.acknowledge();
-                if (intaBeat === 2) wiredVector = null;
+                if (intaBeat === 1) wiredVector = acknowledgeInterrupt();
+                if (intaBeat === 2) {
+                    wiredVector = null;
+                    cascadeAddress = 0;
+                    secondaryVector = false;
+                }
                 intaBeat = null;
                 busPhase = 0;
                 addressIssued = pipelining && !dmaActive && readAddressStrobe() === 0;
@@ -1705,12 +1829,14 @@ export function createI80386DXMemoryBoard({
                     if (core === isaDMA?.core || core === cascade?.port) resampleDMARequests = true;
                 } else if (peek) core.read(register);
                 else {
+                    const polled = core === secondary && core.pollPending;
                     core.setState(preview.getState());
                     // A previewed PIC poll can acknowledge an interrupt.
                     // Installing its state bypasses the INT change callback.
                     if (core === controller) picOutputDirty = true;
+                    if (polled) dropSecondaryInterrupt();
                 }
-                if (core === diskette || (portB && core === portB)) peripheralOutputsDirty = true;
+                if (core === diskette || (portB && core === portB) || (clockIRQ && core === dateClock)) peripheralOutputsDirty = true;
             }
             if (timer) {
                 // With a PIC, the timer's clock and gate effects were
@@ -1726,7 +1852,7 @@ export function createI80386DXMemoryBoard({
                     driveUARTInterrupt();
                     circuit.settle();
                     samplePIC();
-                } else if (timer && write && accessed === timer) samplePIC();
+                } else if ((timer && write && accessed === timer) || (secondary && secondaryOutputDirty)) samplePIC();
                 if (picOutputDirty) publishPICInterrupt();
                 picLevel = readPICProbe();
             }
@@ -1768,9 +1894,11 @@ export function createI80386DXMemoryBoard({
             ],
             address: ADDRESS.slice(0, 15).map(pin => `cpu.${cpuTerminal(pin).toLowerCase()}`),
             data: DATA.map(pin => `cpu.${cpuTerminal(pin).toLowerCase()}`),
-            requests: controller ? PIC_IRQ.map(pin => `pic.${pin}`) : [],
+            requests: [...(controller ? ['pic'] : []), ...(secondary ? ['pic_secondary'] : [])].flatMap(id =>
+                PIC_IRQ.map(pin => `${id}.${pin}`)),
             requestSources: ['inputs.gnd', 'inputs.vcc', ...(timer ? ['pit.out0'] : []),
-                ...(uartIRQ ? ['com1.irq'] : []), ...(floppyIRQ ? ['fdc.irq6'] : [])],
+                ...(uartIRQ ? ['com1.irq'] : []), ...(floppyIRQ ? ['fdc.irq6'] : []),
+                ...(secondary ? ['pic_secondary.int'] : []), ...(clockIRQ ? ['rtc.irq'] : [])],
             powerHigh: 'inputs.vcc', powerLow: 'inputs.gnd',
             outputEnable: 'decode.ram_oe_n', writeEnable: 'control.ram_we_n'
         }) : null;
@@ -1889,6 +2017,8 @@ export function createI80386DXMemoryBoard({
             },
             // Both acknowledge beats. Nothing else raises a request before the next batch.
             acknowledgeInterrupt: () => controller.acknowledge(),
+            // A vector from the secondary PIC moves the cascade lines and IR2.
+            get interruptCascaded() { return secondary !== null && controller._serviceable() === SECONDARY_PIC_LEVEL; },
             get interruptLevel() { return Number(controller.intActive); },
             // Polling COM1's line status changes nothing without an overrun.
             pollPort(address) {
@@ -2028,6 +2158,10 @@ export function createI80386DXMemoryBoard({
             if (picInputsChanged()) sampleAfterPICReset = true;
             if (sampleAfterPICReset || picOutputDirty) return false;
         }
+        if (secondary) {
+            if (secondaryInputsChanged()) sampleAfterSecondaryReset = true;
+            if (sampleAfterSecondaryReset || secondaryOutputDirty || cascadeAddress) return false;
+        }
         return directMemory.available;
     }
 
@@ -2041,8 +2175,9 @@ export function createI80386DXMemoryBoard({
     // Stop short of the tick that moves OUT0 or OUT2.
     const ticksToTimerEdge = () => speaker ? Math.min(timer.counters[0].ticksToEdge(), tone.ticksToEdge()) :
         timer.counters[0].ticksToEdge();
-    const phasesBeforeTimerEdge = () => timer ?
-        ticksToTimerEdge() * 2 * PIT_CLOCK_HALF_PERIOD - 1 - timerPhases : Infinity;
+    const phasesBeforeTimerEdge = () => Math.min(
+        timer ? ticksToTimerEdge() * 2 * PIT_CLOCK_HALF_PERIOD - 1 - timerPhases : Infinity,
+        clockIRQ ? dateClock.wakeAt - phases : Infinity);
 
     /**
      * Each single-mode floppy byte takes the same phases: yield, HOLD, one
@@ -2239,7 +2374,9 @@ export function createI80386DXMemoryBoard({
             ...(speaker ? {speaker: {gate: portB.latch & 1, data: (portB.latch >> 1) & 1, level: speakerLevel, edges: speakerEdges}} : {}),
             ...(dateClock ? {rtc: {seconds: dateClock.secondsAt(phases)}} : {}),
             ...(controller ? {pic: {int: picLevel, inputs: previousIRQ, irr: controller.irr,
-                isr: controller.isr, mask: controller.imr}} : {})
+                isr: controller.isr, mask: controller.imr}} : {}),
+            ...(secondary ? {picSecondary: {int: Number(secondary.intActive), inputs: previousSecondaryIRQ, irr: secondary.irr,
+                isr: secondary.isr, mask: secondary.imr}} : {})
         };
     }
 
@@ -2251,6 +2388,7 @@ export function createI80386DXMemoryBoard({
         ...(speaker ? {speaker} : {}),
         ...(haltCycle ? {haltCycle} : {}),
         ...(rtc ? {rtc} : {}),
+        ...(atPIC ? {atPIC} : {}),
         wires: editedWires
     });
     const checkpointFormat = 'bw-wired-386dx-v1';
@@ -2276,6 +2414,7 @@ export function createI80386DXMemoryBoard({
             ...(haltCycle ? {haltCycles} : {}),
             ...(speaker ? {speaker: {latch: portB.latch, toneOutput, toneClock, speakerLevel, speakerEdges}} : {}),
             ...(dateClock ? {rtc: dateClock.getState()} : {}),
+            ...(secondary ? {secondary: {pic: secondary.getState(), inputs: previousSecondaryIRQ, sampleAfterSecondaryReset}} : {}),
             switches: [...eopInputs].map(([id, input]) => [id, input.asserted]),
             serialOutput, releaseData: [...dataDriversToRelease],
             phases, busPhase, postByte, postWrites, posting, writingRam,
@@ -2327,6 +2466,11 @@ export function createI80386DXMemoryBoard({
         }
         dateClock?.setState(state.rtc);
         controller?.setState(state.controller);
+        if (secondary) {
+            secondary.setState(state.secondary.pic);
+            previousSecondaryIRQ = state.secondary.inputs;
+            ({sampleAfterSecondaryReset} = state.secondary);
+        }
         uart?.setState(state.uart);
         isaDMA?.core.setState(state.primaryDMA);
         cascade?.port.setState(state.secondaryDMA);
@@ -2512,11 +2656,11 @@ export function createI80386DXMemoryBoard({
             for (let i = 0; i < budget; i++) {
                 if (atBreakpoint()) { reason = 'breakpoint'; break; }
                 if (!inputs && canStopAtHalt()) { reason = 'halted'; break; }
-                const held = busHeld, irq = previousIRQ, int = picLevel;
+                const held = busHeld, irq = previousIRQ, secondaryIRQ = previousSecondaryIRQ, int = picLevel;
                 const pendingNMI = nmi && cpu.nmiPending;
                 const completed = stepPhase(inputs);
                 if (held !== busHeld || completed?.master === 'dma') reason = 'dma';
-                else if (irq !== previousIRQ || int !== picLevel || (nmi && pendingNMI !== cpu.nmiPending) ||
+                else if (irq !== previousIRQ || secondaryIRQ !== previousSecondaryIRQ || int !== picLevel || (nmi && pendingNMI !== cpu.nmiPending) ||
                     completed?.kind === 'interrupt-acknowledge') reason = 'irq';
                 else if (completed && stopOnBus) reason = 'bus';
                 else if (atBreakpoint()) reason = 'breakpoint';

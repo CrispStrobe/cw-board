@@ -10,6 +10,7 @@ export const RTC_PHASES_PER_SECOND = 1193182 * 8;
 const STATUS_B = 0x0b;
 const STATUS_C = 0x0c;
 const INTERRUPT_ENABLES = 0x70;
+const INTERRUPT_REQUEST = 0x80;
 const CENTURY = 0x32;
 
 /** Setup bytes which AT programs read, with the checksum over 10h to 2Dh. */
@@ -29,8 +30,11 @@ export class Wired386DXRTC {
     #preview;
     #syncedAt = 0;
     #nmi;
+    #interrupts;
+    // The first phase that can move the interrupt request.
+    #wakeAt = Infinity;
 
-    constructor({seconds = RTC_FIRST_SECOND, nmi = false, ...setup}) {
+    constructor({seconds = RTC_FIRST_SECOND, nmi = false, interrupts = false, ...setup}) {
         if (!Number.isSafeInteger(seconds) || seconds < RTC_FIRST_SECOND || seconds >= RTC_END_SECOND) {
             throw new RangeError('rtcSeconds must be a Unix time from 2000 to 2099');
         }
@@ -38,6 +42,7 @@ export class Wired386DXRTC {
         this.#clock = new MC146818(RTC_PHASES_PER_SECOND, options);
         this.#preview = new MC146818(RTC_PHASES_PER_SECOND, options);
         this.#nmi = nmi;
+        this.#interrupts = interrupts;
     }
 
     // The model refuses modes outside its subset with plain errors.
@@ -52,13 +57,24 @@ export class Wired386DXRTC {
     sync(phases) {
         this.#guard(() => this.#clock.advance(phases - this.#syncedAt));
         this.#syncedAt = phases;
+        this.#schedule();
     }
+
+    #schedule() {
+        this.#wakeAt = this.#clock.ram[STATUS_B] & INTERRUPT_ENABLES ? this.#syncedAt + this.#clock.nextWake() : Infinity;
+    }
+
+    get wakeAt() { return this.#wakeAt; }
+
+    /** The level on IR8, which follows IRQ# through the board's inverter. */
+    get interruptLevel() { return Number((this.#clock.ram[STATUS_C] & INTERRUPT_REQUEST) !== 0); }
 
     /** RESET# clears the interrupt enables and flags. Time and RAM stay. */
     reset(phases) {
         this.sync(phases);
         this.#clock.ram[STATUS_B] &= ~INTERRUPT_ENABLES;
         this.#clock.ram[STATUS_C] = 0;
+        this.#schedule();
     }
 
     validate(register, write, value) {
@@ -66,7 +82,7 @@ export class Wired386DXRTC {
         if (register === 0 && (value & 0x80) && this.#nmi) {
             throw new CircuitFault('UNSUPPORTED_RTC_MODE', 'the NMI mask of port 70h does not reach the wired NMI');
         }
-        if (register === 1 && this.#clock.index === STATUS_B && (value & INTERRUPT_ENABLES)) {
+        if (!this.#interrupts && register === 1 && this.#clock.index === STATUS_B && (value & INTERRUPT_ENABLES)) {
             throw new CircuitFault('UNSUPPORTED_RTC_MODE', 'the board has no second PIC for IRQ8');
         }
         this.#preview.setState(this.#clock.getState());
@@ -80,7 +96,10 @@ export class Wired386DXRTC {
     }
 
     read(register) { return this.#clock.read(register); }
-    write(register, value) { this.#clock.write(register, value); }
+    write(register, value) {
+        this.#clock.write(register, value);
+        this.#schedule();
+    }
 
     /** The time on the clock now, as Unix seconds. */
     secondsAt(phases) {
@@ -94,5 +113,6 @@ export class Wired386DXRTC {
     setState({clock, syncedAt}) {
         this.#clock.setState(clock);
         this.#syncedAt = syncedAt;
+        this.#schedule();
     }
 }

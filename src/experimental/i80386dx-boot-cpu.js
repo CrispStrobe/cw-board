@@ -1208,6 +1208,7 @@ export class I80386DXBootCPU {
     #interrupts;
     #serialTeletype;
     #floppyBIOS;
+    #atPIC;
     #holdEnabled;
     #hasNMI;
     #nmiLevel = 0;
@@ -1305,11 +1306,12 @@ export class I80386DXBootCPU {
     #nativePending = false;
     #nativePhases = 0;
 
-    constructor({enabled = false, interrupts = false, nmi = false, hold = false, serialTeletype = false, floppyBIOS = false, pipelining = false, haltCycle = false, nativeBusModule} = {}) {
+    constructor({enabled = false, interrupts = false, nmi = false, hold = false, serialTeletype = false, floppyBIOS = false, atPIC = false, pipelining = false, haltCycle = false, nativeBusModule} = {}) {
         this.#haltCycle = haltCycle;
         this.#interrupts = interrupts;
         this.#serialTeletype = serialTeletype;
         this.#floppyBIOS = floppyBIOS;
+        this.#atPIC = atPIC;
         this.#hasNMI = nmi;
         this.#holdEnabled = hold;
         this.#bus = nativeBusModule === undefined ? new I80386DXBus({
@@ -1533,6 +1535,8 @@ export class I80386DXBootCPU {
                 const memory = this.#memory;
                 if (interruptLevel === 1 && this.#interrupts && (cpu.eflags & 0x200) && !cpu._interruptShadow &&
                     this.#atInstructionBoundary()) {
+                    // The nets carry the cascade lines between two PICs.
+                    if (store.interruptCascaded) return;
                     // The vector read closes the batch at the earliest.
                     if (limit - store.completed <= INTERRUPT_ACKNOWLEDGE_CYCLES || (this.#planned && !this.#interruptFrameFits())) return;
                     const vector = store.acknowledgeInterrupt();
@@ -2150,7 +2154,9 @@ export class I80386DXBootCPU {
         const serial = vector === 0x14 && functionNumber <= 0x03;
         const guestInterrupt = isDOSInterrupt(vector);
         const clockService = this.#floppyBIOS &&
-            (vector === 0x1c || (vector === 0x1a && functionNumber <= 0x05));
+            (vector === 0x1c || (vector === 0x1a && functionNumber <= (this.#atPIC ? 0x07 : 0x05)) ||
+                // The alarm and IRQ9 handlers of the ROM pass these on.
+                (this.#atPIC && (vector === 0x4a || vector === 0x0a)));
         return !this.#projectBIOS || vector === 0x11 || vector === 0x12 || vector === 0x13 || guestInterrupt || clockService ||
             (this.#serialTeletype && (video || keyboard || serial));
     }
