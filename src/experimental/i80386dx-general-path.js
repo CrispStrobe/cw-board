@@ -258,6 +258,16 @@ export class I80386DXGeneralPath {
     /** The operation waits for the coprocessor's status pins. */
     get sampling() { return this.#issued < this.#log.length && isSample(this.#log[this.#issued]); }
 
+    /** The instruction waits for BUSY# and has done nothing yet, so an interrupt can come before it. */
+    get waiting() { return this.sampling && this.#issued === 0 && this.#log[0].kind === NPX_READY; }
+
+    /** Forget a waiting instruction. It starts again after the interrupt. */
+    abandon() {
+        this.#busy = false;
+        this.#core = null;
+        this.#log.length = this.#issued = 0;
+    }
+
     /** Sample the status pins at the start of a bus state; true once the operation has retired. */
     sample(read) {
         const levels = read('busy_n') * NPX_BUSY_N | read('error_n') * NPX_ERROR_N | read('pereq') * NPX_PEREQ;

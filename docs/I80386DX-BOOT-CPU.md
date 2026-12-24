@@ -1747,7 +1747,7 @@ interrupts work. The other inputs of the second PIC are grounded; `editWires`
 can bring a request to them.
 
 The floppy BIOS sets up both PICs with vectors 08h to 0Fh and 70h to 77h, and
-masks all of IRQ8 to IRQ15. INT 70h acknowledges the clock and calls INT 4Ah on
+masks all of IRQ8 to IRQ15, except IRQ13 with a [387](#numeric-coprocessor). INT 70h acknowledges the clock and calls INT 4Ah on
 an alarm, IRQ9 goes on to INT 0Ah, and INT 1Ah AH=06h and 07h set and cancel an
 alarm. FreeDOS boots with it:
 
@@ -1791,11 +1791,21 @@ These details are choices of the model, or not checked against a datasheet:
 - The 387 answers when the board acknowledges a cycle. It has no ADS#, READY#
   or READYO# of its own and adds no wait states.
 
+With the [second PIC](#second-pic) the board also gets the logic an AT has
+between the 387 and the CPU, the part `npx_port`. When ERROR# falls it requests
+IRQ13 and holds BUSY# low, so the CPU waits at its next numeric instruction. The
+BIOS handler writes port F0h, which ends both, and calls INT 02h, where programs
+handle numeric errors. An interrupt can enter while the CPU waits for BUSY#; with
+interrupts off it waits for ever. `npxPort: false` leaves the part out, and
+ERROR# then goes straight to the CPU, as on a board with one PIC.
+
 These differ from a PC AT:
 
 - An operand beyond its segment raises #GP or #SS, not vector 9.
-- ERROR# goes to the CPU, which raises vector 16. An AT sends it to IRQ13 and
-  has a latch at port F0h.
+- With one PIC, ERROR# goes to the CPU, which raises vector 16.
+- Port F1h, which resets the coprocessor of an AT, is not there.
+- With `npx_port`, a store which ends in an unmasked error writes ones to memory.
+  Software has to repeat it.
 - With CR0.ET clear, the 80287's 16-bit protocol, ESC raises an error on the host.
 
 Instructions for the 387 run on the nets, not in memory batches. The option needs
@@ -1805,7 +1815,8 @@ unchanged. FreeDOS boots with it:
 ```sh
 node scripts/run-i80386dx-memory-board.mjs --experimental --compiled --pga \
   --floppy-image=freedos.img --npx
-node --test test/i80387-numeric.test.mjs test/i80386dx-npx.test.mjs
+node --test test/i80387-numeric.test.mjs test/i80386dx-npx.test.mjs \
+  test/i80386dx-npx-port.test.mjs
 ```
 
 ## FreeDOS device configuration
