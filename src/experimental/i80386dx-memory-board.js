@@ -22,7 +22,8 @@ import {I80386DXBootCPU} from './i80386dx-boot-cpu.js';
 import {createDecodedInstructions, STAMP_LINES, stampOf} from './i80386dx-direct-instructions.js';
 import {createFetchedInstructions} from './i80386dx-general-path.js';
 import {
-    assembleWiredClock, assembleWiredTimerIRQ, BIOS_MIDNIGHT, BIOS_TICKS, WIRED_CLOCK_ENTRY, WIRED_TIMER_HOOK_ENTRY, WIRED_TIMER_IRQ_ENTRY
+    assembleWiredClock, assembleWiredTimerIRQ, BIOS_MIDNIGHT, BIOS_TICKS, WIRED_CLOCK_ENTRY, WIRED_RTC_ENTRY,
+    WIRED_TIMER_HOOK_ENTRY, WIRED_TIMER_IRQ_ENTRY
 } from './i80386dx-clock-rom.js';
 import {
     assembleWiredKeyboard, WIRED_KEYBOARD_BUFFER_END, WIRED_KEYBOARD_BUFFER_START, WIRED_KEYBOARD_ENTRY
@@ -32,6 +33,7 @@ import {
     assembleWiredVideo, assembleWiredVideoData, WIRED_TEXT_BASE, WIRED_TEXT_PAGE_BYTES, WIRED_VIDEO_ENTRY
 } from './i80386dx-video-rom.js';
 import {I80386DXPGA, I80386DX_PGA132, I80386DX_PGA_IDLE_INPUTS, i80386DXPackagePin} from './i80386dx-pga.js';
+import {RTC_BASE, Wired386DXRTC} from './i80386dx-rtc.js';
 import {joinNets, recoverMemoryMap} from './i80386dx-wiring.js';
 import {createMaskedBusMemorySettlement, DigitalBusMemoryAdapter, settleBusMemories} from './latched-memory-components.js';
 
@@ -267,12 +269,13 @@ function biosDataWordInterrupt(address) {
     ];
 }
 
-export function createI80386DXFloppyBootROM({cascade = true, int13 = false, floppyGeometry, serialTeletype = false, sramBytes = 0x10000, pit = false} = {}) {
+export function createI80386DXFloppyBootROM({cascade = true, int13 = false, floppyGeometry, serialTeletype = false, sramBytes = 0x10000, pit = false, rtc = false} = {}) {
     if (!I80386DX_SRAM_BYTES.includes(sramBytes)) throw new RangeError('SRAM must be 64, 128, 256 or 640 KiB');
     const rom = createI80386DXBootROM();
     const diskette = int13 ? wiredDisketteParameters(floppyGeometry) : null;
     const memoryKiB = sramBytes >>> 10;
     const equipment = 0x0001 | (serialTeletype ? 0x0200 : 0); // One floppy drive and optionally one UART.
+    const clockEntry = rtc ? WIRED_RTC_ENTRY : WIRED_CLOCK_ENTRY;
     const bootstrap = int13 || serialTeletype ? 0x800 : 0x100;
     if (bootstrap !== 0x100) {
         const displacement = bootstrap - 0x103;
@@ -307,7 +310,7 @@ export function createI80386DXFloppyBootROM({cascade = true, int13 = false, flop
             0xa3, BIOS_CONVENTIONAL_MEMORY_KIB & 0xff, BIOS_CONVENTIONAL_MEMORY_KIB >>> 8,
             0x66, 0xb8, WIRED_INT13_ENTRY & 0xff, WIRED_INT13_ENTRY >>> 8, 0x00, 0xf0,
             0x66, 0xa3, 0x4c, 0x00,                          // Vector 13h points to the disk service
-            0x66, 0xb8, WIRED_CLOCK_ENTRY & 0xff, WIRED_CLOCK_ENTRY >>> 8, 0x00, 0xf0,
+            0x66, 0xb8, clockEntry & 0xff, clockEntry >>> 8, 0x00, 0xf0,
             0x66, 0xa3, 0x68, 0x00,                          // INT 1Ah BIOS clock services
             0x66, 0xb8, WIRED_TIMER_HOOK_ENTRY & 0xff, WIRED_TIMER_HOOK_ENTRY >>> 8, 0x00, 0xf0,
             0x66, 0xa3, 0x70, 0x00,                          // INT 1Ch guest clock hook
@@ -335,7 +338,7 @@ export function createI80386DXFloppyBootROM({cascade = true, int13 = false, flop
         rom.set(assembleWiredFloppyIRQ(0x200), 0x200);
         rom.set(biosDataWordInterrupt(BIOS_CONVENTIONAL_MEMORY_KIB), WIRED_MEMORY_SIZE_ENTRY);
         rom.set(biosDataWordInterrupt(BIOS_EQUIPMENT_WORD), WIRED_EQUIPMENT_ENTRY);
-        rom.set(assembleWiredClock(), WIRED_CLOCK_ENTRY);
+        rom.set(assembleWiredClock({rtc}), clockEntry);
         rom[WIRED_TIMER_HOOK_ENTRY] = 0xcf; // Default INT 1Ch handler returns immediately.
         if (pit) rom.set(assembleWiredTimerIRQ(), WIRED_TIMER_IRQ_ENTRY);
         const diskBIOS = assembleWiredInt13(diskette, sramBytes);
@@ -584,6 +587,8 @@ export function createI80386DXMemoryBoard({
     pit = false,
     speaker = false,
     onSpeaker,
+    rtc = false,
+    rtcSeconds,
     pic = false,
     interrupts = false,
     nmi = false,
@@ -629,11 +634,13 @@ export function createI80386DXMemoryBoard({
         throw new RangeError('floppyBIOS requires mounted media, the wired PIC and interrupts, and the low ROM alias');
     }
     if (floppyBIOS && rom !== undefined) throw new RangeError('floppyBIOS supplies the ROM');
+    if (typeof rtc !== 'boolean') throw new TypeError('rtc');
+    if (!rtc && rtcSeconds !== undefined) throw new RangeError('rtcSeconds requires the wired clock');
     const serialTeletype = floppyBIOS && com1 === true;
     const diskette = floppy ? new Wired386DXFloppy(floppyImage, floppyGeometry, floppyWritable) : null;
     if (rom === undefined) {
         rom = floppyBIOS
-            ? createI80386DXFloppyBootROM({cascade: atDMA, int13: true, floppyGeometry: diskette.geometry, serialTeletype, sramBytes, pit})
+            ? createI80386DXFloppyBootROM({cascade: atDMA, int13: true, floppyGeometry: diskette.geometry, serialTeletype, sramBytes, pit, rtc})
             : createI80386DXBootROM();
     }
     const cpuOptions = {enabled, interrupts, nmi, hold, serialTeletype, floppyBIOS, pipelining, haltCycle, nativeBusModule};
@@ -677,6 +684,11 @@ export function createI80386DXMemoryBoard({
     const tickPIT = !timer ? null : nativePITModule ? () => timer.tick() : () => timer.counters[0].advance(1);
     const tone = speaker ? timer.counters[2] : null;
     const portB = speaker ? new Wired386DXPortB() : null;
+    const dateClock = !rtc ? null : new Wired386DXRTC({
+        seconds: rtcSeconds, nmi, memoryKiB: sramBytes >>> 10,
+        disketteType: floppyBIOS ? wiredDisketteParameters(diskette.geometry).type : 0,
+        equipment: diskette ? 0x01 : 0
+    });
     let picOutputDirty = true;
     const controller = pic ? new Wired8259({onInterrupt: () => { picOutputDirty = true; }}) : null;
     const byteDevices = [];
@@ -686,6 +698,11 @@ export function createI80386DXMemoryBoard({
         validate: (register, write, value) => validateTimerAccess(register, write, value, speaker)});
     if (portB) byteDevices.push({id: 'port_b', base: PORT_B_BASE, size: 4, core: portB,
         peek: () => portB.latch | (readPortTone() << 5), matches: register => register === 1});
+    if (dateClock) byteDevices.push({id: 'rtc', base: RTC_BASE, size: 2, core: dateClock, peek: register => dateClock.peek(register),
+        validate: (...args) => {
+            dateClock.sync(phases);
+            dateClock.validate(...args);
+        }});
     if (controller) byteDevices.push({id: 'pic', base: PIC_BASE, size: 2, core: controller, preview: new Wired8259(),
         validate: (register, write, value) => validatePICAccess(controller, register, write, value)});
     if (diskette) byteDevices.push({id: 'fdc', base: FDC_PORT_BASE, size: 8, core: diskette,
@@ -1426,6 +1443,7 @@ export function createI80386DXMemoryBoard({
             if (uart && reset) uart.reset();
             if (diskette && reset) diskette.reset();
             if (portB && reset) portB.reset();
+            if (dateClock && reset) dateClock.reset(phases);
             if (dataDriversToRelease.size) {
                 for (const id of dataDriversToRelease) {
                     if (deviceDataOutputs) deviceDataOutputs.get(id)(0, 0xffffffff);
@@ -2219,6 +2237,7 @@ export function createI80386DXMemoryBoard({
             ...(timer ? {pit: {clock: pitClock, ticks: pitTicks, out: timerLevel}} : {}),
             ...(haltCycle ? {haltCycles} : {}),
             ...(speaker ? {speaker: {gate: portB.latch & 1, data: (portB.latch >> 1) & 1, level: speakerLevel, edges: speakerEdges}} : {}),
+            ...(dateClock ? {rtc: {seconds: dateClock.secondsAt(phases)}} : {}),
             ...(controller ? {pic: {int: picLevel, inputs: previousIRQ, irr: controller.irr,
                 isr: controller.isr, mask: controller.imr}} : {})
         };
@@ -2231,6 +2250,7 @@ export function createI80386DXMemoryBoard({
         nmi, atDMA, floppy, floppyBIOS, isa8237, dma, hold, floppyWritable, ...(pipelining ? {pipelining} : {}),
         ...(speaker ? {speaker} : {}),
         ...(haltCycle ? {haltCycle} : {}),
+        ...(rtc ? {rtc} : {}),
         wires: editedWires
     });
     const checkpointFormat = 'bw-wired-386dx-v1';
@@ -2255,6 +2275,7 @@ export function createI80386DXMemoryBoard({
             streams: [...streams].map(([channel, {model, handshake}]) => [channel, model.saveStream(), handshake]),
             ...(haltCycle ? {haltCycles} : {}),
             ...(speaker ? {speaker: {latch: portB.latch, toneOutput, toneClock, speakerLevel, speakerEdges}} : {}),
+            ...(dateClock ? {rtc: dateClock.getState()} : {}),
             switches: [...eopInputs].map(([id, input]) => [id, input.asserted]),
             serialOutput, releaseData: [...dataDriversToRelease],
             phases, busPhase, postByte, postWrites, posting, writingRam,
@@ -2304,6 +2325,7 @@ export function createI80386DXMemoryBoard({
             portB.latch = state.speaker.latch;
             ({toneOutput, toneClock, speakerLevel, speakerEdges} = state.speaker);
         }
+        dateClock?.setState(state.rtc);
         controller?.setState(state.controller);
         uart?.setState(state.uart);
         isaDMA?.core.setState(state.primaryDMA);
@@ -2343,7 +2365,7 @@ export function createI80386DXMemoryBoard({
     }
 
     async function createNativeMemoryRegion(wasmBytes) {
-        if (phases || atDMA || dma || pic || nmi || hold || floppy || speaker || haltCycle) {
+        if (phases || atDMA || dma || pic || nmi || hold || floppy || speaker || haltCycle || rtc) {
             throw new CircuitFault('UNSUPPORTED_NATIVE_REGION',
                 'requires an unclocked board with ROM, SRAM, and optional COM1 and PIT');
         }

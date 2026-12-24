@@ -1,0 +1,98 @@
+import {MC146818} from '../mc146818.js';
+import {CircuitFault} from './digital-circuit.js';
+
+export const RTC_BASE = 0x70;
+export const RTC_FIRST_SECOND = Date.UTC(2000, 0, 1) / 1000;
+const RTC_END_SECOND = Date.UTC(2100, 0, 1) / 1000;
+// The PIT runs at 1.193182 MHz, and one of its clocks is eight bus phases.
+export const RTC_PHASES_PER_SECOND = 1193182 * 8;
+
+const STATUS_B = 0x0b;
+const STATUS_C = 0x0c;
+const INTERRUPT_ENABLES = 0x70;
+const CENTURY = 0x32;
+
+/** Setup bytes which AT programs read, with the checksum over 10h to 2Dh. */
+function setupBytes({memoryKiB, disketteType, equipment}) {
+    const setup = [[0x10, disketteType << 4], [0x14, equipment & 0xff], [0x15, memoryKiB & 0xff], [0x16, memoryKiB >>> 8]];
+    const sum = setup.reduce((total, [, value]) => total + value, 0);
+    return [...setup, [0x2e, sum >>> 8], [0x2f, sum & 0xff], [CENTURY, 0x20]];
+}
+
+/**
+ * MC146818 at ports 70h and 71h. It has its own crystal and battery, so it
+ * runs on through a reset. The clock catches up with the bus phases when the
+ * CPU reaches it, which keeps it out of every other phase.
+ */
+export class Wired386DXRTC {
+    #clock;
+    #preview;
+    #syncedAt = 0;
+    #nmi;
+
+    constructor({seconds = RTC_FIRST_SECOND, nmi = false, ...setup}) {
+        if (!Number.isSafeInteger(seconds) || seconds < RTC_FIRST_SECOND || seconds >= RTC_END_SECOND) {
+            throw new RangeError('rtcSeconds must be a Unix time from 2000 to 2099');
+        }
+        const options = {initialUnixSeconds: seconds, initialCmos: setupBytes(setup)};
+        this.#clock = new MC146818(RTC_PHASES_PER_SECOND, options);
+        this.#preview = new MC146818(RTC_PHASES_PER_SECOND, options);
+        this.#nmi = nmi;
+    }
+
+    // The model refuses modes outside its subset with plain errors.
+    #guard(action) {
+        try {
+            return action();
+        } catch (error) {
+            throw new CircuitFault('UNSUPPORTED_RTC_ACCESS', error.message);
+        }
+    }
+
+    sync(phases) {
+        this.#guard(() => this.#clock.advance(phases - this.#syncedAt));
+        this.#syncedAt = phases;
+    }
+
+    /** RESET# clears the interrupt enables and flags. Time and RAM stay. */
+    reset(phases) {
+        this.sync(phases);
+        this.#clock.ram[STATUS_B] &= ~INTERRUPT_ENABLES;
+        this.#clock.ram[STATUS_C] = 0;
+    }
+
+    validate(register, write, value) {
+        if (!write) return;
+        if (register === 0 && (value & 0x80) && this.#nmi) {
+            throw new CircuitFault('UNSUPPORTED_RTC_MODE', 'the NMI mask of port 70h does not reach the wired NMI');
+        }
+        if (register === 1 && this.#clock.index === STATUS_B && (value & INTERRUPT_ENABLES)) {
+            throw new CircuitFault('UNSUPPORTED_RTC_MODE', 'the board has no second PIC for IRQ8');
+        }
+        this.#preview.setState(this.#clock.getState());
+        this.#guard(() => this.#preview.write(register, value));
+    }
+
+    peek(register) {
+        const {index, ram} = this.#clock;
+        // Reading register C clears it.
+        return register === 1 && index === STATUS_C ? ram[STATUS_C] : this.#clock.read(register);
+    }
+
+    read(register) { return this.#clock.read(register); }
+    write(register, value) { this.#clock.write(register, value); }
+
+    /** The time on the clock now, as Unix seconds. */
+    secondsAt(phases) {
+        const {seconds, cyclePhase, ram} = this.#clock;
+        return ram[STATUS_B] & 0x80 ? seconds :
+            seconds + Math.floor((cyclePhase + phases - this.#syncedAt) / RTC_PHASES_PER_SECOND);
+    }
+
+    getState() { return {clock: this.#clock.getState(), syncedAt: this.#syncedAt}; }
+
+    setState({clock, syncedAt}) {
+        this.#clock.setState(clock);
+        this.#syncedAt = syncedAt;
+    }
+}

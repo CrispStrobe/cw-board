@@ -247,6 +247,12 @@ jobs:
 
       # Literal PW=0 changed after the distribution's ngspice42. Keep that
       # oracle for all existing families; admit a separate source-pinned47.
+      # The build takes 2.5 to 4 minutes. A restored copy passes the same admission.
+      - name: Restore the admitted ngspice47 build
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ runner.temp }}/bw-ngspice47
+          key: ngspice47-ubuntu-24.04-${{ runner.arch }}-${{ hashFiles('.github/ci-ngspice47.json', 'scripts/install-ngspice-oracle.mjs') }}
       - name: Build and admit literal-PULSE ngspice47 oracle
         run: |
           set -euo pipefail
@@ -294,9 +300,10 @@ jobs:
           EMU8051_CHECKPOINT_REQUIRED: '1'
           BW8051_REQUIRE_EMULATOR: '1'
           BW_X86_FIXTURE_DIAGNOSTICS: ${{ runner.temp }}/bw-x86-fixture-failures
-        # Serialize test files: the compressed native receipts expand to large
-        # reports in separate Node processes. Recent runner shutdowns lacked
-        # memory telemetry; limiting overlap avoids multiplying their live heaps.
+        # Run two test files at a time: the compressed native receipts expand to
+        # large reports in separate Node processes, so overlap stays bounded.
+        # Run 51567226128, still serial, took 17.5 min on 4 CPUs with 16 GB. Its
+        # largest process reached 0.9 GB, and each heap is capped at 1 GB.
         # The runner derives every pattern and explicit file from scripts.test.
         run: |
           set -o pipefail
