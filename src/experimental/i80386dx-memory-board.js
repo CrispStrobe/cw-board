@@ -528,8 +528,17 @@ function validateTimerAccess(register, write, value) {
     }
 }
 
+/** ICW1 also restores fixed priority with IR7 lowest, and clears special mask mode. */
+class Wired8259 extends I8259 {
+    _startInit(icw1) {
+        this.lowestPriority = 7;
+        this.rotateOnAutoEOI = this.pollPending = this.specialMask = false;
+        super._startInit(icw1);
+    }
+}
+
 function picInitialized(controller) {
-    return controller.initPhase === 0 && controller.icw4 === 1;
+    return controller.initPhase === 0 && (controller.icw4 & ~2) === 1;
 }
 
 function validatePICAccess(controller, register, write, value) {
@@ -539,15 +548,14 @@ function validatePICAccess(controller, register, write, value) {
     }
     if (write && register === 1 && controller.initPhase === 1) return;
     if (write && register === 1 && controller.initPhase === 3) {
-        if (value !== 1) throw new CircuitFault('UNSUPPORTED_PIC_MODE', 'ICW4 must select 8086 mode and explicit EOI');
+        if ((value & ~2) !== 1) throw new CircuitFault('UNSUPPORTED_PIC_MODE', 'ICW4 must select 8086 mode without buffering or full nesting');
         return;
     }
     if (!picInitialized(controller)) {
         throw new CircuitFault('PIC_NOT_INITIALIZED', 'complete the ICW sequence before accessing operational registers');
     }
-    if (write && register === 0 && ![0x0a, 0x0b, 0x0c, 0x20, 0x40].includes(value) &&
-        (value < 0x60 || value > 0x67)) {
-        throw new CircuitFault('UNSUPPORTED_PIC_COMMAND', 'wired PIC supports fixed priority, poll and explicit EOI');
+    if (write && register === 0 && (value & 0x88) === 0x88) {
+        throw new CircuitFault('UNSUPPORTED_PIC_COMMAND', 'OCW3 must leave bit 7 clear');
     }
 }
 
@@ -640,13 +648,13 @@ export function createI80386DXMemoryBoard({
         level => timer.counters[0].setGate(level);
     const tickPIT = !timer ? null : nativePITModule ? () => timer.tick() : () => timer.counters[0].advance(1);
     let picOutputDirty = true;
-    const controller = pic ? new I8259({onInterrupt: () => { picOutputDirty = true; }}) : null;
+    const controller = pic ? new Wired8259({onInterrupt: () => { picOutputDirty = true; }}) : null;
     const byteDevices = [];
     if (uart) byteDevices.push({id: 'com1', base: COM1_BASE, size: 8, core: uart, peek: register => uart.peek(register)});
     if (timer) byteDevices.push({id: 'pit', base: PIT_BASE, size: 4, core: timer,
         ...(nativePITModule ? {peek: () => timer.peek()} : {preview: new I8254()}),
         validate: validateTimerAccess});
-    if (controller) byteDevices.push({id: 'pic', base: PIC_BASE, size: 2, core: controller, preview: new I8259(),
+    if (controller) byteDevices.push({id: 'pic', base: PIC_BASE, size: 2, core: controller, preview: new Wired8259(),
         validate: (register, write, value) => validatePICAccess(controller, register, write, value)});
     if (diskette) byteDevices.push({id: 'fdc', base: FDC_PORT_BASE, size: 8, core: diskette,
         peek: register => diskette.peek(register), validate: (...args) => diskette.validate(...args),

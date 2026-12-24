@@ -227,8 +227,10 @@ Pass `pic: true` to install a single 8259 command port at `0x20`
 and a data port at `0x21`. With `pit: true`, the board wires OUT0 to
 IR0 by default. The other IRQ inputs are grounded. The PIC latches a
 rising edge, retains masked requests, exposes INT through a probe, and
-supports fixed priority with explicit EOI. The polling lesson keeps INTR idle and services the request by issuing
-OCW3 and reading the poll word.
+supports explicit and automatic EOI, rotating priority and special mask mode.
+A second cascaded PIC, level triggering and buffered operation are refused.
+The polling lesson keeps INTR idle and services the request by issuing OCW3
+and reading the poll word.
 
 ```sh
 node scripts/run-i80386dx-memory-board.mjs --experimental --pga --compiled --pic

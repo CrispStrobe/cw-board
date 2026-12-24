@@ -891,7 +891,7 @@ test('a rejected controller write faults on the same phase', () => {
         ['UNSUPPORTED_DMA_CHANNEL', out(0x02, 1)],
         ['UNSUPPORTED_DMA_PAGE', out(0x81, 1)],
         ['PIC_NOT_INITIALIZED', out(0x20, 0x20)],
-        ['UNSUPPORTED_PIC_COMMAND', out(0x20, 0x13) + out(0x21, 8, 1) + out(0x20, 0xa0)]
+        ['UNSUPPORTED_PIC_COMMAND', out(0x20, 0x13) + out(0x21, 8, 1) + out(0x20, 0x88)]
     ]) {
         const options = {floppy: true, atDMA: true, pic: true, pit: true, ...createI80386DXFloppyDemoImage(), rom: program(`${source}cli\nhlt`)};
         const stepped = boot('reference', options);
@@ -904,6 +904,83 @@ test('a rejected controller write faults on the same phase', () => {
             assert.deepEqual(batched.snapshot(), stepped.snapshot(), code);
         }
     }
+});
+
+test('rotated priority, special mask and automatic EOI order two wired requests', () => {
+    // IRQ0 and IRQ4 are both waiting when the CPU first allows interrupts.
+    const source = (icw4, setup, eoi = '') => `
+        cli
+        xor ax,ax
+        mov ds,ax
+        mov ss,ax
+        mov sp,7000h
+        mov di,0700h
+        mov ax,offset timer
+        mov [0020h],ax
+        mov ax,0f000h
+        mov [0022h],ax
+        mov ax,offset serial
+        mov [0030h],ax
+        mov ax,0f000h
+        mov [0032h],ax
+    ` + out(0x20, 0x13) + out(0x21, 8, icw4) + setup + out(0x3fc, 8) + out(0x3f9, 2) + out(0x43, 0x10) + out(0x40, 2) + `
+        mov cx,40
+    wait:
+        loop wait
+        sti
+        mov cx,40
+    settle:
+        loop settle
+        cli
+        hlt
+    timer:
+        push ax
+        mov al,10h
+        jmp note
+    serial:
+        push ax
+        push dx
+        mov dx,03f9h
+        mov al,0
+        out dx,al
+        pop dx
+        mov al,14h
+    note:
+        mov [di],al
+        inc di
+        sti
+        nop
+        nop
+        nop
+        cli
+        ${eoi}
+        pop ax
+        iret
+    `;
+    const run = (...args) => {
+        const options = {com1: true, pic: true, pit: true, interrupts: true, rom: program(source(...args))};
+        let result;
+        for (const [stepped, budgets] of [['reference', [1000]], ['compiled', [4, 13, 64, 97]]]) {
+            result = compare(options, {limit: 6000, stepped, budgets});
+            assert.equal(result.state.fault, null);
+            assert.equal(result.state.cpu.status, 'halted');
+            assert.equal(result.state.cpu.interruptCount, 2);
+            assert.ok(result.direct > 20);
+        }
+        return [...Array(2).keys()].map(i => result.batched.inspectMemory('ram' + i).bytes[0x1c0]).concat(result.state.pic.isr);
+    };
+    const plain = 'mov al,20h\nout 20h,al', rotate = 'mov al,0a0h\nout 20h,al';
+    assert.deepEqual(run(1, '', plain), [0x10, 0x14, 0]);
+    // Name IR0 lowest, which puts IR4 first.
+    assert.deepEqual(run(1, out(0x20, 0xc0), plain), [0x14, 0x10, 0]);
+    assert.deepEqual(run(1, out(0x20, 0xc0), rotate), [0x14, 0x10, 0]);
+    // A new ICW1 restores the fixed order.
+    assert.deepEqual(run(1, out(0x20, 0xc0) + out(0x20, 0x13) + out(0x21, 8, 1), plain), [0x10, 0x14, 0]);
+    // No handler sends an EOI.
+    assert.deepEqual(run(3, ''), [0x10, 0x14, 0]);
+    assert.deepEqual(run(3, out(0x20, 0x80, 0xc0)), [0x14, 0x10, 0]);
+    // IR0 stays in service, but masking it in special mask mode admits IR4.
+    assert.deepEqual(run(1, out(0x20, 0x68), 'in al,21h\nor al,1\nout 21h,al'), [0x10, 0x14, 0x11]);
 });
 
 test('rewritten code runs in its new form at every distance from the store', () => {
