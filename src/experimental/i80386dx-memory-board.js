@@ -8,7 +8,7 @@ import {NativeI80386DXUART} from './wired-kernel/i80386dx-uart.js';
 import {FDC_PORT_BASE, chsToLba, imageSize} from '../upd765.js';
 import {CompiledDigitalCircuit} from './compiled-digital-circuit.js';
 import {CircuitFault, DigitalCircuit, bitDrives, bitPins, readBits} from './digital-circuit.js';
-import {decodeI80386DXInterruptAcknowledge, I80386DXBus, I80386DX_CONTROL_PINS, I80386DX_IDLE_CONTROL} from './i80386dx-bus.js';
+import {decodeI80386DXHalt, decodeI80386DXInterruptAcknowledge, I80386DXBus, I80386DX_CONTROL_PINS, I80386DX_IDLE_CONTROL} from './i80386dx-bus.js';
 import {NativeI80386DXBus} from './wired-kernel/i80386dx-bus.js';
 import {create386DXMemoryDecoder} from './wired-kernel/evaluator-contract.js';
 import {createNativeMemoryCircuit} from './wired-kernel/memory-circuit.js';
@@ -75,6 +75,7 @@ const IO_SELECT_PINS = [...ADDRESS, ...ENABLE, 'm_io'];
 const BYTE_IO_PINS = [...IO_SELECT_PINS, 'w_r', ...DATA];
 const BYTE_ENABLE_LANES = [0b1110, 0b1101, 0b1011, 0b0111];
 const INTA_INPUTS = [...ADDRESS, ...ENABLE, 'm_io', 'd_c', 'lock_n'];
+const HALT_INPUTS = [...ADDRESS, ...ENABLE, 'm_io', 'd_c'];
 const RELEASED_DATA = Object.fromEntries(DATA.map(pin => [pin, 'Z']));
 const wire = (from, fromTerminal, to, toTerminal = fromTerminal) => ({from, fromTerminal, to, toTerminal});
 const ramSelect = lane => `ram${lane}_cs_n`;
@@ -596,6 +597,7 @@ export function createI80386DXMemoryBoard({
     dma = isa8237,
     hold = dma,
     pipelining = false,
+    haltCycle = false,
     editWires = wires => wires,
     checkpoint,
     nativeBusModule,
@@ -611,6 +613,8 @@ export function createI80386DXMemoryBoard({
     if (typeof hold !== 'boolean' || typeof dma !== 'boolean') throw new TypeError('hold and dma must be boolean');
     if (typeof pipelining !== 'boolean') throw new TypeError('pipelining');
     if (pipelining && nativeBusModule !== undefined) throw new RangeError('pipelining requires the JavaScript bus');
+    if (typeof haltCycle !== 'boolean') throw new TypeError('haltCycle');
+    if (haltCycle && nativeBusModule !== undefined) throw new RangeError('haltCycle requires the JavaScript bus');
     if (typeof isa8237 !== 'boolean' || typeof atDMA !== 'boolean') throw new TypeError('isa8237 and atDMA must be boolean');
     if (typeof floppy !== 'boolean' || typeof floppyWritable !== 'boolean') {
         throw new TypeError('floppy and floppyWritable must be boolean');
@@ -632,7 +636,7 @@ export function createI80386DXMemoryBoard({
             ? createI80386DXFloppyBootROM({cascade: atDMA, int13: true, floppyGeometry: diskette.geometry, serialTeletype, sramBytes, pit})
             : createI80386DXBootROM();
     }
-    const cpuOptions = {enabled, interrupts, nmi, hold, serialTeletype, floppyBIOS, pipelining, nativeBusModule};
+    const cpuOptions = {enabled, interrupts, nmi, hold, serialTeletype, floppyBIOS, pipelining, haltCycle, nativeBusModule};
     const cpu = pga ? new I80386DXPGA(cpuOptions) : new I80386DXBootCPU(cpuOptions);
     if (!(rom instanceof Uint8Array) || rom.length !== ROM_SIZE) throw new RangeError('ROM must be a 64 KiB Uint8Array');
     if (typeof com1 !== 'boolean') throw new TypeError('com1');
@@ -724,8 +728,9 @@ export function createI80386DXMemoryBoard({
     const parts = [
         cpu.part(), create386DXMemoryDecoder({romLowAlias, sramBytes, textMemory: serialTeletype}),
         {id: 'control', pins: ['ads_n', 'w_r', 'ram_selected', 'post_selected', 'ready_n', 'ram_we_n',
-            ...(interrupts ? [...INTA_INPUTS, 'inta_n'] : []), ...(pipelining ? PIPELINE_OUTPUTS : [])],
-        outputs: ['ready_n', 'ram_we_n', ...(interrupts ? ['inta_n'] : []), ...(pipelining ? PIPELINE_OUTPUTS : [])]},
+            ...(interrupts ? [...INTA_INPUTS, 'inta_n'] : haltCycle ? HALT_INPUTS : []), ...(haltCycle ? ['halt_n'] : []),
+            ...(pipelining ? PIPELINE_OUTPUTS : [])],
+        outputs: ['ready_n', 'ram_we_n', ...(interrupts ? ['inta_n'] : []), ...(haltCycle ? ['halt_n'] : []), ...(pipelining ? PIPELINE_OUTPUTS : [])]},
         {id: 'post', pins: DATA.slice(0, 8)},
         {id: 'inputs', pins: inputPins, outputs: inputPins}
     ];
@@ -737,6 +742,11 @@ export function createI80386DXMemoryBoard({
         ...['reset', 'bs16_n'].map(pin => wire('inputs', pin, 'cpu')),
         ...DATA.slice(0, 8).map(pin => wire('cpu', pin, 'post'))
     ];
+    if (haltCycle) {
+        parts.push({id: 'halt_probe', pins: ['in']});
+        wires.push(wire('control', 'halt_n', 'halt_probe', 'in'));
+        if (!interrupts) wires.push(...HALT_INPUTS.map(pin => wire('cpu', pin, 'control')));
+    }
     if (nmi) {
         parts.push({id: 'nmi_switch', pins: ['out'], outputs: ['out']});
         wires.push(wire('nmi_switch', 'out', 'cpu', 'nmi'));
@@ -1083,6 +1093,9 @@ export function createI80386DXMemoryBoard({
     const readINTAControls = interrupts && compiled ?
         circuit.bind('control').tryVectorReader(['ads_n', 'lock_n', 'm_io', 'd_c', 'w_r']) : null;
     const readControl = pin => circuit.read('control', pin);
+    const driveHalt = haltCycle ? bindOutput('control', 'halt_n') : null;
+    const readHaltProbe = haltCycle ? bindLevel('halt_probe', 'in') : null;
+    const requireControl = pin => circuit.require('control', pin);
     const driveINTA = interrupts ? bindOutput('control', 'inta_n') : null;
     const driveTimerClock = timer ? bindOutput('pit_clock', 'clk') : null;
     let drivenTimerClock;
@@ -1119,7 +1132,7 @@ export function createI80386DXMemoryBoard({
     let releaseDMAPins = true;
     let drivenReset = null;
     let busPhase = 0, phases = 0, fault = null;
-    let postByte = null, postWrites = 0;
+    let postByte = null, postWrites = 0, haltCycles = 0, haltLevel = 1;
     let intaBeat = null, wiredVector = null, holdAcknowledge = 0;
     let cascadeLines = {dreq4: 0, hold: 0, dack4_n: 1};
     let posting = false, writingRam = false;
@@ -1553,7 +1566,9 @@ export function createI80386DXMemoryBoard({
             const busActive = !held || dmaActive;
             const write = busActive && readWrite() === 1;
             const nextPosting = !held && readPOSTSelect() === 1;
-            const nextWritingRam = write && readRAMSelect() === 1;
+            // The decoder still selects memory, so D/C# has to hold back its write strobe.
+            const halting = haltCycle && write && !dmaActive ? decodeI80386DXHalt(requireControl) : null;
+            const nextWritingRam = write && !halting && readRAMSelect() === 1;
             posting = nextPosting;
             writingRam = nextWritingRam;
             if (reset || !busActive) busPhase = 0;
@@ -1598,6 +1613,8 @@ export function createI80386DXMemoryBoard({
                 driveReady(0);
                 releaseReady = true;
             }
+            haltLevel = Number(halting === null);
+            if (haltCycle && driveHalt(haltLevel)) circuit.settle();
             settleMemory();
             const readReady = dmaActive ? readDMAReady : readCPUReady;
             if (readReady && readReady() !== Number(!acknowledge)) {
@@ -1638,7 +1655,7 @@ export function createI80386DXMemoryBoard({
                     settleMemory();
                     driveWriteEnable(1);
                     settleMemory();
-                } else if (write) throw new CircuitFault('UNMAPPED_CYCLE', 'no wired write target selected');
+                } else if (write && !halting) throw new CircuitFault('UNMAPPED_CYCLE', 'no wired write target selected');
             }
 
             if (acknowledge && intaBeat !== null && circuit.require('pic', 'inta_n') !== 0) {
@@ -1658,6 +1675,7 @@ export function createI80386DXMemoryBoard({
                 intaBeat = null;
                 busPhase = 0;
                 addressIssued = pipelining && !dmaActive && readAddressStrobe() === 0;
+                if (halting && readHaltProbe() === 0) haltCycles++;
                 if (completed.kind === 'memory-write') directMemory?.noteWrite(completed.address, completed.width);
             }
             if (deviceAccess) {
@@ -1986,6 +2004,8 @@ export function createI80386DXMemoryBoard({
         if (cascade && (cascade.pendingWord || cascadeLines.dreq4 || cascadeLines.hold)) return false;
         if (timer && (sampledPITGate !== 1 || pitClock !== Number(timerPhases >= PIT_CLOCK_HALF_PERIOD))) return false;
         if (speaker && sampledToneGate === undefined) return false;
+        // The controller raises HALT# in the phase after the cycle.
+        if (haltLevel === 0) return false;
         if (controller) {
             if (picInputsChanged()) sampleAfterPICReset = true;
             if (sampleAfterPICReset || picOutputDirty) return false;
@@ -2197,6 +2217,7 @@ export function createI80386DXMemoryBoard({
             ...(dma ? {dma: dmaJob ? {...dmaJob, status: 'pending'} : dmaResult ? {...dmaResult} : {status: 'idle'}} : {}),
             ...(diskette ? {floppy: diskette.inspect()} : {}),
             ...(timer ? {pit: {clock: pitClock, ticks: pitTicks, out: timerLevel}} : {}),
+            ...(haltCycle ? {haltCycles} : {}),
             ...(speaker ? {speaker: {gate: portB.latch & 1, data: (portB.latch >> 1) & 1, level: speakerLevel, edges: speakerEdges}} : {}),
             ...(controller ? {pic: {int: picLevel, inputs: previousIRQ, irr: controller.irr,
                 isr: controller.isr, mask: controller.imr}} : {})
@@ -2209,6 +2230,7 @@ export function createI80386DXMemoryBoard({
         netBackend, cpuPackage, romLowAlias, sramBytes, com1, pit, pic, interrupts,
         nmi, atDMA, floppy, floppyBIOS, isa8237, dma, hold, floppyWritable, ...(pipelining ? {pipelining} : {}),
         ...(speaker ? {speaker} : {}),
+        ...(haltCycle ? {haltCycle} : {}),
         wires: editedWires
     });
     const checkpointFormat = 'bw-wired-386dx-v1';
@@ -2231,6 +2253,7 @@ export function createI80386DXMemoryBoard({
             timer: timer?.getState(), controller: controller?.getState(), uart: uart?.getState(),
             primaryDMA: isaDMA?.core.getState(), secondaryDMA: cascade?.port.getState(),
             streams: [...streams].map(([channel, {model, handshake}]) => [channel, model.saveStream(), handshake]),
+            ...(haltCycle ? {haltCycles} : {}),
             ...(speaker ? {speaker: {latch: portB.latch, toneOutput, toneClock, speakerLevel, speakerEdges}} : {}),
             switches: [...eopInputs].map(([id, input]) => [id, input.asserted]),
             serialOutput, releaseData: [...dataDriversToRelease],
@@ -2276,6 +2299,7 @@ export function createI80386DXMemoryBoard({
             diskette.setState(state.disk.state);
         }
         timer?.setState(state.timer);
+        if (haltCycle) ({haltCycles} = state);
         if (speaker) {
             portB.latch = state.speaker.latch;
             ({toneOutput, toneClock, speakerLevel, speakerEdges} = state.speaker);
@@ -2319,7 +2343,7 @@ export function createI80386DXMemoryBoard({
     }
 
     async function createNativeMemoryRegion(wasmBytes) {
-        if (phases || atDMA || dma || pic || nmi || hold || floppy || speaker) {
+        if (phases || atDMA || dma || pic || nmi || hold || floppy || speaker || haltCycle) {
             throw new CircuitFault('UNSUPPORTED_NATIVE_REGION',
                 'requires an unclocked board with ROM, SRAM, and optional COM1 and PIT');
         }

@@ -102,7 +102,8 @@ the Circuit Editor palette and graphics remain separate milestones.
 
 This profile uses fixed-width 32-bit memory banks, an ideal address
 decoder, and instruction-boundary CPU inspection. HLT stops instruction
-execution without emitting a physical HALT cycle.
+execution without a bus cycle unless the board has the
+[halt cycle](#halt-and-shutdown-cycles).
 
 ### Full instruction set
 
@@ -1661,6 +1662,24 @@ completed the BIOS tick read and subsequent clock arithmetic on the
 compiled board. FreeDOS also returned from the unavailable RTC write
 before stopping on `MOV DX, [BX]` at `8F59:A4A8`, after 15,026 bus
 phases.
+
+## Halt and shutdown cycles
+
+`haltCycle: true` puts the special cycle of the 386DX on the bus when HLT or a
+shutdown stops the CPU. M/IO# and W/R# are high and D/C# is low; BE2# is low
+for a halt and BE0# for a shutdown, both at address 0. The CPU model leaves
+the data pins released. READY# ends the cycle as usual, so each HLT takes four
+more phases. An interrupt is accepted after the cycle.
+
+The decoder selects SRAM at this address, so the bus controller reads D/C# to
+hold back the write strobe. It drives `halt_n` low towards the part
+`halt_probe`, and `snapshot().haltCycles` counts the cycles which arrive
+there. Without the option the board has neither the part nor the cycle, and
+its phase counts are unchanged. The option needs the JavaScript bus.
+
+```sh
+node --test test/i80386dx-halt-cycle.test.mjs
+```
 
 ## PC speaker
 

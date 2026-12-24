@@ -46,7 +46,8 @@ terminals which are joined. All of them can appear in one document.
 The parts decide the hardware. Four SRAM chips are 64 KiB, or 128 KiB once A16
 reaches their A14 pins, and more chips give 256 or 640 KiB. A PIC with a wired
 INTA# turns on CPU interrupts. A speaker turns on timer counter 2 and
-[port 61h](I80386DX-BOOT-CPU.md#pc-speaker). An address latch turns on
+[port 61h](I80386DX-BOOT-CPU.md#pc-speaker). A `halt_probe` turns on the
+[halt cycle](I80386DX-BOOT-CPU.md#halt-and-shutdown-cycles). An address latch turns on
 [pipelining](I80386DX-BUS.md#address-pipelining).
 
 A drawing which cannot be this board is refused before it runs, with the code
