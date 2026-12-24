@@ -1981,7 +1981,7 @@ export function createI80386DXMemoryBoard({
     // Authored wires may form those nets in any order, permute a memory chip's
     // address or data lines, or move a PIC request. Any other change keeps
     // every phase on the nets.
-    const memoryMap = compiled && !nmi && !pipelining && (!hold || dma) && nativeBusModule === undefined &&
+    const memoryMap = compiled && !pipelining && (!hold || dma) && nativeBusModule === undefined &&
         nativePITModule === undefined && nativeUARTModule === undefined ? recoverMemoryMap({
             nets: circuit.parent, stock: stockNets,
             memories: [...memories].map(([id, chip]) => ({id, readOnly: chip.kind === '28c256'})),
@@ -2255,6 +2255,8 @@ export function createI80386DXMemoryBoard({
         if (speaker && sampledToneGate === undefined) return false;
         // The controller raises HALT# in the phase after the cycle.
         if (haltLevel === 0) return false;
+        // Only stepPhase raises the NMI switch, so a sampled low lasts for the batch.
+        if (nmi && !cpu.nmiQuiet) return false;
         if (controller) {
             if (picInputsChanged()) sampleAfterPICReset = true;
             if (sampleAfterPICReset || picOutputDirty) return false;

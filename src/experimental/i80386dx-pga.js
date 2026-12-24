@@ -115,6 +115,7 @@ export class I80386DXPGA {
     }
 
     get nmiPending() { return this.#cpu.nmiPending; }
+    get nmiQuiet() { return this.#cpu.nmiQuiet; }
 
     get haltedWithoutWake() { return this.#cpu.haltedWithoutWake; }
 

@@ -1452,6 +1452,11 @@ export class I80386DXBootCPU {
         return this.#nmiPending || this.#frame?.nmi === true || (this.#general.busy && this.#general.operation.nmi === true);
     }
 
+    /** Whether NMI was last sampled low, with no edge waiting. */
+    get nmiQuiet() {
+        return !this.#hasNMI || (this.#nmiLevel === 0 && !this.#nmiPending);
+    }
+
     get haltedWithoutWake() {
         // Only RESET ends a shutdown.
         return !this.#haltOwed && (this.#status === 'shutdown' || this.#status === 'halted' && !this.nmiPending &&

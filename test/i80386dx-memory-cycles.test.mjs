@@ -1140,3 +1140,60 @@ test('paged ring 3 code with faults, locks and timer interrupts keeps its phases
         assert.ok(stepped !== 'compiled' || checkpoints > 10, String(checkpoints));
     }
 });
+
+// The handler counts in SI; a second edge inside it has to wait for its IRET.
+const NMI_LOOP = `
+    xor ax,ax
+    mov ds,ax
+    mov ss,ax
+    mov sp,7000h
+    mov si,0
+    mov word ptr [8],offset handler
+    mov word ptr [10],0f000h
+    mov cx,60
+again:
+    mov [500h],cx
+    push cx
+    pop bx
+    mov ss,ax
+    mov sp,7000h
+    add bx,[500h]
+    loop again
+    hlt
+    hlt
+handler:
+    inc si
+    mov [502h],si
+    mov ax,si
+    out 80h,al
+    xor ax,ax
+    iret`;
+
+for (const stepped of ['compiled', 'reference']) {
+    test(`direct memory cycles stop for an NMI beside ${stepped} phases`, () => {
+        let services = 0, total = 0;
+        // Shift the edges against the instructions, the frame and the handler.
+        for (let skew = 0; skew < (stepped === 'compiled' ? 24 : 4); skew++) {
+            const {state, direct} = compare({nmi: true, rom: program(NMI_LOOP)}, {
+                stepped, limit: 9000, budgets: [41, 61, 30 + skew],
+                before(board, turn) {
+                    if (turn % 9 === 4) board.stepPhase({nmiLevel: true});
+                    // A held level, and an edge soon after the last one.
+                    if (turn % 27 === 13) for (let i = 0; i < 6; i++) board.stepPhase({nmiLevel: true});
+                    if (turn % 27 === 5) board.stepPhase({nmiLevel: true});
+                }
+            });
+            assert.equal(state.cpu.lastVector, 2);
+            services += state.cpu.interruptCount;
+            total += direct;
+        }
+        assert.ok(services > 20 && total > 2000, `${services} services, ${total} direct cycles`);
+    });
+}
+
+test('an NMI from any source but the switch keeps every phase on the nets', () => {
+    const editWires = wires => wires.map(link => link.from !== 'nmi_switch' ? link :
+        {...link, from: 'inputs', fromTerminal: 'gnd'});
+    const {direct} = compare({nmi: true, rom: program(NMI_LOOP), editWires}, {limit: 1500});
+    assert.equal(direct, 0);
+});

@@ -123,7 +123,7 @@ once, and its writes, locked ones included, follow when it has ended. A TLB miss
 a fault, a task switch, a port access or a batch without room for the whole
 instruction takes it back and starts it again cycle by cycle, so its transfers
 and phases stay the same. Other wiring still settles every phase on the nets,
-as do address pipelining and NMI.
+as does address pipelining.
 
 | Protected-mode code, median host CPU of 5 runs | Before | After |
 |---|---:|---:|
@@ -2457,7 +2457,7 @@ of the three-revision cold boots and in every INTA round.
 
 ### Direct memory cycles
 
-On stock wiring without NMI, a compiled board whose memories all use their
+On stock wiring, a compiled board whose memories all use their
 registered models completes ordinary work without settling each phase in between:
 
 - Unwaited ROM, SRAM and text-page cycles run as whole four-phase cycles.
@@ -2473,6 +2473,8 @@ registered models completes ordinary work without settling each phase in between
 - An interrupt runs both acknowledge beats and its frame in the batch, if the
   vector table and the whole frame are ordinary real-mode memory.
 - Settled halted phases are skipped in one step.
+- With `nmi`, phases settle on the nets while the switch is high or an edge is
+  waiting, which includes one that arrives during the handler of another.
 
 A batch stops before the next PIT OUT0 edge. Pending DMA, HOLD, PIC or PIT
 work, LOCK#, other I/O and unmapped addresses use

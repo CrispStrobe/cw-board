@@ -94,7 +94,7 @@ with the same phases and diskette. See the
 
 **Next.** Most of the time in protected code is now the shared core's own
 execution, so planned 32-bit forms would have to replace that. Code which uses
-address pipelining or NMI still runs on the nets, at about 4,000 instructions a
+address pipelining still runs on the nets, at about 4,000 instructions a
 second for the pipelined test program. For real mode, whole instructions now
 take most of a stock boot's CPU time. The phases which still settle the nets one
 at a time, about 81,000 of 388 million, take roughly a twentieth. They are
