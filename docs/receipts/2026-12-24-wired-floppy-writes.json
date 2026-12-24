@@ -1,0 +1,72 @@
+{
+  "date": "2026-12-24",
+  "revisions": {
+    "9715b5b5": "9715b5b5e30ea6f591197ed86d297b86e57f7546",
+    "0a143511": "0a143511dee3c3f9f8ba25cc2f8e42c2214d7df8"
+  },
+  "host": {
+    "cpus": 4,
+    "model": "Intel Xeon (Skylake)",
+    "node": "v24.22.1",
+    "note": "Shared host under other load (load average about 14). One run at a time, revisions alternated each round. Wall time mostly shows that load."
+  },
+  "board": "PGA132, 640 KiB SRAM, COM1, PIT, PIC, AT DMA, writable floppy, compiled JavaScript scheduler",
+  "fixtures": {
+    "shellImageSha256": "3af1d6dfa9e8e3bc1fc37246fe09dbace71f25e6f79614580b5560ca552a3230"
+  },
+  "method": "Both commands typed on COM1 in one process, from a checkpoint of the first A:\\> prompt made by 9715b5b5. The second copies onto the diskette the first one left. Timed to the next prompt. The digest covers the board snapshot and serial output.",
+  "workloads": [
+    {
+      "workload": "COPY KERNEL.SYS K2.SYS",
+      "phases": 6621184,
+      "dmaBytes": 96256,
+      "rounds": 5,
+      "cpuMs": {
+        "9715b5b5": [4166, 4219, 4013, 4081, 4137],
+        "0a143511": [1148, 1184, 1195, 1017, 1050]
+      },
+      "wallMs": {
+        "9715b5b5": [12822, 11052, 12097, 12229, 14559],
+        "0a143511": [3854, 3441, 4228, 1524, 3444]
+      },
+      "medianCpuMs": {
+        "9715b5b5": 4137,
+        "0a143511": 1148
+      },
+      "pairedSavingPercent": {
+        "median": 72.4,
+        "range": [70.2, 75.1]
+      },
+      "digest": "f8dab88ffd38bad4a885",
+      "disketteSha256Prefix": "221f9a082f29a5331955"
+    },
+    {
+      "workload": "COPY SETUP.BAT S2.BAT",
+      "phases": 10316800,
+      "dmaBytes": 84480,
+      "rounds": 5,
+      "cpuMs": {
+        "9715b5b5": [2733, 2793, 2788, 2699, 2832],
+        "0a143511": [486, 499, 491, 544, 514]
+      },
+      "wallMs": {
+        "9715b5b5": [8407, 9395, 10642, 7624, 8404],
+        "0a143511": [1916, 1332, 1757, 1817, 1510]
+      },
+      "medianCpuMs": {
+        "9715b5b5": 2788,
+        "0a143511": 499
+      },
+      "pairedSavingPercent": {
+        "median": 82.1,
+        "range": [79.8, 82.4]
+      },
+      "digest": "2c21a8ff2be0a59e5307",
+      "disketteSha256Prefix": "cba05f99f31f1a44315d"
+    }
+  ],
+  "gaps": [
+    "The stock image and INT 13h multi-sector writes were not timed.",
+    "Only one host was used."
+  ]
+}
