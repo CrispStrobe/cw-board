@@ -43,7 +43,7 @@ const sourcePaths = ['scripts/measure-harris-hybrid-producers.mjs',
     'src/experimental/harris-80c286-memory-board.js', 'src/experimental/harris-boot-rom.js'];
 const sourceHashes = Object.fromEntries(sourcePaths.map(path => [path, hash(readFileSync(new URL(`../${path}`, import.meta.url)))]));
 for (const [path, expected] of Object.entries(build.sourceHashes)) {
-    assert.match(path, /^src\/experimental\/wired-kernel\/[a-z-]+\.c$/);
+    assert.match(path, /^src\/experimental\/wired-kernel\/[a-z0-9-]+\.c$/);
     const actual = hash(readFileSync(new URL(`../${path}`, import.meta.url)));
     assert.equal(actual, expected, `rebuild for changed source: ${path}`);
     sourceHashes[path] = actual;
