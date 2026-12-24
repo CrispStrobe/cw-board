@@ -1197,3 +1197,31 @@ test('an NMI from any source but the switch keeps every phase on the nets', () =
     const {direct} = compare({nmi: true, rom: program(NMI_LOOP), editWires}, {limit: 1500});
     assert.equal(direct, 0);
 });
+
+for (const stepped of ['compiled', 'reference']) {
+    test(`port 70h masks a wired NMI beside ${stepped} phases`, () => {
+        const mask = value => `mov al,${value}\nout 70h,al\n`;
+        const source = NMI_LOOP.replace('mov cx,60\n', `mov cx,60\n${mask('8fh')}`)
+            .replace('loop again\n', `loop again\n${mask('0fh')}mov cx,60\nlast:\nloop last\n`);
+        const pulses = {nmi: true, rtc: true, rom: program(source)};
+        let masked = 0;
+        const {state, direct} = compare(pulses, {
+            stepped, limit: 12000,
+            before(board, turn) {
+                const {cpu} = board.snapshot();
+                // Pulses in the masked loop are lost.
+                if (turn > 20 && turn < 60 && turn % 5 === 0) {
+                    board.stepPhase({nmiLevel: true});
+                    assert.deepEqual([cpu.interruptCount, board.snapshot().cpu.nmiPending], [0, false]);
+                    masked++;
+                }
+            }
+        });
+        assert.ok(masked > 4 && direct > 100, `${masked} pulses, ${direct} direct cycles`);
+        assert.equal(state.cpu.interruptCount, 0);
+        // A level held through the unmasking is an edge there.
+        const board = boot(stepped, pulses);
+        for (let phase = 0; phase < 12000; phase++) board.stepPhase({nmiLevel: phase > 1500});
+        assert.deepEqual([board.snapshot().cpu.interruptCount, board.snapshot().postByte], [1, 1]);
+    });
+}

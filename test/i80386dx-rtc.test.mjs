@@ -72,7 +72,6 @@ for (const backend of ['reference', 'compiled']) {
     test(`${backend}: the board refuses what its clock cannot do`, () => {
         assert.throws(() => finish(backend, write(0x0b, 0x42)), /UNSUPPORTED_RTC_MODE.*IRQ8/);
         assert.throws(() => finish(backend, write(0x07, 0x32)), /UNSUPPORTED_RTC_ACCESS/);
-        assert.throws(() => finish(backend, select(0x8b), {nmi: true}), /UNSUPPORTED_RTC_MODE.*NMI/);
         assert.equal(finish(backend, [...select(0x8d), 0xe4, 0x71, ...post]), 0x80);
         assert.throws(() => finish(backend, read(0), {rtc: false, rtcSeconds: undefined}), /UNMAPPED_CYCLE|FLOATING/);
     });

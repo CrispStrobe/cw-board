@@ -1722,8 +1722,10 @@ node scripts/run-i80386dx-memory-board.mjs --experimental --compiled --pga \
 ```
 
 Without a [second PIC](#second-pic) IRQ8 does not exist: enabling a clock
-interrupt faults, while its flags in register C can be polled. The NMI mask in bit 7 of
-port 70h faults on a board with `nmi`, since it does not reach that net.
+interrupt faults, while its flags in register C can be polled. With `nmi`, the
+switch reaches the CPU through this part, and bit 7 of port 70h masks it.
+Unmasking while the switch is high gives the CPU an edge. RESET clears the mask,
+whereas an AT starts with NMI masked.
 Daylight saving, the square wave and invalid dates fault too. Without the
 option the board has neither the part nor the ports, and its ROM and
 checkpoints are unchanged.

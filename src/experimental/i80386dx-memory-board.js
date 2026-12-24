@@ -719,7 +719,7 @@ export function createI80386DXMemoryBoard({
     const tone = speaker ? timer.counters[2] : null;
     const portB = speaker ? new Wired386DXPortB() : null;
     const dateClock = !rtc ? null : new Wired386DXRTC({
-        seconds: rtcSeconds, nmi, interrupts: atPIC, memoryKiB: sramBytes >>> 10,
+        seconds: rtcSeconds, interrupts: atPIC, memoryKiB: sramBytes >>> 10,
         disketteType: floppyBIOS ? wiredDisketteParameters(diskette.geometry).type : 0,
         equipment: (diskette ? 0x01 : 0) | (npx ? 0x02 : 0)
     });
@@ -812,7 +812,9 @@ export function createI80386DXMemoryBoard({
     }
     if (nmi) {
         parts.push({id: 'nmi_switch', pins: ['out'], outputs: ['out']});
-        wires.push(wire('nmi_switch', 'out', 'cpu', 'nmi'));
+        // With a clock, bit 7 of port 70h gates the switch.
+        wires.push(...(dateClock ? [wire('nmi_switch', 'out', 'rtc', 'nmi_in'), wire('rtc', 'nmi', 'cpu')] :
+            [wire('nmi_switch', 'out', 'cpu', 'nmi')]));
     }
     if (npx) {
         parts.push({id: 'npx', pins: ['nps1_n', 'nps2', 'cmd0_n', 'sten', 'w_r', 'reset', ...NPX_STATUS, ...DATA],
@@ -863,9 +865,9 @@ export function createI80386DXMemoryBoard({
     const floppyIRQ = Boolean(diskette && controller);
     const secondaryOutputs = ['hold_out', 'dack4_n', 'word_grant', ...wordOutputs];
     const devicePins = {dma_secondary: ['dreq4', 'hlda', 'eop_n', ...wordInputs, ...secondaryOutputs], isa_dma: ['dreq2', 'dack2_n', 'tc', 'eop_n'], com1: uartIRQ ? ['irq'] : [], fdc: floppyIRQ ? ['irq6'] : [], pit: ['clk0', 'gate0', 'reset', 'out0', ...(speaker ? ['clk2', 'gate2', 'out2'] : [])], port_b: ['gate2', 'speaker_data', 'out2'], pic: ['reset', ...PIC_IRQ, 'int', ...(interrupts ? ['inta_n'] : []), ...(secondary ? CASCADE_ADDRESS : [])],
-        rtc: clockIRQ ? ['irq'] : [], npx_port: ['reset', ...NPX_PORT_INPUTS, ...NPX_PORT_OUTPUTS, 'npx_reset'], pic_secondary: ['reset', ...PIC_IRQ, 'int', 'inta_n', ...CASCADE_ADDRESS]};
+        rtc: [...(clockIRQ ? ['irq'] : []), ...(nmi ? ['nmi_in', 'nmi'] : [])], npx_port: ['reset', ...NPX_PORT_INPUTS, ...NPX_PORT_OUTPUTS, 'npx_reset'], pic_secondary: ['reset', ...PIC_IRQ, 'int', 'inta_n', ...CASCADE_ADDRESS]};
     const deviceOutputs = {dma_secondary: secondaryOutputs, isa_dma: ['dack2_n', 'tc'], com1: devicePins.com1, fdc: devicePins.fdc, pit: speaker ? ['out0', 'out2'] : ['out0'], port_b: ['gate2', 'speaker_data'], pic: ['int', ...(secondary ? CASCADE_ADDRESS : [])],
-        rtc: devicePins.rtc, npx_port: [...NPX_PORT_OUTPUTS, 'npx_reset'], pic_secondary: ['int']};
+        rtc: devicePins.rtc.filter(pin => pin !== 'nmi_in'), npx_port: [...NPX_PORT_OUTPUTS, 'npx_reset'], pic_secondary: ['int']};
     for (const {id} of byteDevices) {
         parts.push({id, pins: [...BYTE_IO_PINS, ...(devicePins[id] ?? [])],
             outputs: [...DATA, ...(deviceOutputs[id] ?? [])]});
@@ -1213,6 +1215,7 @@ export function createI80386DXMemoryBoard({
     const driveDMAHold = dma ? bindOutput('dma', 'hold_out') : null;
     const driveExternalHold = hold && !dma ? bindOutput('hold_switch', 'out') : null;
     const driveNMI = nmi ? bindOutput('nmi_switch', 'out') : null;
+    const nmiGate = nmi && dateClock ? {read: bindInput('rtc', 'nmi_in'), drive: bindOutput('rtc', 'nmi')} : null;
     const driveCascadeHold = cascade ? bindOutput('dma_secondary', 'hold_out') : null;
     const cascadeGrantPins = compiled && cascade ?
         bindBusOutput(circuit.bind('dma_secondary'), ['dack4_n', 'word_grant']) : null;
@@ -1636,6 +1639,7 @@ export function createI80386DXMemoryBoard({
             if (timer && phases === 0) inputsChanged = driveTimerOutput(pitOutput) || inputsChanged;
             if (reset || peripheralOutputsDirty) inputsChanged = drivePeripheralOutputs(reset) || inputsChanged;
             if (inputsChanged) circuit.settle();
+            if (nmiGate && nmiGate.drive(Number(nmiGate.read() === 1 && !dateClock.nmiMasked))) circuit.settle();
             if (npxPort) {
                 const {reset: readReset, driveReset} = coprocessorPortPins;
                 if (driveReset(coprocessorPort.advanceReset(readReset()))) circuit.settle();
@@ -2256,7 +2260,7 @@ export function createI80386DXMemoryBoard({
         // The controller raises HALT# in the phase after the cycle.
         if (haltLevel === 0) return false;
         // Only stepPhase raises the NMI switch, so a sampled low lasts for the batch.
-        if (nmi && !cpu.nmiQuiet) return false;
+        if (nmi && (!cpu.nmiQuiet || nmiGate?.read() === 1)) return false;
         if (controller) {
             if (picInputsChanged()) sampleAfterPICReset = true;
             if (sampleAfterPICReset || picOutputDirty) return false;
