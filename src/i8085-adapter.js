@@ -1,40 +1,36 @@
 // SPDX-License-Identifier: MIT
 // Boundary-A adapter for I8085Machine. The core owns instructions and bus
-// traces; this wrapper supplies machine-time, ROM loading, serial refusal and
-// the board bridge for a wired 8085 trainer: I/O writes drive any seated
-// 74HC374 output latch and I/O reads sample any seated 74HC244 input buffer.
+// traces; this wrapper supplies machine-time, ROM loading and serial refusal.
 import { I8085Machine } from './i8085.js';
 import { createClassicCpuAdapter } from './classic-cpu-debug.js';
 
 export function createI8085Adapter(options = {}) {
-    let board = null;
-    let outId = null;
-    let inId = null;
-
-    const publishOut = (value) => {
-        if (!board || !outId) return;
-        for (let bit = 0; bit < 8; bit++) {
-            board.setPin(`${outId}.q${bit}`, 'pushpull', !!(value & (1 << bit)));
-        }
-    };
-
-    const sampleIn = () => {
-        if (!board || !inId) return null;
-        let value = 0;
-        for (let bit = 0; bit < 8; bit++) {
-            const group = bit < 4 ? 1 : 2;
-            const index = bit < 4 ? bit : bit - 4;
-            if (board.readPin(`${inId}.${group}a${index}`)) value |= 1 << bit;
-        }
-        return value;
-    };
-
-    const machine = options.machine ?? new I8085Machine({
-        aleConnected: options.aleConnected,
-        onIoWrite: (port, value) => publishOut(value),
-        onIoRead: (port) => sampleIn(),
-    });
+    const machine = options.machine ?? new I8085Machine(options);
     if (!(machine instanceof I8085Machine)) throw new TypeError('I8085 adapter requires an I8085Machine');
+    let input = null;
+    let output = null;
+    const publishOut = value => {
+        if (!adapter.board || !output) return;
+        for (let bit = 0; bit < 8; bit++) {
+            adapter.board.setPin(output + '.q' + bit, 'pushpull', Boolean(value & (1 << bit)));
+        }
+    };
+    const {onIoRead, onIoWrite} = machine.hooks;
+    machine.hooks = {
+        onIoRead(port) {
+            if (!adapter.board || !input) return onIoRead?.(port);
+            let value = 0;
+            for (let bit = 0; bit < 8; bit++) {
+                const pin = input + '.' + (bit < 4 ? '1a' : '2a') + (bit & 3);
+                if (adapter.board.readPin(pin)) value |= 1 << bit;
+            }
+            return value;
+        },
+        onIoWrite(port, byte) {
+            onIoWrite?.(port, byte);
+            publishOut(byte);
+        }
+    };
     const clockHz = options.clockHz ?? 1_000_000;
     const adapter = createClassicCpuAdapter({
         machine,
@@ -48,23 +44,16 @@ export function createI8085Adapter(options = {}) {
             machine.reset();
         },
     });
-
-    const attachBoard = adapter.attachBoard.bind(adapter);
-    adapter.attachBoard = (nextBoard) => {
-        board = nextBoard || null;
+    const attachBoard = adapter.attachBoard;
+    adapter.attachBoard = board => {
         const parts = board?.getParts?.() || board?.parts || [];
-        outId = parts.find((part) => part.kind === '74hc374')?.id ?? null;
-        inId = parts.find((part) => part.kind === '74hc244')?.id ?? null;
-        attachBoard(nextBoard);
-        if (board && outId) publishOut(0);
+        const classicCpu = parts.some(part => part.kind === 'i8085');
+        input = classicCpu ? parts.find(part => part.kind === '74hc244')?.id : null;
+        output = classicCpu ? parts.find(part => part.kind === '74hc374')?.id : null;
+        attachBoard(board);
+        publishOut(machine.ioWrites.at(-1)?.value ?? 0);
         return adapter;
     };
-    adapter.detachBoard = () => {
-        board = null;
-        outId = null;
-        inId = null;
-    };
-
     if (options.rom) adapter.loadRom(options.rom);
     return adapter;
 }

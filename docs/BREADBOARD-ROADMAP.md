@@ -943,3 +943,51 @@ stepping advances an attached board's clock across resets. These tests
 cover the instruction-level model and the debugger/media contract.
 Circuit Editor still needs saved circuits and controls that expose the ELF
 switches and Q output, the 8085 bus, and the MC6809 trainer console.
+
+### Wired trainer headers
+
+The Circuit model registers the cdp1802-elf, i8085-trainer and
+m6809-trainer devices. Each runs the existing instruction model from a
+saved byte list and advances on the board timeline. The RUN input
+controls execution. instructionHz determines the teaching rate.
+
+- The ELF samples EF1 through EF4 and drives Q. The depositByte control
+  accepts one byte in LOAD, and dmaByte invokes the core DMA input.
+- The 8085 maps the IN0 switch and the OUT0 and OUT1 latches to port
+  $42. RST75 and TRAP switches are edge inputs to the core. The 8085
+  external bus still needs a separate Circuit wiring model.
+- The MC6809 exposes the PIA at $A010–$A013 and the ACIA at
+  $A000–$A001. PA0 is sampled from the solver and PB0 drives the solver
+  when its DDR bit is set. The serialIn control supplies one received
+  byte while the ACIA is ready. Bytes sent by the chip are visible in
+  the serial log. This is the ACIA byte interface.
+
+### Placed 8085 latch and SRAM
+
+The i8085-bus-trainer uses the same instruction decoder as the debugger.
+It yields each bus request to the Circuit solver. AD carries the low address
+while ALE is high. After the latch closes, the trainer asserts one read or
+write strobe. The CPU releases AD for memory reads, and the placed 62256
+drives the read byte. On writes the CPU drives AD until /WE rises. A placed
+74HC32 combines A15 and IO/M to select the SRAM only below $8000 on memory
+cycles. The trainer's port $42 latch remains inside the trainer module.
+
+The wired checks observe both SRAM locations, a fetch from placed SRAM,
+readback, a deselected $8000 write, and a port write with the SRAM disabled.
+Opening the ALE link holds the 74HC373 outputs and changes the effective
+addresses. The phase intervals are instructional. This fixture qualifies
+signal order and bus ownership at those boundaries.
+
+### Wake the wired 8085 from HLT
+
+The processor accepts a pending maskable interrupt only after the
+instruction following EI. DI cancels that enable and TRAP can enter its
+handler with maskable interrupts disabled. On entry the core leaves HLT,
+disables maskable interrupts and writes the next PC onto the stack. The
+wired bus tests witness both stack bytes in the placed SRAM and a fetch
+from each vector. RET returns to the instruction following HLT.
+[8080/8085 Assembly Language Programming Manual, chapter 3](https://www.bitsavers.org/components/intel/8085/9800301C_8080_8085_Assembly_Language_Programming_Manual_Nov78.pdf#page=77)
+
+The extracted 8085 map now requires ALE at the latch enable and active
+latch outputs. The memory decode sweep sets IO/M to its memory-cycle
+level. An open ALE or /OE connection refuses the extracted map.

@@ -101,16 +101,16 @@ export class M6821 {
     const r = reg & 3;
     if (r === 0) {
       if (!(this.cra & 0x04)) return this.ddra;
-      const value = (this.ora & this.ddra) | (this.inA & ~this.ddra & 0xff);
       this.hooks.onPortRead?.('a', this.ddra);
+      const value = (this.ora & this.ddra) | (this.inA & ~this.ddra & 0xff);
       if (this.cra & 0xc0) { this.cra &= ~0xc0; this._syncIrq(); }
       return value & 0xff;
     }
     if (r === 1) return this.cra & 0xff;
     if (r === 2) {
       if (!(this.crb & 0x04)) return this.ddrb;
-      const value = (this.orb & this.ddrb) | (this.inB & ~this.ddrb & 0xff);
       this.hooks.onPortRead?.('b', this.ddrb);
+      const value = (this.orb & this.ddrb) | (this.inB & ~this.ddrb & 0xff);
       if (this.crb & 0xc0) { this.crb &= ~0xc0; this._syncIrq(); }
       return value & 0xff;
     }

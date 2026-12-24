@@ -15,6 +15,8 @@ const range = (first, last, terminal, firstId = first) => Array.from(
   }));
 const ports = (names, width) => names.flatMap((name, port) =>
   range(0, width - 1, `p${name}`, port * width));
+const stm32InterfacePins = [...range(0, 7, 'pa'), { pin: 9, terminal: 'pa9' },
+  { pin: 10, terminal: 'pa10' }, { pin: 17, terminal: 'pb1' }];
 const profile = (kind, label, nominalVoltage, numbering, help, pins) => Object.freeze({
   kind, label, nominalVoltage, numbering, help,
   execution: 'host-driven-circuit', hardware: false, nativeInterpreter: false,
@@ -76,7 +78,10 @@ export const PORTABLE_GPIO_PROFILES = Object.freeze([
     ports(['a', 'b', 'c', 'd'], 8).filter(({ pin }) => pin < 4 || pin >= 8)),
   profile('stm32f030', 'STM32F030 TSSOP-20', 3.3, '16 * port index + bit (A = 0)',
     'PA0–PA7, PA9 and PA10 keep their bit numbers; PB1 uses 17. Boot, reset, crystal and SWD pads are excluded.',
-    [...range(0, 7, 'pa'), { pin: 9, terminal: 'pa9' }, { pin: 10, terminal: 'pa10' }, { pin: 17, terminal: 'pb1' }]),
+    stm32InterfacePins),
+  profile('stm32g030', 'STM32G030 GPIO interface', 3.3, '16 * port index + bit (A = 0)',
+    'On a 3.3 V STM32G030 bench, PA0–PA7, PA9 and PA10 keep their bit numbers; PB1 uses 17. Only declared digital pads are available.',
+    stm32InterfacePins),
   profile('eater6502', 'Eater 6502 VIA', 5, 'VIA1 PA = 0–7; PB = 8–15',
     'VIA1.PA0–PA7 use 0–7 and VIA1.PB0–PB7 use 8–15. The host drives the circuit pads without running the 6502 CPU.',
     [...range(0, 7, 'via1.pa'), ...range(0, 7, 'via1.pb', 8)]),
@@ -106,7 +111,14 @@ export function resolvePortableGpioController(board) {
     (profiles.has(part.kind) || getDevice(part.kind)?.gpioFollowsPinStates));
   if (controllers.length !== 1) throw unavailable('BASIC circuit simulation requires exactly one GPIO controller');
   const controller = controllers[0];
-  const selected = profiles.get(controller.kind);
+  // Existing STM32G030 drawings use the generic MCU body and identify the
+  // interface in params. The body drives GPIO at the board's logic voltage.
+  const profileKind = controller.kind === 'mcu' && controller.params?.device === 'stm32g030'
+    ? 'stm32g030' : controller.kind;
+  const selected = profiles.get(profileKind);
+  if (profileKind === 'stm32g030' && board.vcc !== selected.nominalVoltage) {
+    throw unavailable('The STM32G030 GPIO interface requires a 3.3 V bench');
+  }
   if (!selected) throw unavailable(`BASIC circuit simulation does not support ${controller.kind}`);
   if (controller.kind !== 'mcu') {
     const model = getDevice(controller.kind);
@@ -124,7 +136,7 @@ export function resolvePortableGpioController(board) {
   const pinMap = [];
   for (const terminal of controller.terminals) {
     if (typeof terminal !== 'string') throw unavailable('The circuit controller has an invalid terminal');
-    const pin = logicalPinForTerminal(controller.kind, terminal);
+    const pin = logicalPinForTerminal(profileKind, terminal);
     if (pin === null) continue;
     if (seen.has(pin)) throw unavailable(`The circuit controller has duplicate logical pin ${pin}`);
     seen.add(pin);

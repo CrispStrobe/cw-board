@@ -16,6 +16,7 @@ export function createI8085DebugTarget(adapterOrOptions = {}, options = {}) {
         getPc: () => machine.pc & 0xffff,
         setPc: (value) => { machine.pc = value & 0xffff; },
         regs: () => ({ ...machine.registers(), cycles: machine.cycles }),
+        isHalted: () => machine.halted && !machine.canAcceptInterrupt(),
         isFaulted: () => !!machine.fault,
         faultOf: () => machine.fault,
     });

@@ -180,3 +180,18 @@ test('MC6809 binary replacement respects a relocated ROM and keeps RAM and the r
   assert.deepEqual(target.readMem('mem', base, replacement.length), replacement);
   assert.equal(adapter.capabilities.serial, false);
 });
+
+test('8085 debugger resumes a halted processor after a newly accepted interrupt', async () => {
+  const rom = new Uint8Array(0x3e);
+  rom.set([0xfb, 0x76, 0x76]); // EI; HLT; HLT
+  rom[0x3c] = 0xc9; // RET
+  const {target, adapter} = await createDebugTarget('i8085', {rom});
+  target.run();
+  assert.equal(target.runFor(100_000), 'halted');
+  assert.equal(target.regs().pc, 2);
+  adapter.machine.raiseInterrupt('rst75');
+  target.run();
+  assert.equal(target.runFor(100_000), 'halted');
+  assert.equal(target.regs().pc, 3);
+  assert.deepEqual([...target.readMem('mem', 0xfffc, 2)], [2, 0]);
+});
