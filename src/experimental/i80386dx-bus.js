@@ -1,4 +1,5 @@
 import {CircuitFault, bitPins, bitDrives, readBits} from './digital-circuit.js';
+import {NPX_DATA_PORT, NPX_OPCODE_PORT} from './i80386dx-npx.js';
 
 const ADDRESS = bitPins('a', 32).slice(2);
 const DATA = bitPins('d', 32);
@@ -25,6 +26,9 @@ const CYCLES = Object.freeze({
     halt: [1, 1, 0],
     shutdown: [1, 1, 0]
 });
+
+// The only I/O cycles beyond the 64 KiB of ports.
+const COPROCESSOR_ADDRESSES = new Set([NPX_OPCODE_PORT, NPX_DATA_PORT]);
 
 function byteWidthMask(width) {
     return 0xffffffff >>> (32 - 8 * width);
@@ -178,7 +182,7 @@ export class I80386DXBus {
             throw new RangeError('LOCK# requires an operand memory cycle');
         }
         const maxAddress = memory ? 0xffffffff : 0xffff;
-        if (!Number.isInteger(address) || address < 0 || address > maxAddress ||
+        if (!Number.isInteger(address) || address < 0 || (address > maxAddress && !COPROCESSOR_ADDRESSES.has(address)) ||
             !Number.isInteger(width) || width < 1 || width + (address & 3) > 4) {
             throw new RangeError('cycle must fit within one aligned bus word');
         }

@@ -1,5 +1,6 @@
 import {CircuitFault} from './digital-circuit.js';
 import {stampOf} from './i80386dx-direct-instructions.js';
+import {NPX_BUSY_N, NPX_ERROR_N, NPX_PEREQ} from './i80386dx-npx-cpu.js';
 import {ExperimentalI80386, I80386Fault, UnsupportedI80386} from './i80386.js';
 
 /*
@@ -142,6 +143,12 @@ function fetchWhole(entry, store, address, available, default32) {
 
 const createWrites = () => Array.from({length: 16}, () => ({address: 0, width: 0, value: 0}));
 
+// Samples of the coprocessor's status pins. They wait for a level, not for a cycle.
+const NPX_READY = 'npx-ready', NPX_TRANSFER = 'npx-transfer';
+const isSample = ({kind}) => kind === NPX_READY || kind === NPX_TRANSFER;
+// A31 on an I/O cycle selects the coprocessor, beyond the 64 KiB of ports.
+const COPROCESSOR_PORTS = 0x80000000;
+
 function laneWidth(address, bytesLeft) { return Math.min(bytesLeft, 4 - (address & 3)); }
 
 export class I80386DXGeneralPath {
@@ -248,7 +255,24 @@ export class I80386DXGeneralPath {
         return this.#drain() && this.#run();
     }
 
-    /** The bus cycle which the operation waits for. */
+    /** The operation waits for the coprocessor's status pins. */
+    get sampling() { return this.#issued < this.#log.length && isSample(this.#log[this.#issued]); }
+
+    /** Sample the status pins at the start of a bus state; true once the operation has retired. */
+    sample(read) {
+        const levels = read('busy_n') * NPX_BUSY_N | read('error_n') * NPX_ERROR_N | read('pereq') * NPX_PEREQ;
+        while (this.#busy && this.sampling) {
+            const entry = this.#log[this.#issued];
+            if (!(levels & (entry.kind === NPX_READY ? NPX_BUSY_N : NPX_BUSY_N | NPX_PEREQ))) return false;
+            entry.value = levels;
+            entry.done = 1;
+            this.#issued++;
+            if (this.#issued === this.#log.length && this.#run()) return true;
+        }
+        return false;
+    }
+
+    /** The bus cycle which the operation waits for; null while it samples pins. */
     get request() {
         const entry = this.#log[this.#issued];
         return this.#transferAt(entry, entry.done);
@@ -265,13 +289,15 @@ export class I80386DXGeneralPath {
     }
 
     #transferAt(entry, done) {
+        if (isSample(entry)) return null;
         const transfer = this.#transfer;
         const {address, width} = entry;
         const updating = entry.kind === 'page-update';
         transfer.kind = updating ? (entry.reading ? 'memory-read' : 'memory-write') : entry.kind;
         const port = entry.kind === 'io-read' || entry.kind === 'io-write';
-        transfer.address = port ? (address + done) & 0xffff : (address + done) >>> 0;
-        transfer.width = port ? 1 : laneWidth(transfer.address, width - done);
+        const byteWide = port && address < COPROCESSOR_PORTS;
+        transfer.address = byteWide ? (address + done) & 0xffff : (address + done) >>> 0;
+        transfer.width = byteWide ? 1 : laneWidth(transfer.address, width - done);
         transfer.value = 0;
         if (transfer.kind === 'memory-write' || transfer.kind === 'io-write') {
             transfer.value = transfer.width === 4 ? entry.value :
@@ -317,6 +343,7 @@ export class I80386DXGeneralPath {
         const store = this.#store, log = this.#log;
         while (this.#issued < log.length) {
             if (store === null || store.completed >= this.#limit || store.paused) return false;
+            if (this.sampling) return false;
             const {kind, address, width, value, locked} = this.request;
             if (locked) return false;
             let result = value;
@@ -562,9 +589,22 @@ export class I80386DXGeneralPath {
         else this.#output('memory-write', address, width, value);
     }
 
+    /** The levels of BUSY#, ERROR# and PEREQ once the awaited one is there. */
+    levels(kind) {
+        if (this.#whole) throw BLOCKED;
+        return this.#input(kind, 0, 1, false);
+    }
+
     // The devices sit on an 8-bit bus: a wider port access is ordered bytes.
-    inPort(address, width) { return this.#input('io-read', address, width >>> 3); }
-    outPort(address, value, width) { this.#output('io-write', address, width >>> 3, value); }
+    inPort(address, width) {
+        if (this.#whole) throw BLOCKED;
+        return this.#input('io-read', address, width >>> 3);
+    }
+
+    outPort(address, value, width) {
+        if (this.#whole) throw BLOCKED;
+        this.#output('io-write', address, width >>> 3, value);
+    }
 
     /** Push order: the last value of a frame has the highest address. */
     writeFrame(physical, bytes, values) {

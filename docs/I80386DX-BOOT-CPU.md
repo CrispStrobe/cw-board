@@ -93,7 +93,7 @@ level. The memory-board circuit refuses wires on NC positions and the
 package requires a driven CLK2. The optional bus-hold lesson enables
 HOLD and HLDA. LOCK# is asserted during the interrupt-acknowledge pair.
 [Address pipelining](I80386DX-BUS.md#address-pipelining) is optional.
-Coprocessor requests are refused.
+A [387](#numeric-coprocessor) is optional.
 The CPU accepts maskable interrupts only with the optional wired PIC
 interrupt path.
 The caller still defines the simulated phase boundaries. A connected
@@ -140,7 +140,7 @@ Some details are approximate:
 - Code reads ahead of an instruction which faults may be repeated.
 - Such a read may set the accessed bit of the next code page.
 
-There is no 387. These raise an error on the host instead of running: enabled
+These raise an error on the host instead of running: enabled
 hardware breakpoints, DR7.GD, `MOV` to or from DR4 and DR5, the TR6 and TR7
 test registers, the TSS debug trap bit, opcode `F1`, and some exception
 deliveries into conforming code segments.
@@ -1762,6 +1762,50 @@ unchanged.
 
 ```sh
 node --test test/i80386dx-at-pic.test.mjs
+```
+
+## Numeric coprocessor
+
+`npx: true` adds an 80387, the part `npx`. M/IO# is wired to its NPS1#, A31 to
+NPS2 and A2 to CMD0#, STEN is high, and its BUSY#, ERROR# and PEREQ go to the
+CPU. The CPU writes each opcode to 800000F8h and moves operands as 32-bit
+cycles at 800000FCh once PEREQ asks for them. `WAIT` and the waiting
+instructions hold until BUSY# is high, then raise #MF if ERROR# is low.
+Rewiring any of these pins has the effect it has on a bench: without STEN the
+opcode finds no target, and with BUSY# held low the CPU waits for ever.
+
+After RESET the 387 holds ERROR# low, from which the CPU sets CR0.ET. The
+floppy BIOS then runs `FNINIT` and reports the coprocessor in INT 11h and in
+the clock's equipment byte. A ROM of your own has to run `FNINIT` itself.
+
+The numeric unit computes with 80-bit registers and covers the 387's
+instructions. Its test vectors come from the x87 unit of a current processor,
+not from a real 387. `FNSTENV` and `FNSAVE` write the 16-bit and 32-bit images of
+real and protected mode; the CPU keeps the instruction and data pointers.
+
+These details are choices of the model, or not checked against a datasheet:
+
+- Execution times are rough figures. Do not measure 387 timing with them.
+- The layout of the opcode word, CMD0# on A2, and the order in which the 387's
+  own state crosses the bus.
+- The 387 answers when the board acknowledges a cycle. It has no ADS#, READY#
+  or READYO# of its own and adds no wait states.
+
+These differ from a PC AT:
+
+- An operand beyond its segment raises #GP or #SS, not vector 9.
+- ERROR# goes to the CPU, which raises vector 16. An AT sends it to IRQ13 and
+  has a latch at port F0h.
+- With CR0.ET clear, the 80287's 16-bit protocol, ESC raises an error on the host.
+
+Instructions for the 387 run on the nets, not in memory batches. The option needs
+the JavaScript bus. Without it the board, its ROM and its checkpoints are
+unchanged. FreeDOS boots with it:
+
+```sh
+node scripts/run-i80386dx-memory-board.mjs --experimental --compiled --pga \
+  --floppy-image=freedos.img --npx
+node --test test/i80387-numeric.test.mjs test/i80386dx-npx.test.mjs
 ```
 
 ## FreeDOS device configuration

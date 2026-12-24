@@ -385,7 +385,8 @@ decodes its ModR/M effective address without an operand bus access: no external
 device exists to read or write the operand, so store forms such as FNSTCW leave
 memory unchanged. A reset profile that declares a coprocessor still refuses
 ESC execution unless an external coprocessor backend is added; it does not
-invent x87 results.
+invent x87 results. The wired 386DX board has such a backend, an optional
+[80387](I80386DX-BOOT-CPU.md#numeric-coprocessor).
 
 An application runner can pass `rejectUnsupportedX87: true` to the 386 adapter
 to stop on x87 instructions in protected 32-bit guest code with no coprocessor.

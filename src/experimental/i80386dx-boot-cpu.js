@@ -3,6 +3,7 @@ import {TEXT_COLUMNS, TEXT_ROWS} from './i80386dx-video-rom.js';
 import {ExperimentalI80386, I80386Fault, SEG_CS, SEG_DS, SEG_ES, SEG_SS} from './i80386.js';
 import {I80386DXBus} from './i80386dx-bus.js';
 import {I80386DXGeneralPath} from './i80386dx-general-path.js';
+import {I80386DXCoprocessorInterface} from './i80386dx-npx-cpu.js';
 import {directPlan, runDirectInstructions} from './i80386dx-direct-instructions.js';
 import {NativeI80386DXBus} from './wired-kernel/i80386dx-bus.js';
 
@@ -34,6 +35,7 @@ const HALT_REQUESTS = Object.freeze({
 });
 const NEEDS_GENERAL_PATH = Object.freeze({name: 'needs-general-path'});
 const PAGING_OR_PROTECTED = 0x80000001;
+const CR0_EXTENSION_TYPE = 0x10;
 const TRAP_RESUME_OR_VIRTUAL = 0x30100;
 
 // The instruction forms whose external accesses are planned in advance. The
@@ -1302,11 +1304,12 @@ export class I80386DXBootCPU {
         cpu.eip = REHEARSAL_CODE;
     }
 
+    #npx = null;
     #nativeRegion = null;
     #nativePending = false;
     #nativePhases = 0;
 
-    constructor({enabled = false, interrupts = false, nmi = false, hold = false, serialTeletype = false, floppyBIOS = false, atPIC = false, pipelining = false, haltCycle = false, nativeBusModule} = {}) {
+    constructor({enabled = false, interrupts = false, nmi = false, hold = false, serialTeletype = false, floppyBIOS = false, atPIC = false, pipelining = false, haltCycle = false, npx = false, nativeBusModule} = {}) {
         this.#haltCycle = haltCycle;
         this.#interrupts = interrupts;
         this.#serialTeletype = serialTeletype;
@@ -1395,6 +1398,7 @@ export class I80386DXBootCPU {
             }
         }, {hardwareReset: true, cpuProfile: 'strict386'});
         general.attach(this.#cpu, this.#staged);
+        if (npx) this.#npx = this.#cpu._npx = new I80386DXCoprocessorInterface(this.#cpu, kind => general.levels(kind));
         this.#publish();
     }
 
@@ -1402,6 +1406,7 @@ export class I80386DXBootCPU {
         const part = this.#bus.part(id);
         if (this.#interrupts) part.pins.push('intr');
         if (this.#hasNMI) part.pins.push('nmi');
+        if (this.#npx) part.pins.push('busy_n', 'error_n', 'pereq');
         return part;
     }
 
@@ -1419,7 +1424,8 @@ export class I80386DXBootCPU {
             bus: this.#bus.saveState(), status: this.#status,
             nmiLevel: this.#nmiLevel, nmiPending: this.#nmiPending,
             interruptCount: this.#interruptCount, softwareInterruptCount: this.#softwareInterruptCount,
-            lastVector: this.#lastVector, tlb: this.#general.saveState()
+            lastVector: this.#lastVector, tlb: this.#general.saveState(),
+            ...(this.#npx ? {npx: this.#npx.saveState()} : {})
         });
     }
 
@@ -1428,6 +1434,7 @@ export class I80386DXBootCPU {
         this.#cpu._restoreInstruction(instruction);
         Object.assign(this.#cpu, {cycles, cr0, cr2, cr3, cr4, gdtr, idtr, shutdown});
         this.#general.restoreState(state.tlb);
+        this.#npx?.restoreState(state.npx);
         this.#planned = this.#allowsPlannedForms();
         this.#bus.restoreState(state.bus);
         this.#status = state.status;
@@ -1467,7 +1474,11 @@ export class I80386DXBootCPU {
         try {
             const reset = read('reset') === 1;
             if (reset) this.#reset();
-            else if (this.#status === 'reset') this.#status = 'running';
+            else if (this.#status === 'reset') {
+                this.#status = 'running';
+                // An 80387 pulls ERROR# low from reset until it is initialised.
+                if (this.#npx && read('error_n') === 0) this.#cpu.cr0 |= CR0_EXTENSION_TYPE;
+            }
             else if (this.#status === 'faulted') {
                 throw new CircuitFault('RESET_REQUIRED', 'assert RESET to recover boot CPU');
             }
@@ -1477,6 +1488,7 @@ export class I80386DXBootCPU {
                 this.#nmiLevel = level;
             }
             if (!reset && this.#bus.canSubmit && (this.#bus.locked || !(this.#holdEnabled && read('hold') === 1))) {
+                if (this.#npx && this.#general.busy && this.#general.sampling && this.#general.sample(read)) this.#retireGeneral();
                 if (this.#atInstructionBoundary()) this.#acceptInterrupt(read);
                 const request = this.#nextRequest();
                 if (request) {
@@ -2319,6 +2331,7 @@ export class I80386DXBootCPU {
         this.#haltOwed = false;
         this.#planned = true;
         this.#cpu.hardwareReset();
+        this.#npx?.reset();
         this.#status = 'reset';
         this.#byteCount = 0;
         this.#nextDecodeLength = 0;
