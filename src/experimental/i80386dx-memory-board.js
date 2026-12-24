@@ -61,6 +61,7 @@ const COM1_9600_8N1 = [
 const PIC_BASE = 0x20;
 const PIC_IRQ = bitPins('ir', 8);
 const PIT_BASE = 0x40;
+const PORT_B_BASE = 0x60;
 const PIT_CLOCK_HALF_PERIOD = 4;
 const MEMORY_CYCLE_PHASES = 4;
 const FLOPPY_BYTE_PHASES = 8;
@@ -519,13 +520,24 @@ function byteIOAddress(read) {
     return address === null ? null : address * 4;
 }
 
-function validateTimerAccess(register, write, value) {
-    if (register !== 0 && (register !== 3 || !write || (value & 0xc0))) {
-        throw new CircuitFault('UNSUPPORTED_PIT_PORT', 'wired PIT supports counter 0 and its control word');
+function validateTimerAccess(register, write, value, speaker) {
+    const counter = register === 3 ? write ? value >> 6 : 3 : register;
+    if (counter !== 0 && !(speaker && counter === 2)) {
+        throw new CircuitFault('UNSUPPORTED_PIT_PORT',
+            `wired PIT supports counter 0${speaker ? ', counter 2' : ''} and ${speaker ? 'their control words' : 'its control word'}`);
     }
     if (register === 3 && (value & 0x30) && ((value & 1) || ![0, 2, 3].includes((value >> 1) & 7))) {
         throw new CircuitFault('UNSUPPORTED_PIT_MODE', 'wired PIT supports binary modes 0, 2 and 3');
     }
+}
+
+/** System port B at 61h: the counter 2 gate, the speaker enable and the OUT2 level. */
+class Wired386DXPortB {
+    constructor() { this.reset(); }
+    reset() { this.latch = 0; }
+    write(_register, value) { this.latch = value & 0x0f; }
+    // Reading has no side effect, and the board supplies the value from the nets.
+    read() {}
 }
 
 /** ICW1 also restores fixed priority with IR7 lowest, and clears special mask mode. */
@@ -569,6 +581,8 @@ export function createI80386DXMemoryBoard({
     cpuPackage = 'signals',
     com1 = false,
     pit = false,
+    speaker = false,
+    onSpeaker,
     pic = false,
     interrupts = false,
     nmi = false,
@@ -623,6 +637,11 @@ export function createI80386DXMemoryBoard({
     if (!(rom instanceof Uint8Array) || rom.length !== ROM_SIZE) throw new RangeError('ROM must be a 64 KiB Uint8Array');
     if (typeof com1 !== 'boolean') throw new TypeError('com1');
     if (typeof pit !== 'boolean') throw new TypeError('pit');
+    if (typeof speaker !== 'boolean') throw new TypeError('speaker');
+    if (speaker && (!pit || nativePITModule)) throw new RangeError('speaker requires the wired JavaScript timer');
+    if (onSpeaker !== undefined && (!speaker || typeof onSpeaker !== 'function')) {
+        throw new TypeError('onSpeaker requires the speaker and a function');
+    }
     if (typeof pic !== 'boolean') throw new TypeError('pic');
     if (typeof romLowAlias !== 'boolean') throw new TypeError('romLowAlias');
     if (!['reference', 'compiled'].includes(netBackend)) throw new RangeError('netBackend');
@@ -641,19 +660,28 @@ export function createI80386DXMemoryBoard({
     // Preview read-to-clear registers before retiring the CPU transfer.
     let pitOutput = 0, pitClock = 0, pitTicks = 0, timerLevel = 0, timerPhases = 0;
     if (nativePITModule && !pit) throw new RangeError('native PIT requires the wired timer');
-    const capturePIT = (channel, level) => { if (channel === 0) pitOutput = level; };
+    // Counter 2 shares the divider and sounds the speaker through port B.
+    let toneOutput = 0, toneClock = 0, speakerLevel = 0, speakerEdges = 0;
+    const capturePIT = (channel, level) => {
+        if (channel === 0) pitOutput = level;
+        else if (channel === 2) toneOutput = level;
+    };
     const timer = !pit ? null : nativePITModule ?
         new NativeI80386DXPIT(nativePITModule, capturePIT) : new I8254({holdMode2Low: true, onOutput: capturePIT});
     const setPITGate = !timer ? null : nativePITModule ? level => timer.setGate(level) :
         level => timer.counters[0].setGate(level);
     const tickPIT = !timer ? null : nativePITModule ? () => timer.tick() : () => timer.counters[0].advance(1);
+    const tone = speaker ? timer.counters[2] : null;
+    const portB = speaker ? new Wired386DXPortB() : null;
     let picOutputDirty = true;
     const controller = pic ? new Wired8259({onInterrupt: () => { picOutputDirty = true; }}) : null;
     const byteDevices = [];
     if (uart) byteDevices.push({id: 'com1', base: COM1_BASE, size: 8, core: uart, peek: register => uart.peek(register)});
     if (timer) byteDevices.push({id: 'pit', base: PIT_BASE, size: 4, core: timer,
         ...(nativePITModule ? {peek: () => timer.peek()} : {preview: new I8254()}),
-        validate: validateTimerAccess});
+        validate: (register, write, value) => validateTimerAccess(register, write, value, speaker)});
+    if (portB) byteDevices.push({id: 'port_b', base: PORT_B_BASE, size: 4, core: portB,
+        peek: () => portB.latch | (readPortTone() << 5), matches: register => register === 1});
     if (controller) byteDevices.push({id: 'pic', base: PIC_BASE, size: 2, core: controller, preview: new Wired8259(),
         validate: (register, write, value) => validatePICAccess(controller, register, write, value)});
     if (diskette) byteDevices.push({id: 'fdc', base: FDC_PORT_BASE, size: 8, core: diskette,
@@ -752,8 +780,8 @@ export function createI80386DXMemoryBoard({
     const uartIRQ = Boolean(uart && controller);
     const floppyIRQ = Boolean(diskette && controller);
     const secondaryOutputs = ['hold_out', 'dack4_n', 'word_grant', ...wordOutputs];
-    const devicePins = {dma_secondary: ['dreq4', 'hlda', 'eop_n', ...wordInputs, ...secondaryOutputs], isa_dma: ['dreq2', 'dack2_n', 'tc', 'eop_n'], com1: uartIRQ ? ['irq'] : [], fdc: floppyIRQ ? ['irq6'] : [], pit: ['clk0', 'gate0', 'reset', 'out0'], pic: ['reset', ...PIC_IRQ, 'int', ...(interrupts ? ['inta_n'] : [])]};
-    const deviceOutputs = {dma_secondary: secondaryOutputs, isa_dma: ['dack2_n', 'tc'], com1: devicePins.com1, fdc: devicePins.fdc, pit: ['out0'], pic: ['int']};
+    const devicePins = {dma_secondary: ['dreq4', 'hlda', 'eop_n', ...wordInputs, ...secondaryOutputs], isa_dma: ['dreq2', 'dack2_n', 'tc', 'eop_n'], com1: uartIRQ ? ['irq'] : [], fdc: floppyIRQ ? ['irq6'] : [], pit: ['clk0', 'gate0', 'reset', 'out0', ...(speaker ? ['clk2', 'gate2', 'out2'] : [])], port_b: ['gate2', 'speaker_data', 'out2'], pic: ['reset', ...PIC_IRQ, 'int', ...(interrupts ? ['inta_n'] : [])]};
+    const deviceOutputs = {dma_secondary: secondaryOutputs, isa_dma: ['dack2_n', 'tc'], com1: devicePins.com1, fdc: devicePins.fdc, pit: speaker ? ['out0', 'out2'] : ['out0'], port_b: ['gate2', 'speaker_data'], pic: ['int']};
     for (const {id} of byteDevices) {
         parts.push({id, pins: [...BYTE_IO_PINS, ...(devicePins[id] ?? [])],
             outputs: [...DATA, ...(deviceOutputs[id] ?? [])]});
@@ -763,6 +791,11 @@ export function createI80386DXMemoryBoard({
         parts.push({id: 'pit_clock', pins: ['clk'], outputs: ['clk']}, {id: 'pit_probe', pins: ['in']});
         wires.push(wire('pit_clock', 'clk', 'pit', 'clk0'), wire('inputs', 'reset', 'pit'),
             wire('inputs', 'vcc', 'pit', 'gate0'), wire('pit', 'out0', 'pit_probe', 'in'));
+    }
+    if (speaker) {
+        parts.push({id: 'speaker', pins: ['tone', 'speaker_data']});
+        wires.push(wire('pit_clock', 'clk', 'pit', 'clk2'), wire('port_b', 'gate2', 'pit'), wire('pit', 'out2', 'port_b'),
+            wire('pit', 'out2', 'speaker', 'tone'), wire('port_b', 'speaker_data', 'speaker'));
     }
     if (controller) {
         parts.push({id: 'pic_probe', pins: ['in']});
@@ -1011,7 +1044,12 @@ export function createI80386DXMemoryBoard({
     // A dedicated CLK0 net has no consumer other than the timer using
     // the divider level below. Publish it with the next circuit settle.
     const deferTimerClock = compiled && timer && !readTimerClock &&
-        hasOnlyTerminals('pit_clock.clk', ['pit_clock.clk', 'pit.clk0']);
+        hasOnlyTerminals('pit_clock.clk', ['pit_clock.clk', 'pit.clk0', ...(speaker ? ['pit.clk2'] : [])]);
+    const readToneClock = speaker && !hasSoleDriver('pit.clk2', 'pit_clock.clk') ? bindInput('pit', 'clk2') : null;
+    const readToneGate = speaker ? bindInput('pit', 'gate2') : null;
+    const readPortTone = speaker ? bindInput('port_b', 'out2') : null;
+    const readSpeakerTone = speaker ? bindLevel('speaker', 'tone') : null;
+    const readSpeakerData = speaker ? bindLevel('speaker', 'speaker_data') : null;
     const readTimerGate = timer ? bindInput('pit', 'gate0') : null;
     const fixedTimerGate = timer && hasSoleDriver('pit.gate0', 'inputs.vcc');
     const sharedPeripheralReset = timer && controller &&
@@ -1048,7 +1086,14 @@ export function createI80386DXMemoryBoard({
     const driveINTA = interrupts ? bindOutput('control', 'inta_n') : null;
     const driveTimerClock = timer ? bindOutput('pit_clock', 'clk') : null;
     let drivenTimerClock;
-    const driveTimerOutput = timer ? bindOutput('pit', 'out0') : null;
+    const driveCounterOutput = timer ? bindOutput('pit', 'out0') : null;
+    const driveToneOutput = speaker ? bindOutput('pit', 'out2') : null;
+    const driveTimerOutput = speaker ? () => {
+        const changed = driveCounterOutput(pitOutput);
+        return driveToneOutput(toneOutput) || changed;
+    } : driveCounterOutput;
+    const driveToneGate = speaker ? bindOutput('port_b', 'gate2') : null;
+    const driveSpeakerData = speaker ? bindOutput('port_b', 'speaker_data') : null;
     const drivePICInterrupt = controller ? bindOutput('pic', 'int') : null;
     const driveDMAHold = dma ? bindOutput('dma', 'hold_out') : null;
     const driveExternalHold = hold && !dma ? bindOutput('hold_switch', 'out') : null;
@@ -1092,12 +1137,25 @@ export function createI80386DXMemoryBoard({
     let lastHandshakeStream = null, lastTerminal = false;
     const eopSwitches = [...eopInputs.values()];
     let peripheralOutputsDirty = true;
-    let sampledPITGate;
+    let sampledPITGate, sampledToneGate;
+
+    // The driver transistor passes OUT2 while port B enables it.
+    function sampleSpeaker() {
+        const level = Number(readSpeakerTone() === 1 && readSpeakerData() === 1);
+        if (level === speakerLevel) return;
+        speakerLevel = level;
+        speakerEdges++;
+        onSpeaker?.(level, phases + 1);
+    }
 
     function drivePeripheralOutputs(reset) {
         let changed = false;
         if (floppyIRQ) changed = driveFloppyIRQ(Number(diskette.irq));
         if (uartIRQ) changed = driveUARTInterrupt() || changed;
+        if (portB) {
+            changed = driveToneGate(portB.latch & 1) || changed;
+            changed = driveSpeakerData((portB.latch >> 1) & 1) || changed;
+        }
         for (const {model, driveRequest} of dmaStreams) changed = driveRequest(Number(model.requesting)) || changed;
         for (const input of eopSwitches) {
             if (reset) input.asserted = false;
@@ -1354,6 +1412,7 @@ export function createI80386DXMemoryBoard({
             } else if (hold) inputsChanged = driveExternalHold(Number(holdLevel)) || inputsChanged;
             if (uart && reset) uart.reset();
             if (diskette && reset) diskette.reset();
+            if (portB && reset) portB.reset();
             if (dataDriversToRelease.size) {
                 for (const id of dataDriversToRelease) {
                     if (deviceDataOutputs) deviceDataOutputs.get(id)(0, 0xffffffff);
@@ -1410,10 +1469,12 @@ export function createI80386DXMemoryBoard({
                     drivenTimerClock = clockLevel;
                 }
                 const clock = readTimerClock ? readTimerClock() : clockLevel;
+                const nextToneClock = !speaker ? 0 : readToneClock ? readToneClock() : clockLevel;
                 if (timerReset) {
                     timer.reset();
                     sampledPITGate = undefined;
-                    pitOutput = 0;
+                    sampledToneGate = undefined;
+                    pitOutput = toneOutput = 0;
                     pitTicks = 0;
                 } else {
                     const gate = fixedTimerGate && sampledPITGate !== undefined ? sampledPITGate : readTimerGate();
@@ -1425,8 +1486,17 @@ export function createI80386DXMemoryBoard({
                         tickPIT();
                         pitTicks++;
                     }
+                    if (speaker) {
+                        const toneGate = readToneGate();
+                        if (toneGate !== sampledToneGate) {
+                            tone.setGate(toneGate);
+                            sampledToneGate = toneGate;
+                        }
+                        if (toneClock === 1 && nextToneClock === 0) tone.advance(1);
+                    }
                 }
                 pitClock = clock;
+                toneClock = nextToneClock;
             }
             if (controller) {
                 if (timer && driveTimerOutput(pitOutput)) circuit.settle();
@@ -1604,7 +1674,7 @@ export function createI80386DXMemoryBoard({
                     // Installing its state bypasses the INT change callback.
                     if (core === controller) picOutputDirty = true;
                 }
-                if (core === diskette) peripheralOutputsDirty = true;
+                if (core === diskette || (portB && core === portB)) peripheralOutputsDirty = true;
             }
             if (timer) {
                 // With a PIC, the timer's clock and gate effects were
@@ -1613,6 +1683,7 @@ export function createI80386DXMemoryBoard({
                 if ((!controller || deviceAccess?.device.core === timer) && driveTimerOutput(pitOutput)) circuit.settle();
                 timerLevel = readTimerProbe();
             }
+            if (speaker) sampleSpeaker();
             if (controller) {
                 const accessed = deviceAccess?.device.core;
                 if (uartIRQ && accessed === uart) {
@@ -1914,6 +1985,7 @@ export function createI80386DXMemoryBoard({
         }
         if (cascade && (cascade.pendingWord || cascadeLines.dreq4 || cascadeLines.hold)) return false;
         if (timer && (sampledPITGate !== 1 || pitClock !== Number(timerPhases >= PIT_CLOCK_HALF_PERIOD))) return false;
+        if (speaker && sampledToneGate === undefined) return false;
         if (controller) {
             if (picInputsChanged()) sampleAfterPICReset = true;
             if (sampleAfterPICReset || picOutputDirty) return false;
@@ -1928,9 +2000,11 @@ export function createI80386DXMemoryBoard({
     const cpuOutputsIdle = () => !releaseReady && cpuVector.address === null && cpuVector.data === null &&
         cpuVector.controlZ === 0 && cpuVector.controlValue === I80386DX_IDLE_CONTROL;
 
-    // Stop short of the tick that moves OUT0.
+    // Stop short of the tick that moves OUT0 or OUT2.
+    const ticksToTimerEdge = () => speaker ? Math.min(timer.counters[0].ticksToEdge(), tone.ticksToEdge()) :
+        timer.counters[0].ticksToEdge();
     const phasesBeforeTimerEdge = () => timer ?
-        timer.counters[0].ticksToEdge() * 2 * PIT_CLOCK_HALF_PERIOD - 1 - timerPhases : Infinity;
+        ticksToTimerEdge() * 2 * PIT_CLOCK_HALF_PERIOD - 1 - timerPhases : Infinity;
 
     /**
      * Each single-mode floppy byte takes the same phases: yield, HOLD, one
@@ -2031,12 +2105,16 @@ export function createI80386DXMemoryBoard({
         if (!timer) return;
         const total = timerPhases + elapsed, period = 2 * PIT_CLOCK_HALF_PERIOD;
         const ticks = Math.floor(total / period);
-        if (ticks) timer.counters[0].advance(ticks);
+        if (ticks) {
+            timer.counters[0].advance(ticks);
+            tone?.advance(ticks);
+        }
         pitTicks += ticks;
         timerPhases = total % period;
         pitClock = Number(timerPhases >= PIT_CLOCK_HALF_PERIOD);
         driveTimerClock(pitClock);
         drivenTimerClock = pitClock;
+        if (speaker) toneClock = pitClock;
     }
 
     function publishMemoryCycles(elapsed, last) {
@@ -2119,6 +2197,7 @@ export function createI80386DXMemoryBoard({
             ...(dma ? {dma: dmaJob ? {...dmaJob, status: 'pending'} : dmaResult ? {...dmaResult} : {status: 'idle'}} : {}),
             ...(diskette ? {floppy: diskette.inspect()} : {}),
             ...(timer ? {pit: {clock: pitClock, ticks: pitTicks, out: timerLevel}} : {}),
+            ...(speaker ? {speaker: {gate: portB.latch & 1, data: (portB.latch >> 1) & 1, level: speakerLevel, edges: speakerEdges}} : {}),
             ...(controller ? {pic: {int: picLevel, inputs: previousIRQ, irr: controller.irr,
                 isr: controller.isr, mask: controller.imr}} : {})
         };
@@ -2129,6 +2208,7 @@ export function createI80386DXMemoryBoard({
     const checkpointTopology = JSON.stringify({
         netBackend, cpuPackage, romLowAlias, sramBytes, com1, pit, pic, interrupts,
         nmi, atDMA, floppy, floppyBIOS, isa8237, dma, hold, floppyWritable, ...(pipelining ? {pipelining} : {}),
+        ...(speaker ? {speaker} : {}),
         wires: editedWires
     });
     const checkpointFormat = 'bw-wired-386dx-v1';
@@ -2151,6 +2231,7 @@ export function createI80386DXMemoryBoard({
             timer: timer?.getState(), controller: controller?.getState(), uart: uart?.getState(),
             primaryDMA: isaDMA?.core.getState(), secondaryDMA: cascade?.port.getState(),
             streams: [...streams].map(([channel, {model, handshake}]) => [channel, model.saveStream(), handshake]),
+            ...(speaker ? {speaker: {latch: portB.latch, toneOutput, toneClock, speakerLevel, speakerEdges}} : {}),
             switches: [...eopInputs].map(([id, input]) => [id, input.asserted]),
             serialOutput, releaseData: [...dataDriversToRelease],
             phases, busPhase, postByte, postWrites, posting, writingRam,
@@ -2195,6 +2276,10 @@ export function createI80386DXMemoryBoard({
             diskette.setState(state.disk.state);
         }
         timer?.setState(state.timer);
+        if (speaker) {
+            portB.latch = state.speaker.latch;
+            ({toneOutput, toneClock, speakerLevel, speakerEdges} = state.speaker);
+        }
         controller?.setState(state.controller);
         uart?.setState(state.uart);
         isaDMA?.core.setState(state.primaryDMA);
@@ -2234,7 +2319,7 @@ export function createI80386DXMemoryBoard({
     }
 
     async function createNativeMemoryRegion(wasmBytes) {
-        if (phases || atDMA || dma || pic || nmi || hold || floppy) {
+        if (phases || atDMA || dma || pic || nmi || hold || floppy || speaker) {
             throw new CircuitFault('UNSUPPORTED_NATIVE_REGION',
                 'requires an unclocked board with ROM, SRAM, and optional COM1 and PIT');
         }
