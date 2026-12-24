@@ -430,7 +430,7 @@ function decode(entry, store, key, planFor) {
  * and counts them. Returns whether any instruction retired.
  */
 export function runDirectInstructions(cpu, store, limit, interruptPending, planFor, host) {
-    if ((cpu.cr0 & 1) || (cpu.eflags & TRACE_RESUME_VIRTUAL) || cpu.halted || cpu.shutdown ||
+    if ((cpu.cr0 & 1) || (cpu.eflags & TRACE_RESUME_VIRTUAL) || (cpu._debugRegisters[7] & 0xff) || cpu.halted || cpu.shutdown ||
         cpu._interruptShadow > 1 || cpu._nmiShadow > 1 || cpu._debugShadow || cpu.eip > 0xffff) return false;
     const caches = cpu.segmentCaches;
     let code = caches[SEG_CS], codeBase = code.base;

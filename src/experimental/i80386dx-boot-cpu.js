@@ -37,6 +37,7 @@ const NEEDS_GENERAL_PATH = Object.freeze({name: 'needs-general-path'});
 const PAGING_OR_PROTECTED = 0x80000001;
 const CR0_EXTENSION_TYPE = 0x10;
 const TRAP_RESUME_OR_VIRTUAL = 0x30100;
+const BREAKPOINT_ENABLES = 0xff;
 
 // The instruction forms whose external accesses are planned in advance. The
 // core decodes and executes them once from the fetched bytes. Everything else
@@ -1740,7 +1741,8 @@ export class I80386DXBootCPU {
     #fetchesOnGeneralPath() {
         if (this.#memory || this.#pendingOutput || this.#pendingInput) return false;
         const cpu = this.#cpu;
-        return (this.#byteCount === 0 && (!this.#planned || (cpu.eflags & TRAP_RESUME_OR_VIRTUAL) !== 0)) ||
+        return (this.#byteCount === 0 && (!this.#planned || (cpu.eflags & TRAP_RESUME_OR_VIRTUAL) !== 0 ||
+            (cpu._debugRegisters[7] & BREAKPOINT_ENABLES) !== 0)) ||
             cpu.eip + this.#byteCount > cpu.segmentCaches[SEG_CS].limit;
     }
 

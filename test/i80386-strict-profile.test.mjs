@@ -83,15 +83,20 @@ test('strict CR0 preserves writable ET and does not assign WP semantics',()=>{
     error instanceof I80386Fault && error.vector===14);
 });
 
-test('strict debug scope refuses reserved registers and unmodeled GD traps',()=>{
-  const reserved=fixture([0x0f,0x21,0xe0]).cpu;
-  assert.throws(()=>reserved.step(),UnsupportedI80386);
-  assert.equal(reserved.eip,0);
-  const gd=fixture([0x0f,0x23,0xf8]).cpu;
-  gd.eax=0x2000;
-  assert.throws(()=>gd.step(),UnsupportedI80386);
-  assert.equal(gd._debugRegisters[7],0);
-  const breakpoint=fixture([0x0f,0x23,0xf8]).cpu;
-  breakpoint.eax=1;
-  assert.throws(()=>breakpoint.step(),UnsupportedI80386);
+test('only the strict profile takes breakpoint enables, DR7.GD and DR4/DR5',()=>{
+  for(const eax of [1,0x2000]){
+    const cpu=fixture([0x0f,0x23,0xf8]).cpu; // MOV DR7,EAX
+    cpu.eax=eax;
+    cpu.step();
+    assert.equal(cpu._debugRegisters[7],eax);
+  }
+  const alias=fixture([0x0f,0x23,0xe0,0x0f,0x21,0xf3]).cpu; // MOV DR4,EAX; MOV EBX,DR6
+  alias.eax=5;
+  alias.step();alias.step();
+  assert.equal(alias.ebx,5);
+  const compatible=fixture([0x0f,0x23,0xf8],{cpuProfile:'compatibility'}).cpu;
+  compatible.eax=1;
+  assert.throws(()=>compatible.step(),UnsupportedI80386);
+  const opcode=fixture([0xf1],{cpuProfile:'compatibility'}).cpu;
+  assert.throws(()=>opcode.step(),UnsupportedI80386);
 });

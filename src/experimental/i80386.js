@@ -32,6 +32,13 @@ const REG_NAMES = ["eax", "ecx", "edx", "ebx", "esp", "ebp", "esi", "edi"];
 
 // The access options of an ordinary write, shared so that no write allocates.
 const WRITE_ACCESS = Object.freeze({ write: true });
+const DR6_BD = 0x2000, DR6_BS = 0x4000, DR6_BT = 0x8000;
+// The local enables end with a task switch; GD guards the debug registers.
+const DR7_LOCAL = 0x155, DR7_GD = 0x2000;
+// Beside the bits of DR6: an enabled breakpoint matched, and opcode F1.
+const DEBUG_ENABLED = 0x10000, DEBUG_OPCODE = 0x20000;
+// The R/W values of DR7 which each access matches. Value 2 is undefined.
+const BREAK_EXECUTE = 1 << 0, BREAK_WRITE = 1 << 1 | 1 << 3, BREAK_READ = 1 << 3;
 
 // A disabled CPU has no session and allocates no per-instruction journal data.
 // The controller supplies a candidate range; only the decoded CPU instruction
@@ -973,6 +980,8 @@ export class ExperimentalI80386 {
     this.cr3 = 0;
     this.cr4 = 0;
     this._debugRegisters = new Uint32Array(8);
+    this._debugArmed = false;
+    this._debugEvents = 0;
     this._coprocessorProfile = "none";
     this.halted = false;
     this.cycles = 0;
@@ -1949,7 +1958,58 @@ export class ExperimentalI80386 {
     }
     return ((pte & 0xfffff000) | (linear & 0xfff)) >>> 0;
   }
+  /** Bits of the breakpoints which cover these bytes, with DEBUG_ENABLED when one is enabled. */
+  _debugMatches(linear, size, conditions) {
+    const registers = this._debugRegisters, control = registers[7];
+    let matches = 0;
+    for (let n = 0; n < 4; n++) {
+      const field = control >>> (16 + 4 * n);
+      if (!(conditions & (1 << (field & 3)))) continue;
+      const length = (field >>> 2) & 3, bytes = length === 2 ? 1 : length + 1;
+      const start = (registers[n] & -bytes) >>> 0;
+      if (linear >= start + bytes || start >= linear + size) continue;
+      matches |= 1 << n;
+      if (control & (3 << (2 * n))) matches |= DEBUG_ENABLED;
+    }
+    return matches;
+  }
+  /** Start an instruction: an execution breakpoint is a fault before it. */
+  _beginDebug() {
+    this._debugEvents = 0;
+    this._debugArmed = (this._debugRegisters[7] & 0xff) !== 0;
+    // Loading SS holds off the breakpoint on the next instruction.
+    if (!this._debugArmed || this.eflags & RF || this._nmiShadow) return;
+    const linear = (this.segmentCaches[SEG_CS].base + this.eip) >>> 0;
+    const matches = this._debugMatches(linear, 1, BREAK_EXECUTE);
+    if (matches & DEBUG_ENABLED) this._debugFault(matches & 15, "instruction breakpoint");
+  }
+  _debugFault(status, reason) {
+    const fault = new I80386Fault(1, null, reason);
+    fault.debugStatus = status;
+    throw fault;
+  }
+  /** DR6 only gathers bits. Entering the handler opens the registers to it. */
+  _reportDebug(status) {
+    const next = this._debugRegisters.slice();
+    next[6] |= status;
+    next[7] &= ~DR7_GD;
+    this._debugRegisters = next;
+  }
+  /** Deliver what a completed instruction or task switch has to report. */
+  _debugTrap(traced, suppressed) {
+    const events = this._debugEvents;
+    this._debugEvents = 0;
+    if (!traced && !(events & (suppressed ? DR6_BT | DEBUG_OPCODE : DR6_BT | DEBUG_OPCODE | DEBUG_ENABLED)))
+      return;
+    if (this._strict386) this._reportDebug((events & (DR6_BT | 15)) | (traced ? DR6_BS : 0));
+    this._repeatContext = null;
+    this._deliverFault(new I80386Fault(1, null, traced ? "single-step" : "debug trap"), this.eip, {
+      trap: true,
+    });
+  }
+
   _readLinear(a, size, options) {
+    if (this._debugArmed) this._debugEvents |= this._debugMatches(a >>> 0, size, BREAK_READ);
     if (size === 1) return this.read(this._translate(a >>> 0, options)) & 255;
     // A scalar wholly inside one page has one translation and identical
     // physical byte order. The bus read32 fast path only coalesces RAM;
@@ -1976,6 +2036,7 @@ export class ExperimentalI80386 {
     return value >>> 0;
   }
   _writeLinear(a, size, v, options) {
+    if (this._debugArmed) this._debugEvents |= this._debugMatches(a >>> 0, size, BREAK_WRITE);
     const access = options ? { ...options, write: true } : WRITE_ACCESS;
     if (size === 1) {
       const physical = this._translate(a >>> 0, access);
@@ -2691,6 +2752,7 @@ export class ExperimentalI80386 {
     const stack32 = !!this.segmentCaches[SEG_SS].default32;
     const next = stack32 ? (this.esp - 4) >>> 0 : (this.sp - 4) & 0xffff;
     const linear = this._linear(SEG_SS, next, 2);
+    if (this._debugArmed) this._debugEvents |= this._debugMatches(linear, 2, BREAK_WRITE);
     const physical = [0, 1].map((index) =>
       this._translate((linear + index) >>> 0, { write: true }),
     );
@@ -3191,7 +3253,8 @@ export class ExperimentalI80386 {
         "page-straddling incoming TSS images are outside the bounded task profile",
       );
     const image = this._taskImage(incoming);
-    if (incoming.format === 32 && this._taskRead(incoming.base, 0x64, 2) & 1)
+    const debugTrap = incoming.format === 32 && !!(this._taskRead(incoming.base, 0x64, 2) & 1);
+    if (debugTrap && !this._strict386)
       throw new UnsupportedI80386("TSS debug-trap task entry is outside the bounded task profile");
     const outgoing = this.tr.present
       ? {
@@ -3209,6 +3272,11 @@ export class ExperimentalI80386 {
     if (kind === "call") this._taskWrite(incoming.base, 0, 2, this.tr.selector);
     if ((kind === "jmp" || returning) && outgoing) this._setTaskBusy(outgoing, false);
     this.tr = { ...incoming, type: incoming.format === 16 ? 3 : 11 };
+    if (this._debugRegisters[7] & DR7_LOCAL) {
+      const next = this._debugRegisters.slice();
+      next[7] &= ~DR7_LOCAL;
+      this._debugRegisters = next;
+    }
     try {
       this.cr3 = image.cr3 >>> 0;
       this.invalidateTranslationCache();
@@ -3250,6 +3318,7 @@ export class ExperimentalI80386 {
         this.halted = false;
         this._interruptShadow = this._nmiShadow = this._debugShadow = 0;
         this._suppressTrace = true;
+        if (debugTrap) this._debugEvents |= DR6_BT;
         return;
       }
       let code;
@@ -3286,6 +3355,7 @@ export class ExperimentalI80386 {
       this.halted = false;
       this._interruptShadow = this._nmiShadow = this._debugShadow = 0;
       this._suppressTrace = true;
+      if (debugTrap) this._debugEvents |= DR6_BT;
     } catch (error) {
       if (error instanceof I80386Fault || error instanceof UnsupportedI80386)
         error.taskCommitted = true;
@@ -3660,6 +3730,7 @@ export class ExperimentalI80386 {
       if (this.protectedMode && !this.virtual8086 && !cache.writable)
         throw new I80386Fault(13, 0, "INS destination is not writable");
       const linear = this._linear(SEG_ES, offset, bytes);
+      if (this._debugArmed) this._debugEvents |= this._debugMatches(linear, bytes, BREAK_WRITE);
       const physical = Array.from({ length: bytes }, (_, index) =>
         this._translate((linear + index) >>> 0, { write: true }),
       );
@@ -3770,6 +3841,7 @@ export class ExperimentalI80386 {
     for (const [register, width, value] of error.retainedRegisters ?? [])
       this._setReg(register, width, value);
     if (error.retainedFlags !== undefined) this.eflags = error.retainedFlags;
+    if (error.debugStatus !== undefined) this._reportDebug(error.debugStatus);
   }
 
   _restoreInstruction(state) {
@@ -3841,12 +3913,15 @@ export class ExperimentalI80386 {
       // SP wraps between pushes; only a single value may not cross the limit.
       for (let i = 0; i < physical.length; i += bytes) {
         const slot = this._linear(SEG_SS, (next + i) & 0xffff, bytes);
+        if (this._debugArmed) this._debugEvents |= this._debugMatches(slot, bytes, BREAK_WRITE);
         for (let byte = 0; byte < bytes; byte++)
           physical[i + byte] = this._translate((slot + byte) >>> 0, WRITE_ACCESS);
       }
       return { bytes, stack32, next, physical, values };
     }
     const address = this._linear(SEG_SS, next, bytes * values.length);
+    if (this._debugArmed)
+      this._debugEvents |= this._debugMatches(address, physical.length, BREAK_WRITE);
     for (let i = 0; i < physical.length; i++)
       physical[i] = this._translate((address + i) >>> 0, WRITE_ACCESS);
     return { bytes, stack32, next, physical, values };
@@ -3862,53 +3937,6 @@ export class ExperimentalI80386 {
     this._writeFrameValues(frame);
     if (frame.stack32) this.esp = frame.next;
     else this.sp = frame.next;
-  }
-
-  _protectedCodeDescriptor(selector, external) {
-    const code = (selector & 0xfffc) | (external ? 1 : 0);
-    if (!(selector & 0xfffc))
-      throw new I80386Fault(13, code, "null handler selector");
-    const table = selector & 4 ? this.ldtr : this.gdtr;
-    if (selector & 4 && !table.present)
-      throw new I80386Fault(13, code, "LDT is not loaded");
-    const off = selector & 0xfff8;
-    if (off + 7 > table.limit)
-      throw new I80386Fault(
-        13,
-        code,
-        "handler selector outside descriptor table",
-      );
-    const a = (table.base + off) >>> 0;
-    const b = this._readDescriptor(a);
-    const access = b[5],
-      flags = b[6];
-    if (!(access & 0x10) || !(access & 8))
-      throw new I80386Fault(13, code, "unsupported handler code descriptor");
-    if (access & 4)
-      throw new UnsupportedI80386(
-        "conforming handler code is outside the bounded profile",
-      );
-    if (((access >>> 5) & 3) !== 0)
-      throw new I80386Fault(
-        13,
-        code,
-        "handler code is less privileged than CPL",
-      );
-    if (!(access & 0x80))
-      throw new I80386Fault(11, code, "handler code not present");
-    let limit = (b[0] | (b[1] << 8) | ((flags & 15) << 16)) >>> 0;
-    if (flags & 0x80) limit = ((limit << 12) | 0xfff) >>> 0;
-    return {
-      base: (b[2] | (b[3] << 8) | (b[4] << 16) | (b[7] * 0x1000000)) >>> 0,
-      limit,
-      default32: !!(flags & 0x40),
-      present: true,
-      code: true,
-      readable: !!(access & 2),
-      writable: false,
-      access,
-      address: a,
-    };
   }
 
   _ringCodeDescriptor(selector, external = false, deferPresent = false) {
@@ -4045,6 +4073,8 @@ export class ExperimentalI80386 {
     if (end < next || outside || end > 0xffffffff)
       throw new I80386Fault(12, 0, "new privilege stack limit");
     const linear = (descriptor.base + next) >>> 0;
+    if (this._debugArmed)
+      this._debugEvents |= this._debugMatches(linear, bytes * values.length, BREAK_WRITE);
     const physical = Array.from({ length: bytes * values.length }, (_, index) =>
       this._translate((linear + index) >>> 0, {
         write: true,
@@ -4312,12 +4342,14 @@ export class ExperimentalI80386 {
     let first = fault.vector,
       current = fault,
       currentIsTrap = trap;
+    this._debugEvents = 0;
     for (;;) {
       try {
         this._deliver(current.vector, returnEip, current.errorCode, {
           external,
           fault: !currentIsTrap && current.vector !== 8,
         });
+        if (this._debugEvents & DR6_BT) this._debugTrap(false, true);
         return;
       } catch (next) {
         if (!(next instanceof I80386Fault)) throw next;
@@ -4375,8 +4407,10 @@ export class ExperimentalI80386 {
     try {
     if (nmi) this._nmiActive = true;
     this._repeatContext = null;
+    this._debugEvents = 0;
     try {
       this._deliver(vector & 255, this.eip, null, { external: true });
+      if (this._debugEvents & DR6_BT) this._debugTrap(false, true);
       irqReturned = true;
       return true;
     } catch (error) {
@@ -4859,13 +4893,9 @@ export class ExperimentalI80386 {
         if (this._interruptShadow) this._interruptShadow--;
         if (this._nmiShadow) this._nmiShadow--;
         if (this._debugShadow) this._debugShadow--;
-        if (!this._preserveRf) this.eflags &= ~RF;
+        if (!this._preserveRf && !(this._strict386 && this._repeatContext)) this.eflags &= ~RF;
         const traced = trace && !suppressDebug && !this._suppressTrace;
-        if (traced) this._repeatContext = null;
-        if (traced)
-          this._deliverFault(new I80386Fault(1, null, "single-step"), this.eip, {
-            trap: true,
-          });
+        if (traced || this._debugEvents !== 0) this._debugTrap(traced, suppressDebug);
         if (owned0501) {
           try {
             if (owned0501.phase === "open" &&
@@ -5133,13 +5163,10 @@ export class ExperimentalI80386 {
       if (this._interruptShadow) this._interruptShadow--;
       if (this._nmiShadow) this._nmiShadow--;
       if (this._debugShadow) this._debugShadow--;
-      if (!this._preserveRf) this.eflags &= ~RF;
+      // An unfinished REP keeps RF, or its breakpoint would stop each iteration.
+      if (!this._preserveRf && !(this._strict386 && this._repeatContext)) this.eflags &= ~RF;
       const traced = trace && !suppressDebug && !this._suppressTrace;
-      if (traced) this._repeatContext = null;
-      if (traced)
-        this._deliverFault(new I80386Fault(1, null, "single-step"), this.eip, {
-          trap: true,
-        });
+      if (traced || this._debugEvents !== 0) this._debugTrap(traced, suppressDebug);
       return result;
     } catch (error) {
       if (error instanceof UnsupportedI80386) {
@@ -5192,6 +5219,8 @@ export class ExperimentalI80386 {
 
   _stepInstruction() {
     if (this.halted) return 0;
+    if (this._strict386 && ((this._debugRegisters[7] & 0xff) !== 0 || this._debugArmed || this._debugEvents !== 0))
+      this._beginDebug();
     this._instructionBytes = 0;
     const instructionStart = this.eip >>> 0;
     const default32 = !!this.segmentCaches[SEG_CS].default32;
@@ -5936,6 +5965,13 @@ export class ExperimentalI80386 {
       this.al = this.eflags & CF ? 0xff : 0; // SALC (undocumented)
       break;
     }
+    case 0xf1: {
+      if (!this._strict386) throw new UnsupportedI80386("opcode f1");
+      // Undocumented: vector 1 without the privilege check of INT, and no bit in DR6.
+      this._suppressTrace = true;
+      this._debugEvents |= DEBUG_OPCODE;
+      break;
+    }
     default:
       throw new UnsupportedI80386(`opcode ${op.toString(16).padStart(2, "0")}`);
     }
@@ -6176,6 +6212,7 @@ export class ExperimentalI80386 {
         if (this.protectedMode && !this.virtual8086 && !cache.writable)
           throw new I80386Fault(13, 0, "write to non-writable segment");
         const linear = this._linear(ea.seg, ea.off, 6);
+        if (this._debugArmed) this._debugEvents |= this._debugMatches(linear, 6, BREAK_WRITE);
         const physical = Array.from({ length: 6 }, (_, index) =>
           this._translate((linear + index) >>> 0, { write: true }),
         );
@@ -6221,21 +6258,21 @@ export class ExperimentalI80386 {
       const m = this._fetch8();
       if (m >>> 6 !== 3)
         throw new I80386Fault(6, null, "MOV DR requires a register");
-      const debug = (m >>> 3) & 7,
-        register = m & 7;
-      if (debug === 4 || debug === 5)
-        throw this._strict386
-          ? new UnsupportedI80386("reserved 80386 debug-register behavior")
-          : new I80386Fault(6, null, "reserved 80386 debug register");
+      let debug = (m >>> 3) & 7;
+      const register = m & 7;
+      if (debug === 4 || debug === 5) {
+        if (!this._strict386) throw new I80386Fault(6, null, "reserved 80386 debug register");
+        debug += 2; // DR4 and DR5 reach DR6 and DR7.
+      }
       if (this.protectedMode && this.currentPrivilegeLevel !== 0)
         throw new I80386Fault(13, 0, "MOV DR requires CPL0");
+      if (this._strict386 && this._debugRegisters[7] & DR7_GD)
+        this._debugFault(DR6_BD, "debug registers protected by DR7.GD");
       if (op === 0x21) this._setReg(register, 32, this._debugRegisters[debug]);
       else {
         const value = this._reg(register, 32);
-        if (debug === 7 && (value & 0xff))
+        if (!this._strict386 && debug === 7 && (value & 0xff))
           throw new UnsupportedI80386("enabled 80386 hardware breakpoints");
-        if (this._strict386 && debug === 7 && (value & 0x2000))
-          throw new UnsupportedI80386("DR7.GD debug-register trap is not modeled");
         const next = this._debugRegisters.slice();
         next[debug] = value;
         this._debugRegisters = next;

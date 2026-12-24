@@ -26,6 +26,7 @@ const PAGE_PRESENT = 1, PAGE_WRITABLE = 2, PAGE_USER = 4, PAGE_ACCESSED = 0x20, 
 // Thrown through the core, which only catches its own faults.
 const BLOCKED = Object.freeze({name: 'blocked'});
 
+const BREAKPOINT_ENABLES = 0xff;
 const TRACE_FLAG = 0x100, INTERRUPT_FLAG = 0x200;
 const WHOLE_STEP = Object.freeze({type: 'step'});
 
@@ -101,11 +102,11 @@ function locksBus(bytes, count) {
     return index + 1 < count && (bytes[index] & 0xfe) === 0x86 && bytes[index + 1] < 0xc0;
 }
 
-/** Whether the instruction accesses a port, which can have an effect. */
-function accessesPort(bytes, count) {
+/** Whether the instruction accesses a port, which can have an effect, or is the debug trap F1. */
+function needsPath(bytes, count) {
     let index = 0;
     while (index < count && PREFIXES.has(bytes[index])) index++;
-    return (bytes[index] & 0xf4) === 0xe4 || (bytes[index] & 0xfc) === 0x6c;
+    return (bytes[index] & 0xf4) === 0xe4 || (bytes[index] & 0xfc) === 0x6c || bytes[index] === 0xf1;
 }
 
 const FETCHED_ENTRIES = 16384;
@@ -134,7 +135,7 @@ function fetchWhole(entry, store, address, available, default32) {
     entry.default32 = default32;
     entry.length = length;
     entry.locks = locksBus(bytes, length);
-    entry.whole = !accessesPort(bytes, length);
+    entry.whole = !needsPath(bytes, length);
     entry.firstStamp = store.stamps[stampOf(address)];
     entry.lastStamp = store.stamps[stampOf(address + length - 1)];
     entry.address = address;
@@ -461,7 +462,7 @@ export class I80386DXGeneralPath {
             while ((cpu.cr0 & 1) && !cpu.halted && store.completed < limit &&
                 !(interruptPending && (cpu.eflags & INTERRUPT_FLAG) && !cpu._interruptShadow)) {
                 blocked = true;
-                if (cpu.eflags & TRACE_FLAG) break;
+                if (cpu.eflags & TRACE_FLAG || cpu._debugRegisters[7] & BREAKPOINT_ENABLES) break;
                 const code = cpu.segmentCaches[1], {eip} = cpu;
                 if (!code.present || code.null || code.expandDown || eip > code.limit) break;
                 const linear = (code.base + eip) >>> 0;

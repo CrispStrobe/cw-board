@@ -140,10 +140,20 @@ Some details are approximate:
 - Code reads ahead of an instruction which faults may be repeated.
 - Such a read may set the accessed bit of the next code page.
 
-These raise an error on the host instead of running: enabled
-hardware breakpoints, DR7.GD, `MOV` to or from DR4 and DR5, the TR6 and TR7
-test registers, the TSS debug trap bit, opcode `F1`, and some exception
-deliveries into conforming code segments.
+The debug registers work: execution breakpoints are faults, data breakpoints
+and the TSS debug trap bit are traps, and DR6 collects the reasons. While a
+breakpoint is enabled every instruction takes the general path, so the CPU
+runs slower. These details are choices rather than checked behaviour:
+
+- A data breakpoint is always reported on its own instruction, as with LE or GE set.
+- The pushes of an interrupt or fault entry do not trigger data breakpoints.
+- A load of SS does not report a data breakpoint which it meets.
+- `MOV` to or from DR4 and DR5 reaches DR6 and DR7.
+- Vector 1 clears DR7.GD, and opcode `F1` enters it without a bit in DR6.
+- R/W value 2 never matches, and LEN value 2 covers one byte.
+
+`MOV` to or from the TR6 and TR7 test registers raises an error on the host
+instead of running.
 
 ### Circuit document handoff
 

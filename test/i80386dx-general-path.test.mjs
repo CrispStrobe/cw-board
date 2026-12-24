@@ -299,14 +299,46 @@ const bareRegisters = cpu => registersOf(structuredClone({
     gdtr: cpu.gdtr, idtr: cpu.idtr, shutdown: cpu.shutdown
 }));
 
+const DEBUG_CODE = [[0xf1], [0x0f, 0x23, 0xf8], [0x0f, 0x23, 0xc0], [0x0f, 0x21, 0xf0], [0x0f, 0x21, 0xe8], [0xf3, 0xa4], [0xf3, 0xab],
+    [0xa5], [0x8e, 0xd0], [0x50], [0x58], [0x90], [0xcf],
+    [0xea, 0, 0x90, 0, 0, SELECTORS.tss2, 0], [0xcd, 9]];
+
+/** Breakpoints around the code, the operands and the stack, and a task which traps when it starts. */
+function addBreakpoints(state, image, code, next) {
+    const {instruction} = state;
+    instruction.ebx = 0x800 + next(0x700);
+    const base = id => instruction.segmentCaches[id].base;
+    const near = () => (next(3) ? base(3) + instruction.ebx + next(24) : next(2) ? base(2) + instruction.esp - 8 + next(16) :
+        base(1) + instruction.eip + next(24)) >>> 0;
+    const registers = new Uint32Array([near(), near(), near(), near(), 0, 0, 0, 0]);
+    for (let n = 0; n < 4; n++) {
+        if (registers[n] >= CODE && registers[n] < CODE + 0x10000) registers[7] |= next(3) << (2 * n);
+        else registers[7] |= next(4) << (2 * n) | [1, 3, 3, next(16)][next(4)] << (16 + 4 * n) | next(4) << (18 + 4 * n);
+    }
+    if (!next(6)) registers[7] |= 0x2000;
+    instruction.debugRegisters = registers;
+    if (next(2)) instruction.esi = instruction.edi = instruction.ebx + next(16);
+    if (next(2)) image[SECOND_TSS + 0x64] = 1;
+    for (let count = next(4); count > 0; count--) {
+        const piece = DEBUG_CODE[next(DEBUG_CODE.length)];
+        code.splice(next(16), piece.length, ...piece);
+    }
+}
+
 /** Run random code on both CPUs; every retired instruction must leave the same machine. */
-function compareWithBareCore(mode, seed, instructions = 8, stats = null, direct = seed % 3 ? null : address => (address & 0x1c) !== 0x14) {
+function compareWithBareCore(mode, seed, instructions = 8, stats = null, direct = seed % 3 ? null : address => (address & 0x1c) !== 0x14, breakpoints = false) {
     const next = random(seed), image = systemImage(next);
     const bare = bareCore(image.slice());
     const wired = wiredCPU(image.slice(), {direct, waits: seed % 5 ? undefined : () => seed % 4});
     const state = machineState(wired.cpu.saveState(), mode, next);
     // The page before DATA_BASE is present, so code crosses only good pages.
-    const code = randomCode(next), start = CODE + state.instruction.eip;
+    const code = breakpoints && seed % 4 ? loopCode(next, state.instruction.segmentCaches[1].default32,
+        mode === 'user' || mode === 'virtual') : randomCode(next);
+    const start = CODE + state.instruction.eip;
+    if (breakpoints) {
+        addBreakpoints(state, image, code, next);
+        for (const {memory} of [bare, wired]) memory[SECOND_TSS + 0x64] = image[SECOND_TSS + 0x64];
+    }
     bare.memory.set(code, start);
     wired.memory.set(code, start);
     loadBare(bare.cpu, state);
@@ -335,6 +367,11 @@ function compareWithBareCore(mode, seed, instructions = 8, stats = null, direct 
         bare.written.clear();
         wired.written.clear();
         if (stats) stats.instructions++;
+    }
+    if (breakpoints) {
+        const status = bare.cpu._debugRegisters[6];
+        stats.reported |= status;
+        stats.hits += Number((status & 15) !== 0);
     }
 }
 
@@ -366,7 +403,7 @@ function loopCode(next, wide, user) {
  * Run random code in batches beside a CPU which stays on its pins. After each
  * batch both have made the same cycles and hold the same machine.
  */
-function compareBatches(mode, seed, stats, cycleLimit = 600) {
+function compareBatches(mode, seed, stats, cycleLimit = 600, breakpoints = false) {
     const next = random(seed), image = systemImage(next);
     // The planned real-mode forms take code only from whole regions.
     const direct = seed % 3 || mode === 'real' ? () => true : address => (address & 0x1c) !== 0x14;
@@ -380,7 +417,9 @@ function compareBatches(mode, seed, stats, cycleLimit = 600) {
         if (next(8)) state.instruction.eflags &= ~0x100;
         if (next(4)) state.instruction.esi = state.instruction.edi = 0x900;
     }
+    if (breakpoints) addBreakpoints(state, image, code, next);
     for (const wired of [batched, pins]) {
+        if (breakpoints) wired.memory[SECOND_TSS + 0x64] = image[SECOND_TSS + 0x64];
         wired.memory.set(code, CODE + state.instruction.eip);
         wired.cpu.restoreState(structuredClone(state));
     }
@@ -445,6 +484,21 @@ for (const mode of MODES) {
         if (process.env.I80386DX_GENERAL_RUNS) console.log(mode, stats);
         assert.ok(stats.whole > RUNS, `${stats.whole} instructions`);
         if (mode !== 'real') assert.ok(stats.locked > RUNS / 8, `${stats.locked} locked`);
+    });
+}
+
+for (const mode of MODES) {
+    test(`${mode}: breakpoints leave the bare core, the pins and batches equal`, () => {
+        const stats = {instructions: 0, unsupported: new Set(), reported: 0, hits: 0, whole: 0, locked: 0};
+        for (let seed = 1; seed <= RUNS; seed++) {
+            compareWithBareCore(mode, seed, 8, stats, undefined, true);
+            if (seed % 3 === 0) compareBatches(mode, seed, stats, 200, true);
+        }
+        if (process.env.I80386DX_GENERAL_RUNS) console.log(mode, stats);
+        assert.equal(stats.reported & 15, 15);
+        // The T bit of the second task; real and virtual 8086 mode cannot jump to it.
+        if (mode === 'protected32' || mode === 'paged') assert.ok(stats.reported & 0x8000);
+        assert.ok(stats.hits > RUNS / 10, `${stats.hits} runs with a breakpoint`);
     });
 }
 
@@ -576,6 +630,22 @@ test('an unusable IDT shuts the CPU down until RESET', () => {
         wired.pins.reset = 0;
         for (let i = 0; i < 8; i++) wired.phase();
         assert.equal(wired.transfers[length].address, 0xfffffff0);
+    }
+});
+
+test('a handler in a conforming segment keeps the privilege level', () => {
+    for (const [mode, level] of [['protected32', 0], ['user', 3]]) {
+        const {bare, wired, equal} = pair(mode, [0xcd, 0x30]);
+        for (const {memory} of [bare, wired]) memory.set(gate(0x58, 0x9300, 0xee), IDT + 8 * 0x30);
+        bare.cpu.idtr = {base: IDT, limit: 0x187};
+        const state = wired.cpu.saveState();
+        state.idtr = {base: IDT, limit: 0x187};
+        wired.cpu.restoreState(state);
+        bare.cpu.step();
+        wired.step();
+        equal();
+        assert.equal(bare.cpu.cs, 0x58 | level);
+        assert.equal(bare.cpu.eip, 0x9300);
     }
 });
 
