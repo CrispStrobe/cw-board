@@ -43,6 +43,28 @@ for (const backend of ['reference', 'compiled']) {
         assert.deepEqual(board.snapshot().pit, {clock: 0, ticks: 0, out: 0});
     });
 
+    test(`${backend}: mode 4 holds its strobe low for one clock and fires once`, () => {
+        const board = createBoard(backend, programCounter(0x18, 40));
+        board.stepPhase({reset: true});
+        clockToTransfer(board, 'io-write', counter);
+        const waveform = [];
+        for (let phase = 0; phase < 800; phase++) {
+            const {ticks} = board.snapshot().pit;
+            board.stepPhase();
+            if (board.snapshot().pit.ticks !== ticks) waveform.push(board.snapshot().pit.out);
+        }
+        assert.equal(waveform.indexOf(0), 39);
+        assert.equal(waveform.filter(level => level === 0).length, 1);
+    });
+
+    test(`${backend}: modes 1 and 5, BCD and the read-back of another counter are refused`, () => {
+        for (const [mode, fault] of [[0x12, 'MODE'], [0x1a, 'MODE'], [0x11, 'MODE'], [0xc4, 'PORT'], [0xc8, 'PORT'], [0xc3, 'PORT']]) {
+            const board = createBoard(backend, write(control, mode));
+            board.stepPhase({reset: true});
+            assert.throws(() => board.runPhases(240), new RegExp(`UNSUPPORTED_PIT_${fault}`));
+        }
+    });
+
     test(`${backend}: a latched count reaches POST through ordinary IN and OUT instructions`, () => {
         const board = createBoard(backend, [
             ...programCounter(0x10, 0xff), ...write(control, 0),

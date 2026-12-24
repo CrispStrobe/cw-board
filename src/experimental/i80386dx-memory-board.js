@@ -539,14 +539,16 @@ function byteIOAddress(read) {
     return address === null ? null : address * 4;
 }
 
-function validateTimerAccess(register, write, value, speaker) {
+function validateTimerAccess(register, write, value, speaker, native) {
+    // The read-back command names its counters in bits 1 to 3; bit 0 is reserved.
+    if (register === 3 && write && !native && (value & 0xc0) === 0xc0 && !(value & (speaker ? 5 : 13))) return;
     const counter = register === 3 ? write ? value >> 6 : 3 : register;
     if (counter !== 0 && !(speaker && counter === 2)) {
         throw new CircuitFault('UNSUPPORTED_PIT_PORT',
             `wired PIT supports counter 0${speaker ? ', counter 2' : ''} and ${speaker ? 'their control words' : 'its control word'}`);
     }
-    if (register === 3 && (value & 0x30) && ((value & 1) || ![0, 2, 3].includes((value >> 1) & 7))) {
-        throw new CircuitFault('UNSUPPORTED_PIT_MODE', 'wired PIT supports binary modes 0, 2 and 3');
+    if (register === 3 && (value & 0x30) && ((value & 1) || !(native ? [0, 2, 3] : [0, 2, 3, 4]).includes((value >> 1) & 7))) {
+        throw new CircuitFault('UNSUPPORTED_PIT_MODE', `wired PIT supports binary modes 0, 2${native ? ' and 3' : ', 3 and 4'}`);
     }
 }
 
@@ -734,7 +736,7 @@ export function createI80386DXMemoryBoard({
     if (uart) byteDevices.push({id: 'com1', base: COM1_BASE, size: 8, core: uart, peek: register => uart.peek(register)});
     if (timer) byteDevices.push({id: 'pit', base: PIT_BASE, size: 4, core: timer,
         ...(nativePITModule ? {peek: () => timer.peek()} : {preview: new I8254()}),
-        validate: (register, write, value) => validateTimerAccess(register, write, value, speaker)});
+        validate: (register, write, value) => validateTimerAccess(register, write, value, speaker, !!nativePITModule)});
     if (portB) byteDevices.push({id: 'port_b', base: PORT_B_BASE, size: 4, core: portB,
         peek: () => portB.latch | (readPortTone() << 5), matches: register => register === 1});
     if (dateClock) byteDevices.push({id: 'rtc', base: RTC_BASE, size: 2, core: dateClock, peek: register => dateClock.peek(register),
