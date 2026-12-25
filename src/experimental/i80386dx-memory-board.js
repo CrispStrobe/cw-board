@@ -40,7 +40,8 @@ import {
 import {I80386DXPGA, I80386DX_PGA132, I80386DX_PGA_IDLE_INPUTS, i80386DXPackagePin} from './i80386dx-pga.js';
 import {assembleWiredPICSetup, WIRED_PIC_SETUP_ENTRY} from './i80386dx-pic-rom.js';
 import {
-    assembleWiredExtendedServices, assembleWiredSystemServices, assembleWiredSystemVideo, WIRED_EXTENDED_ENTRY, WIRED_RESTART_ENTRY, WIRED_SYSTEM_CLOCK_ENTRY, WIRED_SYSTEM_ENTRY,
+    assembleWiredExtendedServices, assembleWiredSystemServices, assembleWiredSystemVideo, WIRED_EXTENDED_ENTRY,
+    WIRED_MODEL, WIRED_MODEL_ADDRESS, WIRED_RESTART_ENTRY, WIRED_SYSTEM_CLOCK_ENTRY, WIRED_SYSTEM_ENTRY,
     WIRED_SYSTEM_KEYBOARD_ENTRY, WIRED_SYSTEM_VIDEO_ENTRY
 } from './i80386dx-system-rom.js';
 import {NPX_DATA_PORT, NPX_OPCODE_PORT, Wired386DXNPX} from './i80386dx-npx.js';
@@ -392,7 +393,8 @@ export function createI80386DXFloppyBootROM({cascade = true, int13 = false, flop
             throw new RangeError('disk BIOS overlaps the floppy bootstrap');
         }
         rom.set(diskBIOS, WIRED_INT13_ENTRY);
-        if (systemServices) rom.set(assembleWiredSystemServices({clockEntry, clockFunctions: atPIC ? 8 : 6, pit, bootstrap}), WIRED_SYSTEM_ENTRY);
+        if (systemServices) rom.set(assembleWiredSystemServices({clockEntry, clockFunctions: atPIC ? 8 : 6, pit, bootstrap, at: rtc && atPIC}), WIRED_SYSTEM_ENTRY);
+        if (systemServices && rtc && atPIC) rom[WIRED_MODEL_ADDRESS] = WIRED_MODEL;
         if (systemServices && extendedMemory) rom.set(assembleWiredExtendedServices(extendedBytesOf(extendedMemory)), WIRED_EXTENDED_ENTRY);
     } else {
         rom.set([0xb0, 0x20, 0xe6, 0x20, 0xcf], 0x200); // IRQ6 handler: PIC EOI and IRET

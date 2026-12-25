@@ -1563,7 +1563,12 @@ modes 2 and 3 with any divisor, but needs the two-byte access which the BIOS
 sets. The wait can run a little long, and one of more than about an hour
 returns with carry set. Every other function returns with carry set and
 AH=86h, the answer for a function the BIOS lacks; so does the wait on a
-board without `pit`. The other services then also answer functions
+board without `pit`. On a board with `rtc` and `atPIC`, AH=C0h points ES:BX at a
+table which describes an AT with model byte FCh, submodel 1, a second 8259 and a
+real-time clock, and F000:FFFE holds the model byte. The layout follows
+[Ralf Brown's list](http://www.ctyme.com/intr/rb-1594.htm). HimemX reads the
+table to rule out a Micro Channel. With the model byte, `MEM` shows the full 2,048K
+of XMS under FDXMS, where it showed only the free 1,889K before. The other services then also answer functions
 they lack: INT 16h returns with the registers unchanged, INT 14h returns
 AX=8000h, and INT 1Ah sets carry.
 

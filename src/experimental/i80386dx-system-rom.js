@@ -9,6 +9,9 @@ export const WIRED_RESTART_ENTRY = 0x1c00;
 export const WIRED_SYSTEM_VIDEO_ENTRY = 0x1d80;
 export const WIRED_EXTENDED_ENTRY = 0x2100;
 const WAIT_ENTRY = 0x1b80;
+/** The model byte of an AT and where a program finds it in the ROM. */
+export const WIRED_MODEL = 0xfc;
+export const WIRED_MODEL_ADDRESS = 0xfffe;
 
 const jumpTo = entry => `
         db 0eah
@@ -86,6 +89,21 @@ const WAIT = `
         ret
 `;
 
+/** AH=C0h: the length of the table behind it, model, submodel, revision and five feature bytes. */
+const CONFIGURATION = `
+    configuration:
+        push cs
+        pop es
+        mov bx,offset machine
+        mov ah,0
+        jmp succeed
+    machine:
+        dw 8
+        db ${WIRED_MODEL}, 1, 0
+        db 60h                      ; A second 8259 and a real-time clock.
+        db 0, 0, 0, 0
+`;
+
 /**
  * RESET and INT 19h arrive here. A running system leaves segments, floppy controller and head
  * where it used them last, and the bootstrap expects them as after power-on. The controller
@@ -146,15 +164,17 @@ const restart = bootstrap => `
 
 /**
  * Answers for functions the BIOS lacks. INT 15h finds no memory above 1 MiB in AH=88h and
- * waits in AH=86h if there is a timer. INT 16h leaves the registers alone, and INT 1Ah sets carry. Known functions go on to their own handlers.
+ * waits in AH=86h if there is a timer. A board with the interrupt controllers and clock of an
+ * AT describes itself in AH=C0h. INT 16h leaves the registers alone, and INT 1Ah sets carry. Known functions go on to their own handlers.
  */
-export function assembleWiredSystemServices({clockEntry, clockFunctions, pit, bootstrap}) {
+export function assembleWiredSystemServices({clockEntry, clockFunctions, pit, bootstrap, at}) {
     return assembleRaw(`
         push bp
         mov bp,sp
         cmp ah,88h
         je extended_memory
         ${pit ? 'cmp ah,86h\n        je wait_time' : ''}
+        ${at ? 'cmp ah,0c0h\n        je configuration' : ''}
         mov ah,86h
     refuse:
         or byte ptr [bp+6],1
@@ -162,9 +182,11 @@ export function assembleWiredSystemServices({clockEntry, clockFunctions, pit, bo
         iret
     extended_memory:
         xor ax,ax
+    succeed:
         and byte ptr [bp+6],0feh
         pop bp
         iret
+        ${at ? CONFIGURATION : ''}
 
         org ${WIRED_SYSTEM_KEYBOARD_ENTRY}
         cmp ah,2
