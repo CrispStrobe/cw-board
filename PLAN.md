@@ -107,7 +107,9 @@ installation from its six diskettes, and the board boots from it. Decoded plans
 now also cover 16-bit protected and virtual-8086 code and port instructions, and
 batches answer absent ports. Booting that disk and running `DIR` fell from a
 median 68.4 s to 46.4 s of host CPU, and in a later session from 51.7 s to
-34.2 s, with the same phases. See `docs/I80386DX-BOOT-CPU.md`.
+34.2 s, with the same phases. Keeping four times as many fetched instructions
+took it from a median 33.9 s to 30.4 s in a third session. Plans for divisions,
+far transfers and flag changes gave no gain and were dropped. See `docs/I80386DX-BOOT-CPU.md`.
 
 **Next.** Code which uses address pipelining still runs on the nets, at about 4,000 instructions a
 second for the pipelined test program. For real mode, whole instructions now

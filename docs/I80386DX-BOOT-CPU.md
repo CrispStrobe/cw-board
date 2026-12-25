@@ -182,6 +182,18 @@ from the absent ports: the plans alone took a median 40.8 s to 37.5 s and were
 faster in three of four pairs. The Lua script and the real-mode unpacker stayed
 within noise in both changes.
 
+Fetched instructions and their plans are kept by the low bits of their physical
+address. With 16,384 places, code 16 KiB apart shared one, and that boot made
+1.6 million of its plans because DOS, the BIOS and the memory manager evicted
+each other. With 65,536 places it makes 0.3 million. Three interleaved pairs
+fell from 33.5 to 34.4 s to 30.0 to 31.2 s. Mixing upper address bits into the
+index did not help further.
+
+Plans for DIV, MUL, POP r/m, the flag instructions and the far transfers of
+virtual-8086 code halved the instructions which the core still runs in that
+boot, from 780,720 to 359,976. The time did not change: 25.8 to 26.9 s without
+them and 26.2 to 26.7 s with them. They were dropped.
+
 Some details are approximate:
 
 - Updates of a descriptor's accessed bit and a TSS's busy bit do not assert LOCK#.
