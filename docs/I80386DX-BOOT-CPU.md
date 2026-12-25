@@ -1992,6 +1992,10 @@ goes through the nets. A Lua 5 script with 5,000 tables under HDPMI32 takes
 201,083,949 phases either way: 26.7 to 27.1 s of CPU time before and 17.5 to
 18.2 s with this, in three interleaved pairs on one shared host.
 
+A wait no longer ends the batch either, unless an interrupt request is pending
+or the wait reaches the next clock edge. With HDPMI32 already loaded, the same
+script fell from 9.9 to 10.2 s to 7.9 to 8.5 s in three further pairs.
+
 The option needs the JavaScript bus. Without it the board, its ROM and its checkpoints are
 unchanged. FreeDOS boots with it:
 

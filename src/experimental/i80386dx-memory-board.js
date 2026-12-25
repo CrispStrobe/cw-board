@@ -2207,9 +2207,15 @@ export function createI80386DXMemoryBoard({
             fetched: createFetchedInstructions(),
             stamps,
             completed: 0,
-            // The batch began in this phase and ends at this count.
+            // The batch began in this phase, moved on by every wait for the 387, and ends at this count.
             startedAt: 0,
             limit: 0,
+            // The phase which the batch may not pass, and whether the CPU sees an interrupt request.
+            endsAt: 0,
+            interruptRaised: false,
+            // The count at which the CPU last waited for the 387, and the phases of that wait.
+            waitedAt: 0,
+            waited: 0,
             // The count after the last access to the 387, and the levels which it found.
             numericAt: 0,
             numericLevels: 0,
@@ -2222,7 +2228,7 @@ export function createI80386DXMemoryBoard({
             memoryOnly: false,
             last: {kind: null, address: 0, width: 0, value: 0},
             begin() {
-                this.completed = this.lockedAt = this.numericAt = 0;
+                this.completed = this.lockedAt = this.numericAt = this.waitedAt = 0;
                 this.startedAt = phases;
                 this.wrote = false;
                 this.paused = false;
@@ -2304,6 +2310,21 @@ export function createI80386DXMemoryBoard({
             sampleCoprocessor() {
                 if (this.memoryOnly || !coprocessorQuiet()) return -1;
                 coprocessor.sync(this.startedAt + this.completed * MEMORY_CYCLE_PHASES);
+                return coprocessorLevels();
+            },
+            // The levels after the end of the operation, or -1. The CPU looks at every other
+            // phase. An interrupt can end its wait, and a cycle has to fit in behind it.
+            awaitCoprocessor() {
+                if (this.completed === 0 || this.interruptRaised) return -1;
+                const now = this.startedAt + this.completed * MEMORY_CYCLE_PHASES;
+                const phases = coprocessor.wakeAt - now;
+                const wait = phases + phases % 2;
+                if (!(now + wait + MEMORY_CYCLE_PHASES <= this.endsAt)) return -1;
+                this.waited = wait + (this.waitedAt === this.completed ? this.waited : 0);
+                this.waitedAt = this.completed;
+                this.startedAt += wait;
+                this.limit = Math.floor((this.endsAt - this.startedAt) / MEMORY_CYCLE_PHASES);
+                coprocessor.sync(now + wait);
                 return coprocessorLevels();
             },
             // The phase which ends the next cycle, with the 387 as this cycle finds it.
@@ -2655,6 +2676,8 @@ export function createI80386DXMemoryBoard({
         }
         const {last} = directMemory;
         directMemory.begin();
+        directMemory.endsAt = phases + quiet;
+        directMemory.interruptRaised = interruptLevel === 1;
         let failure = null;
         try {
             cpu.runMemoryCycles(Math.floor(quiet / MEMORY_CYCLE_PHASES), interruptLevel, directMemory);
@@ -2662,8 +2685,12 @@ export function createI80386DXMemoryBoard({
             failure = error;
             fault = {code: error.code ?? 'ERROR', message: error.message};
         }
-        const elapsed = directMemory.completed * MEMORY_CYCLE_PHASES;
-        if (elapsed) publishMemoryCycles(elapsed, last);
+        const {completed, startedAt, waitedAt, waited} = directMemory;
+        const elapsed = startedAt - phases + completed * MEMORY_CYCLE_PHASES;
+        if (completed && waitedAt === completed) {
+            publishMemoryCycles(elapsed - waited, last);
+            publishIdlePhases(waited);
+        } else if (elapsed) publishMemoryCycles(elapsed, last);
         if (failure) throw failure;
         return elapsed;
     }
@@ -2717,6 +2744,21 @@ export function createI80386DXMemoryBoard({
         // A receipt the CPU rejects leaves its closing phase uncounted.
         phases += fault ? elapsed - 1 : elapsed;
         busPhase = fault ? MEMORY_CYCLE_PHASES : 0;
+    }
+
+    /** The CPU released its bus after the last cycle and has waited for the 387. */
+    function publishIdlePhases(elapsed) {
+        advanceTimer(elapsed);
+        cpu.closeIdlePhases(cpuVector);
+        driveAddress(0, 0x3fffffff);
+        driveData(0, 0xffffffff);
+        driveCPUControl(I80386DX_IDLE_CONTROL, 0);
+        driveReady(1);
+        releaseReady = false;
+        writingRam = false;
+        settleMemory();
+        peripheralOutputsDirty = true;
+        phases += elapsed;
     }
 
     /**

@@ -1698,6 +1698,8 @@ export class I80386DXBootCPU {
 
     closeCompletedCycle(request, vector, locked) { return this.#bus.closeCompletedCycle(request, vector, locked); }
 
+    closeIdlePhases(vector) { return this.#bus.closeIdlePhases(vector); }
+
     /** The next cycle of the instruction or interrupt; null leaves the bus idle. */
     #nextRequest() {
         if (this.#haltOwed) return HALT_REQUESTS[this.#status];

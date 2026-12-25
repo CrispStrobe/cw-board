@@ -367,7 +367,8 @@ export class I80386DXGeneralPath {
         while (this.#issued < log.length) {
             if (store === null || store.completed >= store.limit || store.paused) return false;
             if (this.sampling) {
-                const levels = store.sampleCoprocessor();
+                let levels = store.sampleCoprocessor();
+                if (levels >= 0 && !this.#released(levels)) levels = store.awaitCoprocessor();
                 if (levels < 0 || !this.#released(levels)) return false;
                 this.#takeSample(levels);
                 continue;
