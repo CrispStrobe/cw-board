@@ -2260,7 +2260,6 @@ export function createI80386DXMemoryBoard({
                 stampWrite(address);
                 knownWrites += width;
             },
-            get available() { return models.every(chip => chip.usesRegisteredModel); },
             read(address, width) {
                 if (address < sramBytes) return gather(ramCells, ramLane(address), (address & (SRAM_BANK_BYTES - 1)) >>> 2, width);
                 if (isGated(address)) return this.read(behindGate(address), width);
@@ -2301,9 +2300,6 @@ export function createI80386DXMemoryBoard({
             },
             // Both acknowledge beats. Nothing else raises a request before the next batch.
             acknowledgeInterrupt: () => controller.acknowledge(),
-            // A vector from the secondary PIC moves the cascade lines and IR2.
-            get interruptCascaded() { return secondary !== null && controller._serviceable() === SECONDARY_PIC_LEVEL; },
-            get interruptLevel() { return Number(controller.intActive); },
             // The levels at the start of the next cycle, or -1.
             sampleCoprocessor() {
                 if (this.memoryOnly || !coprocessorQuiet()) return -1;
@@ -2402,6 +2398,14 @@ export function createI80386DXMemoryBoard({
                 return true;
             }
         };
+        // V8 looks up every property of a literal with a getter in a dictionary,
+        // and each instruction uses this object several times.
+        Object.defineProperties(direct, {
+            available: {get: () => models.every(chip => chip.usesRegisteredModel)},
+            // A vector from the secondary PIC moves the cascade lines and IR2.
+            interruptCascaded: {get: () => secondary !== null && controller._serviceable() === SECONDARY_PIC_LEVEL},
+            interruptLevel: {get: () => Number(controller.intActive)}
+        });
         return permuted.length ? withPermutedChips() : direct;
 
         function withPermutedChips() {

@@ -152,6 +152,13 @@ with 4 MiB of extended memory and HDPMI32 loaded:
 Both programs and an assembly with JWasm left the same RAM and serial output,
 and the same board state at each sample of 65,521 phases.
 
+The batches reach memory through one object. It was a literal with getters, and
+V8 keeps the properties of such an object in a dictionary. Defining the getters
+afterwards avoids that, with the same phases, states and output. In three more
+interleaved pairs `gifsicle --info` fell from 18.0 to 19.1 s to 15.2 to 15.5 s,
+and the Lua script from 11.6 to 12.2 s to 10.4 to 11.0 s. A FreeDOS boot from
+reset stayed within noise.
+
 Some details are approximate:
 
 - Updates of a descriptor's accessed bit and a TSS's busy bit do not assert LOCK#.
