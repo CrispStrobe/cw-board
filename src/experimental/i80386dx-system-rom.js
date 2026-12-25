@@ -1,12 +1,12 @@
 import {assembleRaw} from '../i8086-asm.js';
 import {WIRED_KEYBOARD_ENTRY} from './i80386dx-keyboard-rom.js';
-import {WIRED_VIDEO_ENTRY} from './i80386dx-video-rom.js';
+import {TEXT_COLUMNS, TEXT_ROWS, WIRED_VIDEO_ENTRY} from './i80386dx-video-rom.js';
 
 export const WIRED_SYSTEM_ENTRY = 0x1b00;
-export const WIRED_SYSTEM_VIDEO_ENTRY = 0x1b20;
 export const WIRED_SYSTEM_KEYBOARD_ENTRY = 0x1b40;
 export const WIRED_SYSTEM_CLOCK_ENTRY = 0x1b70;
 export const WIRED_RESTART_ENTRY = 0x1c00;
+export const WIRED_SYSTEM_VIDEO_ENTRY = 0x1d80;
 const WAIT_ENTRY = 0x1b80;
 
 const jumpTo = entry => `
@@ -145,8 +145,7 @@ const restart = bootstrap => `
 
 /**
  * Answers for functions the BIOS lacks. INT 15h finds no memory above 1 MiB in AH=88h and
- * waits in AH=86h if there is a timer. INT 10h from AH=10h and INT 16h leave the registers alone, and
- * INT 1Ah sets carry. Known functions go on to their own handlers.
+ * waits in AH=86h if there is a timer. INT 16h leaves the registers alone, and INT 1Ah sets carry. Known functions go on to their own handlers.
  */
 export function assembleWiredSystemServices({clockEntry, clockFunctions, pit, bootstrap}) {
     return assembleRaw(`
@@ -165,16 +164,6 @@ export function assembleWiredSystemServices({clockEntry, clockFunctions, pit, bo
         and byte ptr [bp+6],0feh
         pop bp
         iret
-
-        org ${WIRED_SYSTEM_VIDEO_ENTRY}
-        cmp ah,10h
-        jb video
-        cmp ah,13h
-        je video
-        cmp ax,1104h
-        je video
-        iret
-    video: ${jumpTo(WIRED_VIDEO_ENTRY)}
 
         org ${WIRED_SYSTEM_KEYBOARD_ENTRY}
         cmp ah,2
@@ -199,4 +188,91 @@ export function assembleWiredSystemServices({clockEntry, clockFunctions, pit, bo
         ${pit ? WAIT : ''}
         ${restart(bootstrap)}
     `, WIRED_SYSTEM_ENTRY);
+}
+
+/**
+ * INT 10h on a text screen with one page. The video handler takes any call as one it knows and
+ * any argument as valid, so this passes on only those that are. The rest leave the screen and the
+ * registers alone, except that AH=04h reports no light pen. A cursor position off the
+ * screen, which programs use to hide the cursor, becomes the start of the line below it.
+ */
+export function assembleWiredSystemVideo() {
+    return assembleRaw(`
+        cmp ah,0eh
+        je video
+        cmp ah,0fh
+        je video
+        cmp ax,1104h
+        je default_font
+        cmp ah,13h
+        je string
+        cmp ah,0ah
+        ja ignore
+        cmp ah,1
+        je video
+        jb mode
+        cmp ah,4
+        je light_pen
+        jb first_page
+        cmp ah,5
+        je select_page
+        cmp ah,7
+        jbe window
+    first_page:
+        cmp bh,0
+        jne ignore
+        cmp ah,2
+        jne video
+        cmp dl,${TEXT_COLUMNS}
+        jae off_screen
+        cmp dh,${TEXT_ROWS}
+        jbe video
+    off_screen:
+        push dx
+        mov dx,${TEXT_ROWS << 8}
+        pushf
+        db 9ah
+        dw ${WIRED_VIDEO_ENTRY}, 0f000h
+        pop dx
+        iret
+    mode:
+        push ax
+        and al,7eh                  ; Modes 2 and 3 differ only in color burst.
+        cmp al,2
+        pop ax
+        je video
+        iret
+    light_pen:
+        mov ah,0
+        iret
+    select_page:
+        cmp al,0
+        je video
+        iret
+    default_font:
+        cmp bl,0
+        je video
+        iret
+    string:
+        cmp al,3
+        ja ignore
+        cmp bh,0
+        jne ignore
+        cmp dh,${TEXT_ROWS}
+        jae ignore
+        cmp dl,${TEXT_COLUMNS}
+        jae ignore
+    video: ${jumpTo(WIRED_VIDEO_ENTRY)}
+    window:
+        cmp ch,${TEXT_ROWS}
+        jae ignore
+        cmp cl,${TEXT_COLUMNS}
+        jae ignore
+        cmp ch,dh
+        ja ignore
+        cmp cl,dl
+        jbe video
+    ignore:
+        iret
+    `, WIRED_SYSTEM_VIDEO_ENTRY);
 }
