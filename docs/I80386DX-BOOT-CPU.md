@@ -1534,10 +1534,14 @@ sets. The wait can run a little long, and one of more than about an hour
 returns with carry set. Every other function returns with carry set and
 AH=86h, the answer for a function the BIOS lacks; so does the wait on a
 board without `pit`. The other services then also answer functions
-they lack: INT 10h from AH=10h, which programs use to look for a newer
-adapter, and INT 16h return with the registers unchanged, INT 14h returns
-AX=8000h, and INT 1Ah sets carry. A lower INT 10h function or an argument
-that the text screen cannot show still faults. The option is off by default,
+they lack: INT 16h returns with the registers unchanged, INT 14h returns
+AX=8000h, and INT 1Ah sets carry.
+
+INT 10h serves one page of color text. A call for another page, a graphics or
+40-column mode, a palette, a pixel, or a newer adapter returns with the screen
+and the registers unchanged, and AH=04h reports no light pen. A cursor
+position off the screen, which programs use to hide the cursor, becomes the
+start of the line below it. The option is off by default,
 so the stock ROM keeps its bytes and faults on all of these. The command
 line has it as `--system-services`. The native timer lacks the read-back
 command, so the wait faults there.
@@ -1564,8 +1568,19 @@ disk work is kept. The queue holds 15 keys. When it is full, the next byte
 stays in the UART and the interrupt is off until INT 16h takes a key. A sender
 which checks for room, like the command line, then loses nothing. INT 14h
 receives from the same queue. A program which installs its own IRQ4 handler
-takes COM1 over. `--system-services` includes this option on the JavaScript
-bus.
+takes COM1 over.
+
+Keys then also have the scan codes of a US keyboard, which programs need for
+the arrow and function keys and for Alt. The handler reads the `ESC [` and
+`ESC O` sequences of a terminal, with Shift, Alt and Ctrl, and drops those it
+does not know. ESC and another character together are that key with Alt, and
+ESC with nothing after it for about 20 ms is the Esc key. A script which sends
+ESC should therefore pause before the next key. DEL from a terminal is
+Backspace. INT 14h sees the translated keys too, so a program which receives
+binary data through it should use a board without this option.
+At the FreeDOS prompt the arrow keys recall and edit a command line.
+They also move the bar in `VCHOICE`, which draws the FreeDOS installer menus.
+`--system-services` includes `keyboardIRQ` on the JavaScript bus.
 
 Setup also uses indexed 16-bit displacements and absolute addresses
 that precede an immediate value. The adapter computes these addresses
