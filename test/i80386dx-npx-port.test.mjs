@@ -260,6 +260,25 @@ for (const [name, program, options, share] of [
     });
 }
 
+test('a wait can be the last thing before a cycle on the nets', () => {
+    // The wait is the last byte of the SRAM, and nothing answers the fetch behind it.
+    const program = `
+        mov ax,1800h
+        mov es,ax
+        mov word ptr es:[7ffah],0e8d9h
+        mov word ptr es:[7ffch],0e0d9h
+        mov word ptr es:[7ffeh],9b90h
+        db 0eah
+        dw 7ffah, 1800h`;
+    const [batched, stepped] = [5000, 1].map(budget => {
+        const board = boot('compiled', program, {sramBytes: 0x20000});
+        assert.throws(() => run(board, budget), {code: 'FLOATING'});
+        return board.snapshot();
+    });
+    assert.equal(batched.cpu.eip, 0x8000);
+    assert.deepEqual(batched, stepped);
+});
+
 test('checkpoints carry the held BUSY# and the request', () => {
     const expected = run(boot('compiled', TWO_ERRORS));
     const first = boot('compiled', TWO_ERRORS);

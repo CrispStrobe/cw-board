@@ -40,7 +40,8 @@ import {
 import {I80386DXPGA, I80386DX_PGA132, I80386DX_PGA_IDLE_INPUTS, i80386DXPackagePin} from './i80386dx-pga.js';
 import {assembleWiredPICSetup, WIRED_PIC_SETUP_ENTRY} from './i80386dx-pic-rom.js';
 import {
-    assembleWiredExtendedServices, assembleWiredSystemServices, assembleWiredSystemVideo, WIRED_EXTENDED_ENTRY, WIRED_RESTART_ENTRY, WIRED_SYSTEM_CLOCK_ENTRY, WIRED_SYSTEM_ENTRY,
+    assembleWiredExtendedServices, assembleWiredSystemServices, assembleWiredSystemVideo, WIRED_EXTENDED_ENTRY,
+    WIRED_MODEL, WIRED_MODEL_ADDRESS, WIRED_RESTART_ENTRY, WIRED_SYSTEM_CLOCK_ENTRY, WIRED_SYSTEM_ENTRY,
     WIRED_SYSTEM_KEYBOARD_ENTRY, WIRED_SYSTEM_VIDEO_ENTRY
 } from './i80386dx-system-rom.js';
 import {NPX_DATA_PORT, NPX_OPCODE_PORT, Wired386DXNPX} from './i80386dx-npx.js';
@@ -392,7 +393,8 @@ export function createI80386DXFloppyBootROM({cascade = true, int13 = false, flop
             throw new RangeError('disk BIOS overlaps the floppy bootstrap');
         }
         rom.set(diskBIOS, WIRED_INT13_ENTRY);
-        if (systemServices) rom.set(assembleWiredSystemServices({clockEntry, clockFunctions: atPIC ? 8 : 6, pit, bootstrap}), WIRED_SYSTEM_ENTRY);
+        if (systemServices) rom.set(assembleWiredSystemServices({clockEntry, clockFunctions: atPIC ? 8 : 6, pit, bootstrap, at: rtc && atPIC}), WIRED_SYSTEM_ENTRY);
+        if (systemServices && rtc && atPIC) rom[WIRED_MODEL_ADDRESS] = WIRED_MODEL;
         if (systemServices && extendedMemory) rom.set(assembleWiredExtendedServices(extendedBytesOf(extendedMemory)), WIRED_EXTENDED_ENTRY);
     } else {
         rom.set([0xb0, 0x20, 0xe6, 0x20, 0xcf], 0x200); // IRQ6 handler: PIC EOI and IRET
@@ -2207,9 +2209,15 @@ export function createI80386DXMemoryBoard({
             fetched: createFetchedInstructions(),
             stamps,
             completed: 0,
-            // The batch began in this phase and ends at this count.
+            // The batch began in this phase, moved on by every wait for the 387, and ends at this count.
             startedAt: 0,
             limit: 0,
+            // The phase which the batch may not pass, and whether the CPU sees an interrupt request.
+            endsAt: 0,
+            interruptRaised: false,
+            // The count at which the CPU last waited for the 387, and the phases of that wait.
+            waitedAt: 0,
+            waited: 0,
             // The count after the last access to the 387, and the levels which it found.
             numericAt: 0,
             numericLevels: 0,
@@ -2222,7 +2230,7 @@ export function createI80386DXMemoryBoard({
             memoryOnly: false,
             last: {kind: null, address: 0, width: 0, value: 0},
             begin() {
-                this.completed = this.lockedAt = this.numericAt = 0;
+                this.completed = this.lockedAt = this.numericAt = this.waitedAt = 0;
                 this.startedAt = phases;
                 this.wrote = false;
                 this.paused = false;
@@ -2260,7 +2268,6 @@ export function createI80386DXMemoryBoard({
                 stampWrite(address);
                 knownWrites += width;
             },
-            get available() { return models.every(chip => chip.usesRegisteredModel); },
             read(address, width) {
                 if (address < sramBytes) return gather(ramCells, ramLane(address), (address & (SRAM_BANK_BYTES - 1)) >>> 2, width);
                 if (isGated(address)) return this.read(behindGate(address), width);
@@ -2301,13 +2308,25 @@ export function createI80386DXMemoryBoard({
             },
             // Both acknowledge beats. Nothing else raises a request before the next batch.
             acknowledgeInterrupt: () => controller.acknowledge(),
-            // A vector from the secondary PIC moves the cascade lines and IR2.
-            get interruptCascaded() { return secondary !== null && controller._serviceable() === SECONDARY_PIC_LEVEL; },
-            get interruptLevel() { return Number(controller.intActive); },
             // The levels at the start of the next cycle, or -1.
             sampleCoprocessor() {
                 if (this.memoryOnly || !coprocessorQuiet()) return -1;
                 coprocessor.sync(this.startedAt + this.completed * MEMORY_CYCLE_PHASES);
+                return coprocessorLevels();
+            },
+            // The levels after the end of the operation, or -1. The CPU looks at every other
+            // phase. An interrupt can end its wait, and a cycle has to fit in behind it.
+            awaitCoprocessor() {
+                if (this.completed === 0 || this.interruptRaised) return -1;
+                const now = this.startedAt + this.completed * MEMORY_CYCLE_PHASES;
+                const phases = coprocessor.wakeAt - now;
+                const wait = phases + phases % 2;
+                if (!(now + wait + MEMORY_CYCLE_PHASES <= this.endsAt)) return -1;
+                this.waited = wait + (this.waitedAt === this.completed ? this.waited : 0);
+                this.waitedAt = this.completed;
+                this.startedAt += wait;
+                this.limit = Math.floor((this.endsAt - this.startedAt) / MEMORY_CYCLE_PHASES);
+                coprocessor.sync(now + wait);
                 return coprocessorLevels();
             },
             // The phase which ends the next cycle, with the 387 as this cycle finds it.
@@ -2402,6 +2421,14 @@ export function createI80386DXMemoryBoard({
                 return true;
             }
         };
+        // V8 looks up every property of a literal with a getter in a dictionary,
+        // and each instruction uses this object several times.
+        Object.defineProperties(direct, {
+            available: {get: () => models.every(chip => chip.usesRegisteredModel)},
+            // A vector from the secondary PIC moves the cascade lines and IR2.
+            interruptCascaded: {get: () => secondary !== null && controller._serviceable() === SECONDARY_PIC_LEVEL},
+            interruptLevel: {get: () => Number(controller.intActive)}
+        });
         return permuted.length ? withPermutedChips() : direct;
 
         function withPermutedChips() {
@@ -2651,6 +2678,8 @@ export function createI80386DXMemoryBoard({
         }
         const {last} = directMemory;
         directMemory.begin();
+        directMemory.endsAt = phases + quiet;
+        directMemory.interruptRaised = interruptLevel === 1;
         let failure = null;
         try {
             cpu.runMemoryCycles(Math.floor(quiet / MEMORY_CYCLE_PHASES), interruptLevel, directMemory);
@@ -2658,8 +2687,12 @@ export function createI80386DXMemoryBoard({
             failure = error;
             fault = {code: error.code ?? 'ERROR', message: error.message};
         }
-        const elapsed = directMemory.completed * MEMORY_CYCLE_PHASES;
-        if (elapsed) publishMemoryCycles(elapsed, last);
+        const {completed, startedAt, waitedAt, waited} = directMemory;
+        const elapsed = startedAt - phases + completed * MEMORY_CYCLE_PHASES;
+        if (completed && waitedAt === completed) {
+            publishMemoryCycles(elapsed - waited, last);
+            publishIdlePhases(waited);
+        } else if (elapsed) publishMemoryCycles(elapsed, last);
         if (failure) throw failure;
         return elapsed;
     }
@@ -2713,6 +2746,21 @@ export function createI80386DXMemoryBoard({
         // A receipt the CPU rejects leaves its closing phase uncounted.
         phases += fault ? elapsed - 1 : elapsed;
         busPhase = fault ? MEMORY_CYCLE_PHASES : 0;
+    }
+
+    /** The CPU released its bus after the last cycle and has waited for the 387. */
+    function publishIdlePhases(elapsed) {
+        advanceTimer(elapsed);
+        cpu.closeIdlePhases(cpuVector);
+        driveAddress(0, 0x3fffffff);
+        driveData(0, 0xffffffff);
+        driveCPUControl(I80386DX_IDLE_CONTROL, 0);
+        driveReady(1);
+        releaseReady = false;
+        writingRam = false;
+        settleMemory();
+        peripheralOutputsDirty = true;
+        phases += elapsed;
     }
 
     /**

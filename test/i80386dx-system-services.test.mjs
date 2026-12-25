@@ -50,10 +50,47 @@ for (const backend of ['reference', 'compiled']) {
 }
 
 test('compiled: INT 15h answers on a board with every BIOS option', () => {
-    const result = run('compiled', calls, {com1: true, pit: true, rtc: true, atPIC: true, npx: true});
+    const result = run('compiled', calls.replace('0c034h', '4134h'),
+        {com1: true, pit: true, rtc: true, atPIC: true, npx: true});
     assert.equal(result.cpu.status, 'halted');
     assert.equal(result.postByte, 0x5a);
 });
+
+// Only a board with the interrupt controllers and clock of an AT describes itself.
+const configuration = `
+    mov ax,0c034h
+    stc
+    int 15h
+    jc failed
+    cmp ax,34h
+    jne failed
+    mov ax,es
+    cmp ax,0f000h
+    jne failed
+    cmp word ptr es:[bx],8
+    jne failed
+    cmp word ptr es:[bx+2],1fch
+    jne failed
+    cmp word ptr es:[bx+4],6000h
+    jne failed
+    cmp word ptr es:[bx+6],0
+    jne failed
+    cmp word ptr es:[bx+8],0
+    jne failed
+    cmp byte ptr es:[0fffeh],0fch
+    jne failed
+    ${calls.slice(calls.indexOf('cmp sp'))}`;
+
+for (const backend of ['reference', 'compiled']) {
+    test(`${backend}: INT 15h describes an AT`, () => {
+        for (const options of [{}, {com1: true, pit: true, npx: true}, {extendedMemory: true, sramBytes: 0xa0000}]) {
+            const result = run(backend, configuration, {rtc: true, atPIC: true, ...options});
+            assert.equal(result.cpu.status, 'halted');
+            assert.equal(result.postByte, 0x5a);
+        }
+        assert.equal(run(backend, configuration, {rtc: true}).postByte, 0xff);
+    });
+}
 
 // Probes for later adapters and services, with the answer each one gets.
 const probes = [
@@ -213,7 +250,7 @@ test('the system services change only the entry jump and vectors and add their h
     const extended = createI80386DXFloppyBootROM({...options, systemServices: true});
     const changed = [...stock.keys()].filter(index => stock[index] !== extended[index]);
     assert.ok(changed.length > 0);
-    assert.ok(changed.every(index => (index >= 0x100 && index < 0x103) || (index >= 0x800 && index < 0xa00) || (index >= 0x1b00 && index < 0x1c80) || (index >= 0x1d80 && index < 0x1e20)));
+    assert.ok(changed.every(index => (index >= 0x100 && index < 0x103) || (index >= 0x800 && index < 0xa00) || (index >= 0x1b00 && index < 0x1c80) || (index >= 0x1d80 && index < 0x1e20) || index === 0xfffe));
     assert.throws(() => run('compiled', 'int 15h\nhlt', {systemServices: false}), {code: 'UNINITIALIZED_BOOT_VECTOR'});
     assert.throws(() => createI80386DXMemoryBoard({enabled: true, systemServices: true}), /systemServices requires/);
 });
