@@ -123,8 +123,8 @@ for (const backend of ['reference', 'compiled']) {
     });
 }
 
-for (const [name, com1, ax, bx = '0'] of [
-    ['COM1 is absent', false, '0e41h'],
+for (const [name, com1, ax, bx = '0', code = 'UNSUPPORTED_BOOT_OPCODE'] of [
+    ['COM1 is absent', false, '0e41h', '0', 'UNINITIALIZED_BOOT_VECTOR'],
     ['the guest requests an unsupported video function', true, '0b41h'],
     ['a character-only write selects another page', true, '0a41h', '0100h'],
     ['a string write selects another page', true, '1300h', '0100h'],
@@ -134,7 +134,7 @@ for (const [name, com1, ax, bx = '0'] of [
 ]) {
     test(`compiled: INT 10h is refused when ${name}`, () => {
         const {board} = boot('compiled', `mov bx,${bx}\nmov ax,${ax}\nint 10h\nhlt`, {com1});
-        assert.throws(() => board.runPhases(14000), /UNSUPPORTED_BOOT_OPCODE: INT 10h/);
+        assert.throws(() => board.runPhases(14000), new RegExp(`${code}: INT 10h`));
         const result = board.snapshot();
         assert.equal(result.cpu.status, 'faulted');
         assert.equal(result.cpu.sp, 0x8000);

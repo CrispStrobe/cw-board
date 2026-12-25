@@ -1502,6 +1502,13 @@ adapter reports `UNINITIALIZED_BOOT_VECTOR` before writing the stack
 frame. The existing BIOS teletype handler delivers each byte through
 the COM1 UART.
 
+A guest may also install handlers for vectors the ROM does not serve,
+such as INT 15h or INT 60h, and a zero vector is reported the same way.
+INT 10h, 14h and 16h (on a board with COM1) and INT 1Ah still refuse a
+function that the ROM lacks, even when the guest has hooked the vector.
+The ROM handlers do not check for unknown functions, so a hook that
+passed such a call on would run a different one.
+
 Setup also uses indexed 16-bit displacements and absolute addresses
 that precede an immediate value. The adapter computes these addresses
 before requesting a memory transfer and honors segment overrides.

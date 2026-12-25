@@ -1964,7 +1964,7 @@ export class I80386DXBootCPU {
         }
         if (frame.transfers.length) return;
         if (frame.stage === 'entry') {
-            if (this.#projectBIOS && frame.software && isDOSInterrupt(frame.vector) && frame.reads.every(value => value === 0)) {
+            if (frame.software && this.#needsGuestHandler(frame.vector) && frame.reads.every(value => value === 0)) {
                 throw new CircuitFault('UNINITIALIZED_BOOT_VECTOR',
                     `INT ${frame.vector.toString(16)}h requires a guest-installed handler`);
             }
@@ -2084,7 +2084,7 @@ export class I80386DXBootCPU {
 
         if (form.softwareInt) {
             const vector = this.#bytes[1];
-            if (!this.#admitsSoftwareInterrupt(vector)) {
+            if (this.#lacksBIOSFunction(vector)) {
                 throw new CircuitFault('UNSUPPORTED_BOOT_OPCODE',
                     `INT ${vector.toString(16).padStart(2, '0')}h is outside the wired boot subset`);
             }
@@ -2161,6 +2161,21 @@ export class I80386DXBootCPU {
             if (form.kind === 'memory-read') return;
         }
         this.#execute();
+    }
+
+    /**
+     * Whether the ROM owns this service but not the function in AH. Its
+     * handlers do not check for that, so a guest hook which passed the call
+     * on would get another function.
+     */
+    #lacksBIOSFunction(vector) {
+        const service = vector === 0x1a ? this.#floppyBIOS :
+            this.#serialTeletype && (vector === 0x10 || vector === 0x14 || vector === 0x16);
+        return service && !this.#admitsSoftwareInterrupt(vector);
+    }
+
+    #needsGuestHandler(vector) {
+        return this.#projectBIOS && (isDOSInterrupt(vector) || !this.#admitsSoftwareInterrupt(vector));
     }
 
     #admitsSoftwareInterrupt(vector) {

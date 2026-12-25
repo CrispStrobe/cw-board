@@ -119,9 +119,9 @@ test('compiled: a blocking read waits for a new byte and accepts NUL', () => {
     assert.equal(board.runPhases(800).postByte, 0xd6);
 });
 
-test('compiled: without COM1 the machine refuses the serial keyboard interrupt', () => {
+test('compiled: without COM1 the serial keyboard interrupt has no handler', () => {
     const board = boot('compiled', 'mov ax,0\nint 16h', {com1: false});
-    assert.throws(() => board.runPhases(12000), /UNSUPPORTED_BOOT_OPCODE: INT 16h/);
+    assert.throws(() => board.runPhases(12000), /UNINITIALIZED_BOOT_VECTOR: INT 16h/);
     assert.equal(board.serialIn(0x41), false);
 });
 
