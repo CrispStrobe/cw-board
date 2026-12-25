@@ -121,6 +121,32 @@ test('raw floppy CLI exposes the chosen conventional memory through INT 12h', co
     assert.equal(report.postByte, 0xd6);
 });
 
+test('raw floppy CLI adds the INT 15h services on request', context => {
+    const probe = raw => raw.set(assembleRaw(`
+        mov ax,8600h
+        xor cx,cx
+        mov dx,100
+        int 15h
+        jc failed
+        mov ax,8800h
+        int 15h
+        jc failed
+        mov al,5ah
+        jmp report
+    failed:
+        mov al,0ffh
+    report:
+        out 80h,al
+        hlt
+    `, 0x7c00));
+    const extended = runImage(context, probe, '--system-services');
+    assert.equal(extended.report.outcome, 'guest-halt');
+    assert.equal(extended.report.postByte, 0x5a);
+    const stock = runImage(context, probe);
+    assert.equal(stock.status, 1);
+    assert.equal(stock.report.fault.code, 'UNINITIALIZED_BOOT_VECTOR');
+});
+
 test('raw floppy CLI prints the kernel-style teletype marker and restores BX and flags', context => {
     const {status, report} = runImage(context, raw => raw.set(assembleRaw(`
         mov sp,0705h

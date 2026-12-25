@@ -1538,7 +1538,9 @@ they lack: INT 10h from AH=10h, which programs use to look for a newer
 adapter, and INT 16h return with the registers unchanged, INT 14h returns
 AX=8000h, and INT 1Ah sets carry. A lower INT 10h function or an argument
 that the text screen cannot show still faults. The option is off by default,
-so the stock ROM keeps its bytes and faults on all of these.
+so the stock ROM keeps its bytes and faults on all of these. The command
+line has it as `--system-services`. The native timer lacks the read-back
+command, so the wait faults there.
 
 Setup also uses indexed 16-bit displacements and absolute addresses
 that precede an immediate value. The adapter computes these addresses
