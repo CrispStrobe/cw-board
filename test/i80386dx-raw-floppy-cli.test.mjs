@@ -155,6 +155,15 @@ test('raw floppy CLI adds the INT 15h services on request', context => {
     `, 0x7c00)), '--system-services', '--extended-memory');
     assert.equal(large.report.outcome, 'guest-halt');
     assert.equal(large.report.postByte, 2048 >>> 8);
+    const open = runImage(context, raw => raw.set(assembleRaw(`
+        mov dx,5658h
+        out dx,al
+        in al,dx
+        out 80h,al
+        hlt
+    `, 0x7c00)), '--open-bus');
+    assert.equal(open.report.outcome, 'guest-halt');
+    assert.equal(open.report.postByte, 0xff);
     const stock = runImage(context, probe);
     assert.equal(stock.status, 1);
     assert.equal(stock.report.fault.code, 'UNINITIALIZED_BOOT_VECTOR');

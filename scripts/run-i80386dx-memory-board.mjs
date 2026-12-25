@@ -120,6 +120,7 @@ if (!process.argv.includes('--experimental')) {
     const npx = process.argv.includes('--npx');
     const systemServices = process.argv.includes('--system-services');
     const extendedMemory = process.argv.includes('--extended-memory');
+    const openBus = process.argv.includes('--open-bus');
     const textScreen = process.argv.includes('--text-screen');
     const rtcOptions = process.argv.filter(arg => arg === '--rtc' || arg.startsWith('--rtc='));
     const rtc = rtcOptions.length > 0;
@@ -198,6 +199,9 @@ if (!process.argv.includes('--experimental')) {
     } else if (extendedMemory && (!imagePath || ramKiB !== 640 || nativeBusPath !== undefined)) {
         console.error('Use --extended-memory with --floppy-image, 640 KiB and the JavaScript bus.');
         process.exitCode = 1;
+    } else if (openBus && (!imagePath || nativeBusPath !== undefined)) {
+        console.error('Use --open-bus with --floppy-image and the JavaScript bus.');
+        process.exitCode = 1;
     } else if (timing && !imagePath) {
         console.error('Use --timing with --floppy-image.');
         process.exitCode = 1;
@@ -231,7 +235,7 @@ if (!process.argv.includes('--experimental')) {
     }
     else if (imagePath) await runFloppyImage(netBackend, cpuPackage, imagePath, {
         phaseBudget, ramKiB, timing, serialReplies, serialUntil, serialMatch, saveFloppy, progressPhases, freedosShell,
-        saveCheckpoint, resumeCheckpoint, nativeBusPath, nativeUARTPath, nativePITPath, speaker, rtc, rtcSeconds, atPIC, npx, systemServices, extendedMemory, textScreen, terminal, terminalBudget: budgetOptions.length ? phaseBudget : Infinity
+        saveCheckpoint, resumeCheckpoint, nativeBusPath, nativeUARTPath, nativePITPath, speaker, rtc, rtcSeconds, atPIC, npx, systemServices, extendedMemory, openBus, textScreen, terminal, terminalBudget: budgetOptions.length ? phaseBudget : Infinity
     });
     else if (floppyWrite || floppyBIOSWrite) runFloppyWrite(netBackend, cpuPackage, floppyBIOSWrite);
     else if (floppyBoot) runFloppyBoot(netBackend, cpuPackage);
@@ -293,7 +297,7 @@ async function runFloppyTerminal(board, initial, budget, replay, capture) {
 
 async function runFloppyImage(netBackend, cpuPackage, path, {
     phaseBudget, ramKiB, timing, serialReplies, serialUntil, serialMatch, saveFloppy, progressPhases, freedosShell,
-    saveCheckpoint, resumeCheckpoint, nativeBusPath, nativeUARTPath, nativePITPath, speaker, rtc, rtcSeconds, atPIC, npx, systemServices, extendedMemory, textScreen, terminal, terminalBudget
+    saveCheckpoint, resumeCheckpoint, nativeBusPath, nativeUARTPath, nativePITPath, speaker, rtc, rtcSeconds, atPIC, npx, systemServices, extendedMemory, openBus, textScreen, terminal, terminalBudget
 }) {
     const startup = timing ? performance.now() : 0;
     let floppyImage, floppyGeometry;
@@ -322,7 +326,7 @@ async function runFloppyImage(netBackend, cpuPackage, path, {
             return modules.get(path);
         };
         board = createI80386DXMemoryBoard({
-            enabled: true, netBackend, cpuPackage, sramBytes: ramKiB * 1024, atDMA: true, floppy: true, pit: true, speaker, rtc, rtcSeconds, atPIC, npx, systemServices, extendedMemory, resetPort: systemServices && nativeBusPath === undefined,
+            enabled: true, netBackend, cpuPackage, sramBytes: ramKiB * 1024, atDMA: true, floppy: true, pit: true, speaker, rtc, rtcSeconds, atPIC, npx, systemServices, extendedMemory, openBus, resetPort: systemServices && nativeBusPath === undefined,
             keyboardIRQ: systemServices && nativeBusPath === undefined,
             pic: true, interrupts: true, com1: true, floppyBIOS: true, floppyImage, floppyGeometry,
             floppyWritable: saveFloppy !== undefined, checkpoint: restored,

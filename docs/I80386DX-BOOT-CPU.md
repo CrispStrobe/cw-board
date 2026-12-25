@@ -1581,6 +1581,18 @@ selects port 92h. By default it opens the gate through a keyboard controller,
 and its command D1h faults here. The command line has the option as
 `--extended-memory`.
 
+`openBus` lets software probe for hardware which is not there. A resistor pack
+on the 32 data lines, with its common pin at VCC, holds them high while nothing
+drives them, so an absent port or empty memory reads as ones. A write which no
+part takes is dropped. Without the option both fault, which is how a wiring
+mistake shows, so the stock board stays strict. Two parts driving against each
+other fault either way, and DMA still needs SRAM at its address. The option
+needs the JavaScript bus and is `--open-bus` on the command line.
+
+With `openBus` and `extendedMemory`, JEMM386 5.86 loads after HimemX 3.39. It
+runs FreeDOS in virtual 8086 mode with paging, and `MEM /C` reports 192 KiB of
+upper memory and 2,032 KiB of expanded memory, both mapped from the 2 MiB.
+
 `keyboardIRQ` moves the console's input from polling to IRQ4. Each byte from
 COM1 goes into the BIOS keyboard queue as it arrives, so typing ahead during
 disk work is kept. The queue holds 15 keys. When it is full, the next byte

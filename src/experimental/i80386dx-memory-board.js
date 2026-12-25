@@ -705,6 +705,7 @@ export function createI80386DXMemoryBoard({
     keyboardIRQ = false,
     resetPort = false,
     extendedMemory = false,
+    openBus = false,
     editWires = wires => wires,
     checkpoint,
     nativeBusModule,
@@ -730,6 +731,8 @@ export function createI80386DXMemoryBoard({
     if (npx && nativeBusModule !== undefined) throw new RangeError('npx requires the JavaScript bus');
     if (typeof resetPort !== 'boolean') throw new TypeError('resetPort');
     if (resetPort && nativeBusModule !== undefined) throw new RangeError('resetPort requires the JavaScript bus');
+    if (typeof openBus !== 'boolean') throw new TypeError('openBus');
+    if (openBus && nativeBusModule !== undefined) throw new RangeError('openBus requires the JavaScript bus');
     if (typeof extendedMemory !== 'boolean') throw new TypeError('extendedMemory');
     if (extendedMemory && sramBytes !== 0xa0000) throw new RangeError('extendedMemory requires 640 KiB of SRAM');
     if (extendedMemory && nativeBusModule !== undefined) throw new RangeError('extendedMemory requires the JavaScript bus');
@@ -900,6 +903,10 @@ export function createI80386DXMemoryBoard({
     if (a20Port) {
         parts.push(createA20Gate());
         wires.push(wire('cpu', 'a20', 'a20_gate'), wire('a20_port', 'a20_open', 'a20_gate'), cpuReset('a20_port'));
+    }
+    if (openBus) {
+        parts.push({id: 'data_pullups', pins: ['common', ...DATA]});
+        wires.push(wire('inputs', 'vcc', 'data_pullups', 'common'), ...DATA.map(pin => wire('cpu', pin, 'data_pullups')));
     }
     if (haltCycle) {
         parts.push({id: 'halt_probe', pins: ['in']});
@@ -1080,6 +1087,13 @@ export function createI80386DXMemoryBoard({
                     throw new CircuitFault('PGA_NO_CONNECT', `leave pin ${pin} unconnected`);
                 }
             }
+        }
+    }
+    if (openBus) {
+        // The resistors pull nothing up unless their common pin has the supply.
+        const nets = joinNets(parts, editedWires);
+        if (nets.get('data_pullups.common') === nets.get('inputs.vcc')) {
+            parts.find(({id}) => id === 'data_pullups').pullups = DATA;
         }
     }
     const circuit = new Circuit({enabled, parts, wires: editedWires, compileEvaluators: compiled});
@@ -2011,7 +2025,7 @@ export function createI80386DXMemoryBoard({
                     settleMemory();
                     driveWriteEnable(1);
                     settleMemory();
-                } else if (write && !halting) throw new CircuitFault('UNMAPPED_CYCLE', 'no wired write target selected');
+                } else if (write && !halting && !openBus) throw new CircuitFault('UNMAPPED_CYCLE', 'no wired write target selected');
             }
 
             if (acknowledge && intaBeat !== null && circuit.require('pic', 'inta_n') !== 0) {
@@ -2667,6 +2681,7 @@ export function createI80386DXMemoryBoard({
         ...(npxPort ? {npxPort} : {}),
         ...(resetPort ? {resetPort} : {}),
         ...(extendedMemory ? {extendedMemory} : {}),
+        ...(openBus ? {openBus} : {}),
         wires: editedWires
     });
     const checkpointFormat = 'bw-wired-386dx-v1';

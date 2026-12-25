@@ -35,7 +35,7 @@ they keep working with an engine which does not have it.
 
 The fixtures are the decoder, bus controller, inputs, POST latch, UART,
 PIT, PIC, port 61h, speaker, real-time clock, DMA controllers, floppy controller,
-reset port, A20 port and A20 gate of the memory board. They are
+reset port, A20 port, A20 gate and data bus resistors of the memory board. They are
 ideal parts with the pins listed by `describeTopology()`, not single chips
 from a catalogue.
 
@@ -56,6 +56,8 @@ terminal is the [387](I80386DX-BOOT-CPU.md#numeric-coprocessor), and one with an
 IRQ13 terminal the logic for its errors. The role `reset_port` adds the
 [reset port](I80386DX-BOOT-CPU.md#kernel-vector-setup-and-startup-output). The role `a20_port` adds
 2 MiB from 1 MiB up, which also takes the `a20_gate` and four `as6c4008` chips.
+The role `data_pullups` is a resistor pack on the data lines, for an
+[open bus](I80386DX-BOOT-CPU.md#kernel-vector-setup-and-startup-output).
 An address latch turns on
 [pipelining](I80386DX-BUS.md#address-pipelining).
 
