@@ -1703,9 +1703,13 @@ registers use one byte lane. A byte access to the data port faults.
 
 The bootstrap resets the drive and waits for its interrupt. Without the IRQ14
 wire it finds no drive. INT 13h then has the functions 00h to 04h, 08h, 09h,
-0Ch, 0Dh, 10h, 11h, 14h and 15h, all with cylinder, head and sector. The calls
-with sector numbers (41h and up) end with status 01h, as on an older BIOS, and
-so does any call for a second disk. With `rtc`, the setup bytes hold drive type
+0Ch, 0Dh, 10h, 11h, 14h and 15h with cylinder, head and sector. With sector
+numbers instead it has 41h to 44h, 47h and 48h, described as version 1.x of the
+[extensions](https://www.ctyme.com/intr/rb-0706.htm), for 1 to 127 sectors a
+call. After an error the packet holds the number of sectors done. The other
+functions end with status 01h, and so does any call for a second disk. FreeDOS
+1.4 reads and writes through these calls once its partition has type 0Eh, and
+its boot sector uses them on a type 06h partition too. With `rtc`, the setup bytes hold drive type
 47 and its geometry. A diskette still starts first. If it has no boot
 signature, or with `boot: true`, the hard disk does. Seeks take no time, and
 the pause between sectors is the disk model's, so its speed says nothing about
