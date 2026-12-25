@@ -39,11 +39,12 @@ The manual's §10.1 does not specify reset contents for the debug registers.
 The JavaScript core retains its deterministic zero seeds, while pinned Bochs
 sets DR6=`0xffff1ff0` and DR7=`0x00000400`. Strict mode does not present
 these raw values as physical-386 reset requirements. `DR4/DR5` are reserved
-in the manual; strict mode refuses their access rather than qualifying a
-particular response. It also refuses enabling hardware breakpoints or setting
-DR7 bit 13 because the corresponding debug/ICE controls are not modeled;
-this is not a claim to implement a later-model GD fault contract. Ordinary DR0–DR3
-transfers remain available. This is an explicit limit on debug qualification.
+in the manual; strict mode passes them on to DR6 and DR7 without qualifying
+that response. Breakpoints, DR6 and the TSS debug trap bit follow the manual's
+chapter 12. The manual leaves DR7 bit 13 to an in-circuit emulator. Strict mode
+lets software set it: the next access to a debug register is then a fault
+through vector 1, which clears the bit. This has not been compared with a
+physical 386. The ordinary profile still refuses enabled breakpoints.
 
 The [owned integer/system comparator](../scripts/compare-bochs-cpu3-owned-integer-state.mjs)
 uses the committed [native Bochs CPU3 checkpoint](receipts/2026-09-30-i80386-bochs-cpu3-owned-native-checkpoint.json)
