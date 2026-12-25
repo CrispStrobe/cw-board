@@ -500,18 +500,35 @@ export class I80386DXGeneralPath {
                 }
                 if (!entry.whole || entry.length - 1 > code.limit - eip ||
                     entry.length > 0x1000 - (address & 0xfff)) break;
-                if (entry.plan !== null && store.completed + entry.length + FLAT_CYCLES <= limit &&
-                    !(cpu.eflags & RESUME_OR_VIRTUAL) && !cpu._interruptShadow && !cpu._nmiShadow && !cpu._debugShadow &&
-                    !cpu._debugArmed && !cpu._debugEvents) {
-                    this.#cycles = 0;
-                    if (runFlat(entry.plan, cpu, this)) {
+                // No decoded instruction changes the state tested so far, so the next
+                // one only needs its bytes and its room.
+                if (entry.plan !== null && !(cpu.eflags & RESUME_OR_VIRTUAL) && !cpu._interruptShadow &&
+                    !cpu._nmiShadow && !cpu._debugShadow && !cpu._debugArmed && !cpu._debugEvents) {
+                    const {base, limit: codeLimit, default32} = code;
+                    let {completed} = store, at = address, ran = false;
+                    while (completed + entry.length + FLAT_CYCLES <= limit) {
+                        this.#cycles = 0;
+                        if (!runFlat(entry.plan, cpu, this)) break;
+                        ran = true;
                         cpu.cycles++;
                         cpu._instructionBytes = entry.length;
+                        length = this.#cycles ? 0 : entry.length;
+                        codeAddress = at;
+                        completed += entry.length + this.#cycles;
+                        const next = cpu.eip, nextLinear = (base + next) >>> 0;
+                        if (nextLinear >>> 12 !== codePage) break;
+                        at = codeBase + (nextLinear & 0xfff);
+                        entry = fetched[at & (FETCHED_ENTRIES - 1)];
+                        // `whole` holds for every plan, whose bytes also lie in one page.
+                        if (entry === null || entry.plan === null || entry.address !== at ||
+                            entry.default32 !== default32 || next + entry.length - 1 > codeLimit ||
+                            entry.firstStamp !== stamps[stampOf(at)] ||
+                            entry.lastStamp !== stamps[stampOf(at + entry.length - 1)]) break;
+                    }
+                    if (ran) {
+                        store.completed = completed;
                         blocked = false;
                         retired = true;
-                        length = this.#cycles ? 0 : entry.length;
-                        codeAddress = address;
-                        store.completed += entry.length + this.#cycles;
                         continue;
                     }
                 }

@@ -159,6 +159,11 @@ interleaved pairs `gifsicle --info` fell from 18.0 to 19.1 s to 15.2 to 15.5 s,
 and the Lua script from 11.6 to 12.2 s to 10.4 to 11.0 s. A FreeDOS boot from
 reset stayed within noise.
 
+A decoded instruction cannot change CR0, the code segment, the interrupt flag
+or the debug state, so a run of them tests these once. That took
+`gifsicle --info` from 16.0 to 16.6 s to 14.6 to 14.9 s in three pairs of a later
+session. The Lua script did not change measurably.
+
 Some details are approximate:
 
 - Updates of a descriptor's accessed bit and a TSS's busy bit do not assert LOCK#.
