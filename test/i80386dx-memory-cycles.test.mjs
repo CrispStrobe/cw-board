@@ -763,6 +763,25 @@ test('floppy, DMA and interrupt controller setup joins a batch until it has anot
     assert.ok(ended > 10, `${ended} reads`);
 });
 
+test('READ ID names each sector in turn, and an invalid command returns 80h', () => {
+    const base = {floppy: true, atDMA: true, pic: true, pit: true, com1: true, floppyImage: new Uint8Array(9 * 512),
+        floppyGeometry: {cylinders: 1, heads: 1, sectors: 9, bytesPerSector: 512}};
+    let address = 0x600;
+    const keep = count => Array.from({length: count}, () => `in al,dx\nmov [${address++}],al\n`).join('');
+    const source = [
+        'xor ax,ax\nmov ds,ax\n', out(0x20, 0x13), out(0x21, 8, 1, 0xff), out(0x3f2, 0x0c),
+        ...Array.from({length: 4}, () => out(0x3f5, 8) + seen(0x3f5) + seen(0x3f5)),
+        out(0x3f5, 0x4a, 0), keep(7), out(0x3f5, 0x4a, 0), keep(7),
+        out(0x3f5, 0x10), keep(1), 'cli\nhlt'
+    ].join('');
+    for (const [stepped, budgets] of [['reference', [1000]], ['compiled', BUDGETS], ['compiled', [4096]]]) {
+        const {state, batched} = compare({...base, rom: program(source)}, {limit: 20000, stepped, budgets});
+        assert.equal(state.fault, null);
+        assert.equal(state.cpu.status, 'halted');
+        assert.deepEqual([...sram(batched, 0x600, 15)], [0, 0, 0, 0, 0, 1, 2, 0, 0, 0, 0, 0, 2, 2, 0x80]);
+    }
+});
+
 test('an EOI with another interrupt waiting raises INTR on the same phase', () => {
     // COM1's handler polls until the timer has also asked, then ends its own service.
     const source = `
@@ -882,7 +901,7 @@ test('a rejected controller write faults on the same phase', () => {
     const leave = out(0x3f2, 0x0c);
     for (const [code, source] of [
         ['FDC_HELD_RESET', out(0x3f5, 3)],
-        ['UNSUPPORTED_FDC_COMMAND', leave + out(0x3f5, 0x10)],
+        ['UNSUPPORTED_FDC_COMMAND', leave + out(0x3f5, 0x42)],
         ['UNSUPPORTED_FDC_PIO', leave + out(0x3f5, 3, 0xdf, 3) + out(0x3f5, 0x46)],
         ['FDC_FIFO_DIRECTION', leave + out(0x3f5, 4, 0, 3)],
         ['FDC_FIFO_DIRECTION', leave + seen(0x3f5)],
