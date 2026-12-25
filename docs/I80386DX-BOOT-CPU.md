@@ -1558,6 +1558,15 @@ there is no keyboard behind it. The option needs the JavaScript bus.
 `--system-services` includes it on that bus. The pulse length is this board's
 choice, not a figure from a datasheet.
 
+`keyboardIRQ` moves the console's input from polling to IRQ4. Each byte from
+COM1 goes into the BIOS keyboard queue as it arrives, so typing ahead during
+disk work is kept. The queue holds 15 keys. When it is full, the next byte
+stays in the UART and the interrupt is off until INT 16h takes a key. A sender
+which checks for room, like the command line, then loses nothing. INT 14h
+receives from the same queue. A program which installs its own IRQ4 handler
+takes COM1 over. `--system-services` includes this option on the JavaScript
+bus.
+
 Setup also uses indexed 16-bit displacements and absolute addresses
 that precede an immediate value. The adapter computes these addresses
 before requesting a memory transfer and honors segment overrides.

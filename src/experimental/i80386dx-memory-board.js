@@ -26,7 +26,8 @@ import {
     WIRED_TIMER_HOOK_ENTRY, WIRED_TIMER_IRQ_ENTRY
 } from './i80386dx-clock-rom.js';
 import {
-    assembleWiredKeyboard, WIRED_KEYBOARD_BUFFER_END, WIRED_KEYBOARD_BUFFER_START, WIRED_KEYBOARD_ENTRY
+    assembleWiredKeyboard, assembleWiredKeyboardIRQ, WIRED_KEYBOARD_BUFFER_END, WIRED_KEYBOARD_BUFFER_START,
+    WIRED_KEYBOARD_ENTRY, WIRED_KEYBOARD_IRQ_ENTRY
 } from './i80386dx-keyboard-rom.js';
 import {assembleWiredSerialInit, WIRED_SERIAL_INIT_ENTRY} from './i80386dx-serial-rom.js';
 import {
@@ -287,7 +288,7 @@ function biosDataWordInterrupt(address) {
     ];
 }
 
-export function createI80386DXFloppyBootROM({cascade = true, int13 = false, floppyGeometry, serialTeletype = false, sramBytes = 0x10000, pit = false, rtc = false, atPIC = false, npx = false, npxPort = npx && atPIC, systemServices = false} = {}) {
+export function createI80386DXFloppyBootROM({cascade = true, int13 = false, floppyGeometry, serialTeletype = false, sramBytes = 0x10000, pit = false, rtc = false, atPIC = false, npx = false, npxPort = npx && atPIC, systemServices = false, keyboardIRQ = false} = {}) {
     if (!I80386DX_SRAM_BYTES.includes(sramBytes)) throw new RangeError('SRAM must be 64, 128, 256 or 640 KiB');
     const rom = createI80386DXBootROM();
     const diskette = int13 ? wiredDisketteParameters(floppyGeometry) : null;
@@ -358,8 +359,17 @@ export function createI80386DXFloppyBootROM({cascade = true, int13 = false, flop
             0xb0, 0x00, 0xe6, 0x40, 0xe6, 0x40              // Divisor 65,536
         ] : []),
         ...floppyTransferProgram({count: 512, destination: 0x7c00, cascade, pic: true, interrupts: true, atPIC}),
-        // Keep IRQ0 masked while the bootstrap waits on the floppy IRQ.
-        ...(int13 && pit ? [0xb0, atPIC ? 0xba : 0xbe, 0xe6, 0x21] : []),
+        ...(keyboardIRQ ? [
+            0x66, 0xb8, WIRED_KEYBOARD_IRQ_ENTRY & 0xff, WIRED_KEYBOARD_IRQ_ENTRY >>> 8, 0x00, 0xf0,
+            0x66, 0xa3, 0x30, 0x00,                          // Vector 0Ch points to the receive interrupt
+            0xba, 0xfc, 0x03, 0xb0, 0x0b, 0xee,             // MCR: DTR, RTS and OUT2, which gates IRQ4
+            0xba, 0xf9, 0x03, 0xb0, 0x00, 0xee,             // IER: off and on, for a new edge after a restart
+            0xb0, 0x01, 0xee                                 // Received data
+        ] : []),
+        // Keep IRQ0 and IRQ4 masked while the bootstrap waits on the floppy IRQ.
+        ...(int13 && (pit || keyboardIRQ) ? [
+            0xb0, (atPIC ? 0xbb : 0xbf) & (pit ? 0xfe : 0xff) & (keyboardIRQ ? 0xef : 0xff), 0xe6, 0x21
+        ] : []),
         ...floppyBootHandoff(0x7c00)
     ], bootstrap);
     if (int13) {
@@ -381,8 +391,9 @@ export function createI80386DXFloppyBootROM({cascade = true, int13 = false, flop
     if (atPIC) rom.set(assembleWiredPICSetup({rtc, npx: npxPort}), WIRED_PIC_SETUP_ENTRY);
     if (serialTeletype) {
         rom.set(assembleWiredVideo(COM1_BASE), WIRED_VIDEO_ENTRY);
-        rom.set(assembleWiredKeyboard(), WIRED_KEYBOARD_ENTRY);
-        rom.set(assembleWiredSerialInit(COM1_BASE), WIRED_SERIAL_INIT_ENTRY);
+        rom.set(assembleWiredKeyboard({irq: keyboardIRQ}), WIRED_KEYBOARD_ENTRY);
+        rom.set(assembleWiredSerialInit(COM1_BASE, {keyboardIRQ}), WIRED_SERIAL_INIT_ENTRY);
+        if (keyboardIRQ) rom.set(assembleWiredKeyboardIRQ(), WIRED_KEYBOARD_IRQ_ENTRY);
     }
     return rom;
 }
@@ -682,6 +693,7 @@ export function createI80386DXMemoryBoard({
     npx = false,
     npxPort = npx && atPIC,
     systemServices = false,
+    keyboardIRQ = false,
     resetPort = false,
     editWires = wires => wires,
     checkpoint,
@@ -723,6 +735,8 @@ export function createI80386DXMemoryBoard({
     }
     if (typeof systemServices !== 'boolean') throw new TypeError('systemServices');
     if (systemServices && !floppyBIOS) throw new RangeError('systemServices requires floppyBIOS');
+    if (typeof keyboardIRQ !== 'boolean') throw new TypeError('keyboardIRQ');
+    if (keyboardIRQ && !(floppyBIOS && com1 === true)) throw new RangeError('keyboardIRQ requires floppyBIOS and COM1');
     if (floppyBIOS && rom !== undefined) throw new RangeError('floppyBIOS supplies the ROM');
     if (typeof rtc !== 'boolean') throw new TypeError('rtc');
     if (!rtc && rtcSeconds !== undefined) throw new RangeError('rtcSeconds requires the wired clock');
@@ -730,7 +744,7 @@ export function createI80386DXMemoryBoard({
     const diskette = floppy ? new Wired386DXFloppy(floppyImage, floppyGeometry, floppyWritable) : null;
     if (rom === undefined) {
         rom = floppyBIOS
-            ? createI80386DXFloppyBootROM({cascade: atDMA, int13: true, floppyGeometry: diskette.geometry, serialTeletype, sramBytes, pit, rtc, atPIC, npx, npxPort, systemServices})
+            ? createI80386DXFloppyBootROM({cascade: atDMA, int13: true, floppyGeometry: diskette.geometry, serialTeletype, sramBytes, pit, rtc, atPIC, npx, npxPort, systemServices, keyboardIRQ})
             : createI80386DXBootROM();
     }
     const cpuOptions = {enabled, interrupts, nmi, hold, serialTeletype, floppyBIOS, atPIC, pipelining, haltCycle, npx, npxPort, systemServices, nativeBusModule};

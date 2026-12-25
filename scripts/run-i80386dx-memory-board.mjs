@@ -319,6 +319,7 @@ async function runFloppyImage(netBackend, cpuPackage, path, {
         };
         board = createI80386DXMemoryBoard({
             enabled: true, netBackend, cpuPackage, sramBytes: ramKiB * 1024, atDMA: true, floppy: true, pit: true, speaker, rtc, rtcSeconds, atPIC, npx, systemServices, resetPort: systemServices && nativeBusPath === undefined,
+            keyboardIRQ: systemServices && nativeBusPath === undefined,
             pic: true, interrupts: true, com1: true, floppyBIOS: true, floppyImage, floppyGeometry,
             floppyWritable: saveFloppy !== undefined, checkpoint: restored,
             nativeBusModule: loadKernel(nativeBusPath),

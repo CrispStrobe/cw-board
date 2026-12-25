@@ -1,6 +1,7 @@
 import {assembleRaw} from '../i8086-asm.js';
 
 export const WIRED_KEYBOARD_ENTRY = 0xa00;
+export const WIRED_KEYBOARD_IRQ_ENTRY = 0x1d00;
 export const WIRED_KEYBOARD_BUFFER_START = 0x1e;
 export const WIRED_KEYBOARD_BUFFER_END = 0x3e;
 
@@ -9,9 +10,20 @@ const BUFFER_TAIL = 0x1c;
 const BUFFER_START = 0x80;
 const BUFFER_END = 0x82;
 
+// Leaves BX on the next word of the queue.
+const ADVANCE = `
+    advance:
+        add bx,2
+        cmp bx,[${BUFFER_END}]
+        jb next
+        mov bx,[${BUFFER_START}]
+    next:
+        ret
+`;
+
 // The BIOS data area holds character and scan-code words. A UART byte
 // enters the queue with scan code zero when a guest peeks at empty input.
-export function assembleWiredKeyboard() {
+export function assembleWiredKeyboard({irq = false} = {}) {
     return assembleRaw(`
         cmp ah,02h
         je shift_flags
@@ -67,6 +79,7 @@ export function assembleWiredKeyboard() {
         jz check_buffer
         mov dx,03f8h
         in al,dx
+        ${irq ? 'call receive_again' : ''}
         cmp ah,0
         je done
         xor ah,ah
@@ -78,6 +91,14 @@ export function assembleWiredKeyboard() {
     buffered:
         cmp ah,0
         jne peek
+        ${irq ? `mov dx,bx
+        mov bx,[${BUFFER_TAIL}]
+        call advance
+        xchg bx,dx
+        cmp bx,dx                   ; IRQ4 may have stopped at a full queue.
+        jne take_word
+        call receive_again
+    take_word:` : ''}
         mov ax,[bx]
         call advance
         mov [${BUFFER_HEAD}],bx
@@ -114,13 +135,57 @@ export function assembleWiredKeyboard() {
     full:
         mov ax,1
         jmp done
-
-    advance:
-        add bx,2
-        cmp bx,[${BUFFER_END}]
-        jb next
-        mov bx,[${BUFFER_START}]
-    next:
-        ret
+        ${irq ? `
+    receive_again:
+        push ax
+        mov dx,03f9h
+        mov al,1
+        out dx,al
+        pop ax
+        ret` : ''}
+${ADVANCE}
     `, WIRED_KEYBOARD_ENTRY);
+}
+
+/**
+ * IRQ4 queues every COM1 byte as it arrives. When the queue is full, the byte stays in the UART
+ * and the interrupt off until INT 16h takes a key, so a sender which waits for room loses nothing.
+ */
+export function assembleWiredKeyboardIRQ() {
+    return assembleRaw(`
+        push ax
+        push bx
+        push dx
+        push ds
+        mov ax,40h
+        mov ds,ax
+    next_byte:
+        mov dx,03fdh
+        in al,dx
+        test al,1
+        jz end_irq
+        mov bx,[${BUFFER_TAIL}]
+        call advance
+        cmp bx,[${BUFFER_HEAD}]
+        je queue_full
+        mov dx,03f8h
+        in al,dx
+        xor ah,ah
+        xchg bx,[${BUFFER_TAIL}]
+        mov [bx],ax
+        jmp next_byte
+    queue_full:
+        mov dx,03f9h
+        xor al,al
+        out dx,al
+    end_irq:
+        mov al,20h
+        out 20h,al
+        pop ds
+        pop dx
+        pop bx
+        pop ax
+        iret
+${ADVANCE}
+    `, WIRED_KEYBOARD_IRQ_ENTRY);
 }
