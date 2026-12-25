@@ -1763,7 +1763,10 @@ and CAS0 to CAS2 and INTA# join the two. The first INTA beat puts the cascade
 address on those wires; the second PIC answers the other beat only if it reads
 address 2, so swapped or missing cascade wires leave the data bus floating and
 fault. ICW1 must select cascaded mode, and ICW3 must be 04h for the first PIC
-and 02h for the second. Automatic EOI faults on the second.
+and 02h for the second. Automatic EOI faults on the second. The first also
+takes the special fully nested mode (ICW4 bit 4), in which IRQ8 can interrupt
+the handler of IRQ12. A handler must then end the interrupt on the first PIC
+only once the second has nothing left in service.
 
 With `rtc`, the clock drives IRQ8, and its periodic, alarm and update
 interrupts work. The other inputs of the second PIC are grounded; `editWires`
