@@ -377,8 +377,14 @@ the controller's terminal count visible while the peripheral can still
 assert DREQ. The solved peripheral levels are available in
 `snapshot().isa8237.handshake`.
 
+No DREQ reaches channels 0, 1 and 3. Programs can set and read back their
+registers, with the pages of channels 1 and 3 at ports 83h and 82h, and it has
+no other effect. A software request on one of them raises
+`UNSUPPORTED_DMA_CHANNEL`, as no device would answer it. Port 87h, the page of
+channel 0, is not connected.
+
 The fixture models logical bus phases and an ideal byte-lane adapter.
-Additional data channels, auto-initialization and full ISA timing
+Data transfers on these channels, auto-initialization and full ISA timing
 remain separate. The optional AT cascade is covered below. See the
 [Intel 8237A transfer-mode reference](https://pdos.csail.mit.edu/6.828/2014/readings/hardware/8237A.pdf#page=5)
 and the [PIIX4 ISA signal reference](https://macdat.net/files/pdf/mitac/service_manuals/5031.pdf#page=23).

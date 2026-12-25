@@ -743,6 +743,8 @@ test('floppy, DMA and interrupt controller setup joins a batch until it has anot
         out(0x3f5, 3, 0xdf, 2), out(0x3f5, 4, 0), seen(0x3f4), seen(0x3f5),
         out(0xd6, 0xc0), out(0xd4, 0),
         out(0x0c, 0), out(0x0b, 0x46), out(0x04, 0, 6), out(0x05, 0xff, 1), out(0x81, 0), out(0x0a, 2), seen(0x08),
+        // Channels 0, 1 and 3 have no device, so unmasking them requests nothing.
+        out(0x0b, 0x58, 0x65, 0xc3), out(0x82, 1), out(0x0a, 0, 1, 3),
         // One sector to 600h, with the channel masked until the controller requests it.
         out(0x0a, 6), out(0x3f5, 0x46, 0, 0, 0, 1, 2, 1, 0x1b, 0xff), out(0x0c, 0), out(0x0a, 2),
         'mov dx,03f4h\nbusy:\nin al,dx\ntest al,40h\njz busy\n',
@@ -897,6 +899,31 @@ test('an interrupt without room for its frame shuts down on the same phase', () 
     }
 });
 
+test('unconnected DMA channels keep their settings', () => {
+    const report = port => `in al,${port}\nout 80h,al\n`;
+    const rom = program(`
+        ${out(0x0c, 0)}${out(0x00, 0x34, 0x12)}${out(0x01, 0x78, 0x56)}
+        ${out(0x02, 0x11, 0x22)}${out(0x07, 0x33, 0x44)}
+        ${out(0x0b, 0x58, 0x65, 0xc3, 0x46)}${out(0x82, 0x9a)}${out(0x83, 0xbc)}${out(0x81, 0)}
+        ${out(0x0f, 0x0f)}${out(0x0a, 0, 1, 3)}
+        ${out(0x0c, 0)}${report(0)}${report(0)}${report(1)}${report(1)}
+        ${report(2)}${report(2)}${report(7)}${report(7)}${report('82h')}${report('83h')}${report(8)}
+        cli
+        hlt
+    `);
+    const options = {floppy: true, atDMA: true, pic: true, pit: true, ...createI80386DXFloppyDemoImage(), rom};
+    const board = boot('reference', options);
+    const posted = [];
+    for (let i = 0, last = 0; i < 6000 && board.snapshot().cpu.status !== 'halted'; i++) {
+        board.stepPhase();
+        const {postByte, postWrites} = board.snapshot();
+        if (postWrites !== last) posted.push(postByte);
+        last = postWrites;
+    }
+    assert.deepEqual(posted, [0x34, 0x12, 0x78, 0x56, 0x11, 0x22, 0x33, 0x44, 0x9a, 0xbc, 0]);
+    for (const budgets of [BUDGETS, [4096]]) assert.equal(compare(options, {budgets}).state.cpu.status, 'halted');
+});
+
 test('a rejected controller write faults on the same phase', () => {
     const leave = out(0x3f2, 0x0c);
     for (const [code, source] of [
@@ -906,8 +933,8 @@ test('a rejected controller write faults on the same phase', () => {
         ['FDC_FIFO_DIRECTION', leave + out(0x3f5, 4, 0, 3)],
         ['FDC_FIFO_DIRECTION', leave + seen(0x3f5)],
         ['UNSUPPORTED_DMA_MODE', out(0x0b, 0x66)],
-        ['UNSUPPORTED_DMA_MODE', out(0x0a, 1)],
-        ['UNSUPPORTED_DMA_CHANNEL', out(0x02, 1)],
+        ['UNSUPPORTED_DMA_MODE', out(0x08, 1)],
+        ['UNSUPPORTED_DMA_CHANNEL', out(0x09, 5)],
         ['UNSUPPORTED_DMA_PAGE', out(0x81, 1)],
         ['PIC_NOT_INITIALIZED', out(0x20, 0x20)],
         ['UNSUPPORTED_PIC_COMMAND', out(0x20, 0x13) + out(0x21, 8, 1) + out(0x20, 0x88)]

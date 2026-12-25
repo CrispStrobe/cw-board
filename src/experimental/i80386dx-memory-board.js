@@ -787,7 +787,7 @@ export function createI80386DXMemoryBoard({
         byteDevices.push({id: 'isa_dma', base: 0, size: 16, core: isaDMA.core, preview: isaDMA.preview,
             validate: isaDMA.validate});
         byteDevices.push({id: 'isa_dma_page', base: 0x80, size: 4, core: isaDMA.page,
-            preview: isaDMA.pagePreview, validate: isaDMA.validatePage, matches: register => register === 1});
+            preview: isaDMA.pagePreview, validate: isaDMA.validatePage, matches: register => register !== 0});
     }
     const cascade = atDMA ? new Wired386DX8237Cascade(sramBytes) : null;
     if (cascade) {
