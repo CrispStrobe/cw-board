@@ -1542,6 +1542,15 @@ so the stock ROM keeps its bytes and faults on all of these. The command
 line has it as `--system-services`. The native timer lacks the read-back
 command, so the wait faults there.
 
+With `systemServices`, INT 19h and a jump to the reset address also restart
+a running system, as `FDAPM WARMBOOT` does. The ROM resets the floppy
+controller and takes drive A back to track 0 before the usual bootstrap,
+which on its own expects a machine that has just been powered on. FreeDOS
+restarts to its prompt this way. `FDAPM COLDBOOT` writes to the keyboard
+controller at port 64h, which the board lacks, and faults. INT 17h reports a
+time-out, an I/O error and no paper, because there is no printer. DOS then
+shows its usual error for `PRN`.
+
 Setup also uses indexed 16-bit displacements and absolute addresses
 that precede an immediate value. The adapter computes these addresses
 before requesting a memory transfer and honors segment overrides.

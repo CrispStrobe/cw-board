@@ -6,6 +6,7 @@ export const WIRED_SYSTEM_ENTRY = 0x1b00;
 export const WIRED_SYSTEM_VIDEO_ENTRY = 0x1b20;
 export const WIRED_SYSTEM_KEYBOARD_ENTRY = 0x1b40;
 export const WIRED_SYSTEM_CLOCK_ENTRY = 0x1b70;
+export const WIRED_RESTART_ENTRY = 0x1c00;
 const WAIT_ENTRY = 0x1b80;
 
 const jumpTo = entry => `
@@ -85,11 +86,69 @@ const WAIT = `
 `;
 
 /**
+ * RESET and INT 19h arrive here. A running system leaves segments, floppy controller and head
+ * where it used them last, and the bootstrap expects them as after power-on. The controller
+ * is reset, drive A goes back to track 0, and the bootstrap then resets the controller again.
+ */
+const restart = bootstrap => `
+        org ${WIRED_RESTART_ENTRY}
+        cli
+        cld
+        xor ax,ax
+        mov ds,ax
+        mov es,ax
+        mov ss,ax
+        mov sp,8000h
+        mov word ptr [64h],${WIRED_RESTART_ENTRY}
+        mov word ptr [66h],0f000h
+        mov word ptr [5ch],offset no_printer
+        mov word ptr [5eh],0f000h
+        mov dx,3f2h
+        xor al,al
+        out dx,al
+        mov al,1ch
+        out dx,al
+        mov dx,3f5h
+        mov cx,4                    ; One reply for each drive.
+    reset_reply:
+        mov al,8
+        out dx,al
+        in al,dx
+        in al,dx
+        loop reset_reply
+        mov cx,4                    ; One command steps up to 77 tracks.
+    recalibrate:
+        mov al,7
+        out dx,al
+        xor al,al
+        out dx,al
+    wait_track:
+        mov al,8
+        out dx,al
+        in al,dx
+        cmp al,80h                  ; The drive is still moving.
+        je wait_track
+        mov ah,al
+        in al,dx
+        test ah,10h                 ; Track 0 is still further out.
+        loopnz recalibrate
+        mov dx,3f2h
+        xor al,al
+        out dx,al
+        db 0eah
+        dw ${bootstrap}, 0f000h
+
+    no_printer:                     ; INT 17h: time-out, I/O error and no paper.
+        mov ah,29h
+        iret
+`;
+
+/**
  * Answers for functions the BIOS lacks. INT 15h finds no memory above 1 MiB in AH=88h and
  * waits in AH=86h if there is a timer. INT 10h from AH=10h and INT 16h leave the registers alone, and
  * INT 1Ah sets carry. Known functions go on to their own handlers.
  */
-export function assembleWiredSystemServices({clockEntry, clockFunctions, pit}) {
+export function assembleWiredSystemServices({clockEntry, clockFunctions, pit, bootstrap}) {
     return assembleRaw(`
         push bp
         mov bp,sp
@@ -138,5 +197,6 @@ export function assembleWiredSystemServices({clockEntry, clockFunctions, pit}) {
         jmp refuse
     clock: ${jumpTo(clockEntry)}
         ${pit ? WAIT : ''}
+        ${restart(bootstrap)}
     `, WIRED_SYSTEM_ENTRY);
 }

@@ -208,13 +208,90 @@ test('compiled: text functions with arguments the screen cannot show still fault
         {code: 'UNSUPPORTED_BOOT_OPCODE'});
 });
 
-test('the system services change only the vectors and add their handlers to the ROM', () => {
+test('the system services change only the entry jump and vectors and add their handlers to the ROM', () => {
     const options = {int13: true, serialTeletype: true, pit: true, rtc: true, atPIC: true, npx: true};
     const stock = createI80386DXFloppyBootROM(options);
     const extended = createI80386DXFloppyBootROM({...options, systemServices: true});
     const changed = [...stock.keys()].filter(index => stock[index] !== extended[index]);
     assert.ok(changed.length > 0);
-    assert.ok(changed.every(index => (index >= 0x800 && index < 0xa00) || (index >= 0x1b00 && index < 0x1c00)));
+    assert.ok(changed.every(index => (index >= 0x100 && index < 0x103) || (index >= 0x800 && index < 0xa00) || (index >= 0x1b00 && index < 0x1c80)));
     assert.throws(() => run('compiled', 'int 15h\nhlt', {systemServices: false}), {code: 'UNINITIALIZED_BOOT_VECTOR'});
     assert.throws(() => createI80386DXMemoryBoard({enabled: true, systemServices: true}), /systemServices requires/);
+});
+
+// The first pass leaves the head on the last cylinder, DMA off and other segments, then restarts.
+const restartOnce = cylinders => `
+        xor ax,ax
+        mov ds,ax
+        cmp word ptr [600h],1234h
+        je restarted
+        mov word ptr [600h],1234h
+        mov ax,0201h
+        mov bx,8000h
+        mov cx,${((cylinders - 1) << 8) | 1}
+        mov dx,0
+        int 13h
+        jc failed
+        mov dx,3f5h
+        mov al,3
+        out dx,al
+        mov al,0dfh
+        out dx,al
+        mov al,3
+        out dx,al
+        mov ax,2000h
+        mov ds,ax
+        mov es,ax
+        std
+        sti
+        int 19h
+    restarted:
+        pushf
+        pop ax
+        test ax,600h
+        jnz failed
+        mov ax,ss
+        cmp ax,0
+        jne failed
+        cmp sp,8000h
+        jne failed
+        mov ax,0200h
+        int 17h
+        cmp ax,2900h
+        jne failed
+        mov al,5ah
+        jmp report
+    failed:
+        mov al,0ffh
+    report:
+        out 80h,al
+        hlt
+`;
+
+function restart(netBackend, cylinders, options = {}) {
+    const {floppyImage: sector} = createI80386DXFloppyBootImage();
+    sector.set(assembleRaw(restartOnce(cylinders), 0x7c00));
+    const floppyGeometry = {cylinders, heads: 1, sectors: 1, bytesPerSector: 512};
+    const floppyImage = new Uint8Array(cylinders * 512);
+    floppyImage.set(sector);
+    const board = createI80386DXMemoryBoard({
+        enabled: true, cpuPackage: 'pga132', netBackend, atDMA: true, floppy: true, floppyBIOS: true,
+        pic: true, interrupts: true, systemServices: true, floppyImage, floppyGeometry, ...options
+    });
+    board.stepPhase({reset: true});
+    return board.runPhases(200000);
+}
+
+for (const backend of ['reference', 'compiled']) {
+    test(`${backend}: INT 19h starts the diskette again from a used machine`, () => {
+        const result = restart(backend, 3);
+        assert.equal(result.cpu.status, 'halted');
+        assert.equal(result.postByte, 0x5a);
+    });
+}
+
+test('compiled: INT 19h returns from track 79 with every BIOS option', () => {
+    const result = restart('compiled', 80, {com1: true, pit: true, rtc: true, atPIC: true, npx: true});
+    assert.equal(result.cpu.status, 'halted');
+    assert.equal(result.postByte, 0x5a);
 });
