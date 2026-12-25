@@ -219,7 +219,7 @@ and the read-back command, but the native timer has neither mode 4 nor
 read-back. The board routes byte selects, address, direction and data through
 the net solver. Register accesses commit on READY# acknowledgement. BCD
 counting, modes 1 and 5 and any counter without wires are refused. An odd count
-in mode 3 gives a period one clock too long.
+in mode 3 keeps OUT0 high one clock longer than low.
 
 The board supplies an ideal clock with a four-phase half period. Its
 CLK0 wire feeds the counter, which advances on falling edges even during
