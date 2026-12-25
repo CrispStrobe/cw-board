@@ -22,11 +22,11 @@ const CHIP_DATA = bitPins('d', 8);
 const FIXTURE_ROLES = new Set(['decode', 'control', 'post', 'inputs', 'latch', 'com1', 'pit', 'pit_clock', 'pit_probe', 'port_b', 'speaker', 'rtc', 'npx', 'npx_port',
     'pic', 'pic_probe', 'pic_secondary', 'fdc', 'fdc_dma', 'isa_dma', 'isa_dma_page', 'dma', 'dma_peripheral', 'dma_secondary',
     'dma_secondary_page', 'dma_word_peripheral', 'dma_word_peripheral_6', 'dma_word_peripheral_7',
-    'dma_primary_eop', 'dma_secondary_eop', 'hold_switch', 'hlda_probe', 'halt_probe', 'nmi_switch', 'reset_port', 'a20_port', 'a20_gate', 'data_pullups']);
+    'dma_primary_eop', 'dma_secondary_eop', 'hold_switch', 'hlda_probe', 'halt_probe', 'nmi_switch', 'reset_port', 'a20_port', 'a20_gate', 'data_pullups', 'ide']);
 // A terminal which only one fixture has. The other fixtures need a role or its id.
 const ROLE_BY_TERMINAL = new Map([
     ['rom_cs_n', 'decode'], ['ram_we_n', 'control'], ['clk2', 'inputs'], ['le', 'latch'], ['irq', 'com1'],
-    ['out0', 'pit'], ['clk', 'pit_clock'], ['gate2', 'port_b'], ['tone', 'speaker'], ['ir0', 'pic'], ['irq6', 'fdc'], ['irq13', 'npx_port'], ['a20_gated', 'a20_gate'], ['a20_open', 'a20_port'], ['cpu_reset', 'reset_port'], ['common', 'data_pullups'], ['pereq', 'npx'], ['dreq2', 'isa_dma'],
+    ['out0', 'pit'], ['clk', 'pit_clock'], ['gate2', 'port_b'], ['tone', 'speaker'], ['ir0', 'pic'], ['irq6', 'fdc'], ['irq13', 'npx_port'], ['irq14', 'ide'], ['a20_gated', 'a20_gate'], ['a20_open', 'a20_port'], ['cpu_reset', 'reset_port'], ['common', 'data_pullups'], ['pereq', 'npx'], ['dreq2', 'isa_dma'],
     ['dreq5', 'dma_secondary'], ['ads_n', 'dma'], ['dack5_n', 'dma_word_peripheral'],
     ['dack6_n', 'dma_word_peripheral_6'], ['dack7_n', 'dma_word_peripheral_7']
 ]);
@@ -196,7 +196,8 @@ function boardOptions({parts, netOf}, roles) {
 
 /**
  * Create the board which the drawing describes. `options` carries what is not
- * drawn: ROM and diskette contents, `floppyBIOS`, the solver and a checkpoint.
+ * drawn: ROM and diskette contents, the hard disk's image and geometry,
+ * `floppyBIOS`, the solver and a checkpoint.
  * Returns the board, the options derived from the parts, and the model part
  * of each drawn part. Faulty wiring is not repaired: it faults when it runs.
  */
@@ -206,6 +207,7 @@ export function createI80386DXCircuitBoard(document, options = {}) {
     const drawing = drawnNets(document);
     const {ids, roles} = assignRoles(drawing);
     const derived = boardOptions(drawing, roles);
+    if (roles.has('ide') && !options.hardDisk) refuse('DRAWN_PART', `"${roles.get('ide')}" needs the hardDisk option for its contents`);
     const supplies = new Map(drawing.parts.filter(({kind}) => SUPPLY_KINDS.has(kind)).map(({id, kind}) => [id, kind]));
 
     function drawnWires(_stock, manifest) {

@@ -97,6 +97,14 @@ core. A self-unpacking DOS program fell from about 37 s to 19 s of host CPU, and
 a Lua script which also uses the 387 from about 18 s to 12 s, with the same
 phases. See `docs/I80386DX-BOOT-CPU.md`.
 
+The planned real-mode forms now cover the regular 8086 opcode families instead
+of the encodings FreeDOS was seen to use. The FreeDOS installer's unpacker fell
+from 29.8 s to 12.5 s of host CPU for the same 600 million phases.
+Reusing the segment caches of a batch took it to 11.5 s.
+
+An optional IDE hard disk, also in drawn circuits, holds a complete FreeDOS 1.4
+installation from its six diskettes, and the board boots from it.
+
 **Next.** Code which uses address pipelining still runs on the nets, at about 4,000 instructions a
 second for the pipelined test program. For real mode, whole instructions now
 take most of a stock boot's CPU time. The phases which still settle the nets one

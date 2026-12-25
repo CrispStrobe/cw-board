@@ -13,8 +13,8 @@ board.stepPhase({reset: true});
 board.runPhases(1e6);
 ```
 
-The second argument carries what is not drawn: ROM and diskette contents, a
-checkpoint, `floppyBIOS` and the solver. The compiled solver is the default.
+The second argument carries what is not drawn: ROM and diskette contents, the
+`hardDisk` image with its geometry, a checkpoint, `floppyBIOS` and the solver. The compiled solver is the default.
 `options` returns the hardware derived from the parts. `ids` maps each drawn
 part to its part of the board model, which is the name `inspectMemory` takes.
 
@@ -35,7 +35,7 @@ they keep working with an engine which does not have it.
 
 The fixtures are the decoder, bus controller, inputs, POST latch, UART,
 PIT, PIC, port 61h, speaker, real-time clock, DMA controllers, floppy controller,
-reset port, A20 port, A20 gate and data bus resistors of the memory board. They are
+hard disk, reset port, A20 port, A20 gate and data bus resistors of the memory board. They are
 ideal parts with the pins listed by `describeTopology()`, not single chips
 from a catalogue.
 
@@ -59,6 +59,9 @@ IRQ13 terminal the logic for its errors. The role `reset_port` adds the
 Four `as6c8008` chips make it 4 MiB. The two kinds cannot be mixed.
 The role `data_pullups` is a resistor pack on the data lines, for an
 [open bus](I80386DX-BOOT-CPU.md#kernel-vector-setup-and-startup-output).
+The role `ide`, or an IRQ14 terminal, is the
+[hard disk](I80386DX-BOOT-CPU.md#kernel-vector-setup-and-startup-output). It needs the second PIC and the
+`hardDisk` option, and that option is refused when no such part is drawn.
 An address latch turns on
 [pipelining](I80386DX-BUS.md#address-pipelining).
 

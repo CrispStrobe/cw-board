@@ -27,9 +27,10 @@ const ALU_TO_RM = operation++, ALU_TO_REG = operation++, ALU_IMMEDIATE = operati
     MULTIPLY = operation++, DIVIDE = operation++, STEP = operation++, SHIFT = operation++,
     MOVE_TO_REG = operation++, MOVE_TO_SEGMENT = operation++, MOVE_TO_RM = operation++, MOVE_IMMEDIATE = operation++, MOVE_FROM_SEGMENT = operation++,
     LOAD_POINTER = operation++, LOAD_ADDRESS = operation++, EXCHANGE = operation++,
-    SIGN_BYTE = operation++, SIGN_WORD = operation++, FLAG = operation++, ALLOW_INTERRUPTS = operation++, NONE = operation++,
+    SIGN_BYTE = operation++, SIGN_WORD = operation++, FLAG = operation++, COMPLEMENT_CARRY = operation++,
+    LOAD_FLAGS = operation++, STORE_FLAGS = operation++, ALLOW_INTERRUPTS = operation++, NONE = operation++,
     BRANCH = operation++, JUMP = operation++, JUMP_CX_ZERO = operation++, LOOP = operation++,
-    PUSH_RM = operation++, PUSH_SEGMENT = operation++, PUSH_FLAGS = operation++, CALL = operation++, CALL_RM = operation++,
+    PUSH_RM = operation++, PUSH_IMMEDIATE = operation++, PUSH_SEGMENT = operation++, PUSH_FLAGS = operation++, CALL = operation++, CALL_RM = operation++,
     JUMP_RM = operation++, POP_RM = operation++, POP_SEGMENT = operation++, RETURN = operation++,
     CALL_FAR = operation++, JUMP_FAR = operation++, RETURN_FAR = operation++, RETURN_INTERRUPT = operation++,
     INTERRUPT = operation++, INPUT = operation++, OUTPUT = operation++, STRING = operation++;
@@ -91,6 +92,8 @@ export function directPlan(opcode, modRM, form) {
         case 0x07: case 0x1f:
             pop({operation: POP_SEGMENT, detail: SEGMENTS[opcode >>> 3]});
             break;
+        case 0x68: push({operation: PUSH_IMMEDIATE, immediateBytes: 2}); break;
+        case 0x6a: push({operation: PUSH_IMMEDIATE, immediateBytes: 1}); break;
         case 0x80: case 0x81: case 0x83:
             operand({operation: ALU_IMMEDIATE, detail: extension << 3, load: plan.width,
                 immediateBytes: opcode === 0x81 ? 2 : 1, store: extension !== 7});
@@ -120,7 +123,10 @@ export function directPlan(opcode, modRM, form) {
         case 0x90: break;
         case 0x98: set({operation: SIGN_BYTE}); break;
         case 0x99: set({operation: SIGN_WORD}); break;
+        case 0x9a: set({operation: CALL_FAR, stack: -4, width: 4, immediateBytes: 4}); break;
         case 0x9c: push({operation: PUSH_FLAGS}); break;
+        case 0x9e: set({operation: LOAD_FLAGS}); break;
+        case 0x9f: set({operation: STORE_FLAGS}); break;
         case 0xa0: case 0xa1: direct({operation: MOVE_TO_REG, load: plan.width}); break;
         case 0xa2: case 0xa3: direct({operation: MOVE_TO_RM, store: true}); break;
         case 0xa4: case 0xa5: case 0xa6: case 0xa7: case 0xaa: case 0xab: case 0xac: case 0xad: case 0xae: case 0xaf:
@@ -138,18 +144,16 @@ export function directPlan(opcode, modRM, form) {
             if (extension !== 0) return null;
             operand({operation: MOVE_IMMEDIATE, immediateBytes: plan.width, store: true});
             break;
-        case 0xd0: case 0xd1: case 0xd2: case 0xd3:
-            // A zero CL count writes nothing back, so memory shifts by CL differ.
+        case 0xc0: case 0xc1: case 0xd0: case 0xd1: case 0xd2: case 0xd3:
             operand({operation: SHIFT, detail: extension, load: plan.width, store: true,
-                immediateBytes: 0});
+                immediateBytes: opcode < 0xd0 ? 1 : 0});
             plan.shiftByCL = opcode >= 0xd2;
-            if (plan.shiftByCL && plan.memory) return null;
             break;
         case 0xca: pop({operation: RETURN_FAR, immediateBytes: 2}); break;
         case 0xcb: pop({operation: RETURN_FAR}); break;
         case 0xcd: set({operation: INTERRUPT, immediateBytes: 1}); break;
         case 0xcf: pop({operation: RETURN_INTERRUPT}); break;
-        case 0xe2: set({operation: LOOP, immediateBytes: 1}); break;
+        case 0xe0: case 0xe1: case 0xe2: set({operation: LOOP, detail: opcode & 3, immediateBytes: 1}); break;
         case 0xe3: set({operation: JUMP_CX_ZERO, immediateBytes: 1}); break;
         case 0xe8: push({operation: CALL, immediateBytes: 2}); break;
         case 0xe9: set({operation: JUMP, immediateBytes: 2}); break;
@@ -165,6 +169,7 @@ export function directPlan(opcode, modRM, form) {
                 operand({operation: extension < 6 ? MULTIPLY : DIVIDE, detail: extension & 1, load: plan.width});
             } else return null;
             break;
+        case 0xf5: set({operation: COMPLEMENT_CARRY}); break;
         case 0xf8: set({operation: FLAG, detail: CF}); break;
         case 0xf9: set({operation: FLAG, detail: CF, reg: 1}); break;
         case 0xfa: set({operation: FLAG, detail: IF}); break;
@@ -176,8 +181,10 @@ export function directPlan(opcode, modRM, form) {
             else if (opcode === 0xff && extension === 2) operand({operation: CALL_RM, load: 2, stack: -2});
             else if (opcode === 0xff && extension === 3) operand({operation: CALL_FAR, width: 4, load: 4, stack: -4});
             else if (opcode === 0xff && extension === 4) operand({operation: JUMP_RM, load: 2});
+            else if (opcode === 0xff && extension === 5) operand({operation: JUMP_FAR, width: 4, load: 4});
             else if (opcode === 0xff && extension === 6) operand({operation: PUSH_RM, load: 2, stack: -2});
             else return null;
+            if (extension === 5 && !plan.memory) return null;
             break;
         default: return null;
     }
@@ -199,7 +206,8 @@ function agrees(plan, form) {
         return form.returnWords === (operation === RETURN_FAR ? 2 : operation === RETURN_INTERRUPT ? 3 : 0);
     }
     if (form.farCall || operation === CALL_FAR) {
-        return operation === CALL_FAR && form.farCall && plan.memory && form.kind === 'memory-read' && form.width === 4;
+        return operation === CALL_FAR && form.farCall &&
+            (plan.memory ? form.kind === 'memory-read' && form.width === 4 : form.kind === null);
     }
     if (form.inputPort || operation === INPUT) return operation === INPUT && form.inputPort === 'dx';
     const data = plan.memory && plan.operation !== LOAD_ADDRESS;
@@ -253,6 +261,22 @@ const save = (store, address, width, value) => {
         store.write(address, first, value & ((1 << (8 * first)) - 1));
         store.write(address + first, width - first, value >>> (8 * first));
     }
+};
+
+// Real-mode segment load. The core puts a new cache object in place each time.
+// One made in this batch, by the bits of `fresh`, is not known elsewhere yet
+// and can change instead. Returns the new `fresh`.
+const loadSegment = (cpu, id, selector, fresh) => {
+    if (fresh & (1 << id)) {
+        const cache = cpu.segmentCaches[id];
+        cpu._setSegValue(id, selector);
+        cache.base = selector << 4;
+        cache.present = true;
+        cache.null = false;
+        return fresh;
+    }
+    cpu._loadSeg(id, selector);
+    return fresh | (1 << id);
 };
 
 const multiply = (cpu, signed, width, operand) => {
@@ -440,7 +464,7 @@ export function runDirectInstructions(cpu, store, limit, interruptPending, planF
     const {last, ramBytes, decoded, stamps} = store;
     // Kept here between instructions: storing it in the CPU allocates a number.
     let eip = cpu.eip | 0;
-    let completed = store.completed, retired = 0;
+    let completed = store.completed, retired = 0, fresh = 0;
     // The instruction count at which the next instruction is in a shadow.
     let interruptShadowAt = cpu._interruptShadow ? 0 : -1, nmiShadowAt = cpu._nmiShadow ? 0 : -1;
     // The closing transfer of the last instruction. Width 0 is a code byte.
@@ -560,17 +584,23 @@ export function runDirectInstructions(cpu, store, limit, interruptPending, planF
                 cpu.eflags = (cpu.eflags & ~CF) | carry;
                 break;
             }
-            case SHIFT: result = cpu._shift(value, 8 * width, plan.detail, plan.shiftByCL ? cpu.ecx & 0xff : 1); break;
+            case SHIFT: {
+                const count = plan.shiftByCL ? cpu.ecx & 31 : plan.immediateBytes ? immediate & 31 : 1;
+                // Memory gets no write then.
+                if (count === 0 && plan.memory) break run;
+                result = cpu._shift(value, 8 * width, plan.detail, count);
+                break;
+            }
             case MOVE_TO_RM: result = register(cpu, plan.reg, width); break;
             case MOVE_TO_REG: setRegister(cpu, plan.reg, width, value); break;
             case MOVE_IMMEDIATE: result = immediate; break;
             case MOVE_FROM_SEGMENT: result = cpu._segValue(plan.detail); break;
             case MOVE_TO_SEGMENT:
-                cpu._loadSeg(plan.detail, value);
+                fresh = loadSegment(cpu, plan.detail, value, fresh);
                 if (plan.detail === SEG_SS) interruptShadowAt = nmiShadowAt = retired + 1;
                 break;
             case LOAD_POINTER:
-                cpu._loadSeg(plan.detail, value >>> 16);
+                fresh = loadSegment(cpu, plan.detail, value >>> 16, fresh);
                 cpu._setReg(plan.reg, 16, value);
                 break;
             case LOAD_ADDRESS: cpu._setReg(plan.reg, 16, offset); break;
@@ -581,6 +611,9 @@ export function runDirectInstructions(cpu, store, limit, interruptPending, planF
             case SIGN_BYTE: cpu._setReg(0, 16, cpu.eax << 24 >> 24); break;
             case SIGN_WORD: cpu._setReg(2, 16, cpu.eax & 0x8000 ? 0xffff : 0); break;
             case FLAG: cpu.eflags = plan.reg ? cpu.eflags | plan.detail : cpu.eflags & ~plan.detail; break;
+            case COMPLEMENT_CARRY: cpu.eflags ^= CF; break;
+            case LOAD_FLAGS: cpu.eflags = (cpu.eflags & ~0xd5) | (cpu.eax >>> 8 & 0xd5) | 2; break;
+            case STORE_FLAGS: cpu._setReg8(4, (cpu.eflags | 2) & 0xff); break;
             case ALLOW_INTERRUPTS:
                 cpu.eflags |= IF;
                 interruptShadowAt = retired + 1;
@@ -589,23 +622,29 @@ export function runDirectInstructions(cpu, store, limit, interruptPending, planF
             case BRANCH: if (cpu._condition(plan.detail)) target = (next + immediate) & 0xffff; break;
             case JUMP: case CALL: target = (next + immediate) & 0xffff; result = next; break;
             case JUMP_CX_ZERO: if ((cpu.ecx & 0xffff) === 0) target = (next + immediate) & 0xffff; break;
-            case LOOP: if ((cpu.ecx & 0xffff) !== 1) target = (next + immediate) & 0xffff; break;
+            case LOOP:
+                // LOOPNE, LOOPE and LOOP.
+                if ((cpu.ecx & 0xffff) !== 1 &&
+                    (plan.detail === 2 || (plan.detail === 1) === ((cpu.eflags & ZF) !== 0))) {
+                    target = (next + immediate) & 0xffff;
+                }
+                break;
             case PUSH_RM: result = value; break;
+            case PUSH_IMMEDIATE: result = immediate; break;
             case PUSH_SEGMENT: result = cpu._segValue(plan.detail); break;
             case PUSH_FLAGS: result = (cpu.eflags & 0x7fd5) | 2; break;
             case CALL_RM: target = value; result = next; break;
             case CALL_FAR:
-                target = value & 0xffff;
-                selector = value >>> 16;
+            case JUMP_FAR: {
+                const pointer = plan.memory ? value : immediate;
+                target = pointer & 0xffff;
+                selector = pointer >>> 16;
                 result = next;
                 break;
-            case JUMP_FAR:
-                target = immediate & 0xffff;
-                selector = immediate >>> 16;
-                break;
+            }
             case JUMP_RM: target = value; break;
             case POP_RM: result = value; break;
-            case POP_SEGMENT: cpu._loadSeg(plan.detail, value); break;
+            case POP_SEGMENT: fresh = loadSegment(cpu, plan.detail, value, fresh); break;
             case RETURN: target = value; break;
             case RETURN_FAR: case RETURN_INTERRUPT: {
                 const stackCache = caches[SEG_SS];
@@ -668,7 +707,7 @@ export function runDirectInstructions(cpu, store, limit, interruptPending, planF
         completed += cycles;
         retired++;
         if (operation >= CALL_FAR) {
-            cpu._loadSeg(SEG_CS, selector);
+            fresh = loadSegment(cpu, SEG_CS, selector, fresh);
             code = caches[SEG_CS];
             codeBase = code.base;
             if (operation === RETURN_INTERRUPT) {

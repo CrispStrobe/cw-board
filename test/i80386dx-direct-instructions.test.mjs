@@ -139,6 +139,43 @@ test('every admitted form retires as it does cycle by cycle', () => {
     }
 });
 
+test('every planned form takes the cycles of the general path', () => {
+    const random = generator(0x8086), bytes = new Uint8Array(0x100000);
+    for (let i = 0; i < bytes.length; i++) bytes[i] = random(256);
+    const copy = bytes.slice();
+    // RF sends one instruction to the general path, which clears it.
+    const cycles = machine => {
+        const list = [], {retired} = machine.cpu.snapshot();
+        do {
+            const {error, last, state, saved} = run(machine, 1, 0);
+            if (error || !last) return {list, error, state: null};
+            list.push(last);
+            if (state.retired !== retired && saved) {
+                saved.instruction.eflags &= ~RF;
+                // A repeated string keeps the flags it started with.
+                if (saved.instruction.repeatContext) saved.instruction.repeatContext.flags &= ~RF;
+                return {list, error, state: saved.instruction};
+            }
+        } while (list.length < 40);
+        return {list, error: null, state: null};
+    };
+    for (let pair = 0; pair < 0x10000; pair++) {
+        const opcode = pair >>> 8, second = pair & 0xff, extension = (second >>> 3) & 7;
+        // The planned INT asks the BIOS first, and planned far pointers are read
+        // as one dword instead of two words.
+        if (opcode === 0xcd || opcode === 0xc4 || opcode === 0xc5 || (opcode === 0xff && (extension === 3 || extension === 5))) continue;
+        const program = [...PREFIXES[random(PREFIXES.length)], opcode, second];
+        const {state, entry} = machine(random, {limit: random(8) ? 0xffff : random(0x10000)});
+        for (const memory of [bytes, copy]) memory.set(program, entry);
+        const planned = start(state, bytes, false);
+        state.instruction.eflags |= RF;
+        const general = start(state, copy, false);
+        assert.deepEqual(cycles(planned), cycles(general),
+            `${program.map(byte => byte.toString(16))} at ${entry.toString(16)}`);
+    }
+    assert.deepEqual(bytes, copy);
+});
+
 test('trace, resume, interrupts and short limits keep the cycle-by-cycle path', () => {
     const random = generator(0x132), bytes = new Uint8Array(0x100000).fill(0x40); // INC AX
     const attempt = (eflags, limit, interruptLevel, change = () => {}) => {

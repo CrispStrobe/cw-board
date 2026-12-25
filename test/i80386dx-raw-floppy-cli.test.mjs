@@ -616,3 +616,109 @@ test('raw floppy CLI saves a serial boundary and resumes the same wired state', 
     assert.equal(JSON.parse(terminal.stderr).resumedFromPhase, boundary.checkpointPhase);
     assert.deepEqual(readFileSync(path), raw);
 });
+
+test('raw floppy CLI attaches, saves and boots a hard-disk image', context => {
+    const directory = mkdtempSync(join(tmpdir(), 'wired-386dx-hard-disk-'));
+    context.after(() => rmSync(directory, {force: true, recursive: true}));
+    const source = join(directory, 'disk.img'), saved = join(directory, 'saved.img');
+    const disk = Buffer.alloc(4 * 2 * 9 * 512);
+    disk.set(assembleRaw(`
+        mov al,dl
+        out 80h,al
+        cli
+        hlt
+    `, 0x7c00));
+    disk.set([0x55, 0xaa], 510);
+    writeFileSync(source, disk);
+    const attach = (path, ...more) => ['--at-pic', '--system-services', `--hard-disk=${path}`,
+        '--hard-disk-chs=4,2,9', '--phase-budget=20000000', ...more];
+    const {status, report} = runImage(context, raw => raw.set(assembleRaw(`
+        mov ax,301h
+        mov bx,7c00h
+        mov cx,309h
+        mov dx,180h
+        int 13h
+        mov al,ah
+        out 80h,al
+        cli
+        hlt
+    `, 0x7c00)), ...attach(source, `--save-hard-disk=${saved}`));
+    assert.equal(status, 0);
+    assert.equal(report.postByte, 0);
+    assert.equal(report.savedHardDisk, saved);
+    assert.deepEqual(readFileSync(source), disk);
+    const written = readFileSync(saved);
+    assert.equal(written.readUInt16LE(disk.length - 2), 0xaa55);
+    assert.deepEqual(written.subarray(0, -512), disk.subarray(0, -512));
+
+    const booted = runImage(context, () => {}, ...attach(saved, '--boot-hard-disk'));
+    assert.equal(booted.status, 0);
+    assert.equal(booted.report.postByte, 0x80);
+
+    const refuse = (message, ...flags) => {
+        const result = spawnSync(process.execPath, [cli, '--experimental', '--pga', '--compiled', ...flags], {encoding: 'utf8'});
+        assert.equal(result.status, 1);
+        assert.match(result.stderr, message);
+    };
+    refuse(/Use one --hard-disk=path/, '--floppy-image=boot.img', `--hard-disk=${source}`);
+    refuse(/with --hard-disk\./, '--floppy-image=boot.img', '--boot-hard-disk');
+    const floppy = join(directory, 'boot.img');
+    writeFileSync(floppy, Buffer.alloc(imageSize(GEOMETRIES['360k'])));
+    refuse(/add --hard-disk-chs/, `--floppy-image=${floppy}`, '--at-pic', '--system-services', `--hard-disk=${source}`);
+    refuse(/does not match/, `--floppy-image=${floppy}`, '--at-pic', '--system-services', `--hard-disk=${source}`, '--hard-disk-chs=4,2,8');
+});
+
+test('raw floppy CLI changes diskettes on byte 1Ch of the input', context => {
+    const directory = mkdtempSync(join(tmpdir(), 'wired-386dx-next-floppy-'));
+    context.after(() => rmSync(directory, {force: true, recursive: true}));
+    const next = join(directory, 'next.img');
+    const image = Buffer.alloc(imageSize(GEOMETRIES['360k']));
+    image[512] = 0x42;
+    writeFileSync(next, image);
+    // Each key reads the first byte of sector 2, which only the second diskette has set.
+    const program = raw => raw.set(assembleRaw(`
+        mov ax,0e3fh
+        int 10h
+        mov bp,3
+    again:
+        mov ah,0
+        int 16h
+        mov di,3
+    retry:                          ; The first read after a change reports it
+        mov ax,201h
+        mov bx,8000h
+        mov cx,2
+        mov dx,0
+        int 13h
+        jnc loaded
+        dec di
+        jnz retry
+        mov byte ptr [8000h],'!'
+    loaded:
+        mov al,[8000h]
+        cmp al,0
+        jne print
+        mov al,'0'
+    print:
+        mov ah,0eh
+        int 10h
+        dec bp
+        jnz again
+        cli
+        hlt
+    `, 0x7c00));
+    const {status, report} = runImage(context, program, `--next-floppy=${next}`, '--phase-budget=60000000',
+        '--serial-after=?', '--serial-input=a', '--serial-after=0', '--serial-input=\x1cb', '--serial-after=B', '--serial-input=\x1cc');
+    assert.equal(status, 0);
+    assert.equal(report.serial, '?0B0');
+
+    const refuse = (message, ...flags) => {
+        const result = spawnSync(process.execPath, [cli, '--experimental', '--pga', '--compiled', ...flags], {encoding: 'utf8'});
+        assert.equal(result.status, 1);
+        assert.match(result.stderr, message);
+    };
+    refuse(/--terminal or --serial-input/, `--floppy-image=${next}`, `--next-floppy=${next}`);
+    const short = join(directory, 'short.img');
+    writeFileSync(short, image.subarray(0, 512));
+    refuse(/size differs/, `--floppy-image=${next}`, `--next-floppy=${short}`, '--serial-input=x');
+});
