@@ -1213,6 +1213,7 @@ export class I80386DXBootCPU {
     #floppyBIOS;
     #atPIC;
     #npxPort;
+    #systemServices;
     #holdEnabled;
     #hasNMI;
     #nmiLevel = 0;
@@ -1311,13 +1312,14 @@ export class I80386DXBootCPU {
     #nativePending = false;
     #nativePhases = 0;
 
-    constructor({enabled = false, interrupts = false, nmi = false, hold = false, serialTeletype = false, floppyBIOS = false, atPIC = false, pipelining = false, haltCycle = false, npx = false, npxPort = false, nativeBusModule} = {}) {
+    constructor({enabled = false, interrupts = false, nmi = false, hold = false, serialTeletype = false, floppyBIOS = false, atPIC = false, pipelining = false, haltCycle = false, npx = false, npxPort = false, systemServices = false, nativeBusModule} = {}) {
         this.#haltCycle = haltCycle;
         this.#interrupts = interrupts;
         this.#serialTeletype = serialTeletype;
         this.#floppyBIOS = floppyBIOS;
         this.#atPIC = atPIC;
         this.#npxPort = npxPort;
+        this.#systemServices = systemServices;
         this.#hasNMI = nmi;
         this.#holdEnabled = hold;
         this.#bus = nativeBusModule === undefined ? new I80386DXBus({
@@ -2171,7 +2173,15 @@ export class I80386DXBootCPU {
     #lacksBIOSFunction(vector) {
         const service = vector === 0x1a ? this.#floppyBIOS :
             this.#serialTeletype && (vector === 0x10 || vector === 0x14 || vector === 0x16);
-        return service && !this.#admitsSoftwareInterrupt(vector);
+        return service && !this.#admitsSoftwareInterrupt(vector) && !this.#answersUnknownFunction(vector);
+    }
+
+    // The system services of the ROM return from these without running another function.
+    #answersUnknownFunction(vector) {
+        if (!this.#systemServices) return false;
+        const {ax} = this.#cpu;
+        const functionNumber = ax >>> 8;
+        return vector !== 0x10 || (functionNumber >= 0x10 && functionNumber !== 0x13 && ax !== 0x1104);
     }
 
     #needsGuestHandler(vector) {

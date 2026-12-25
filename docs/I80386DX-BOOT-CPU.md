@@ -1529,8 +1529,12 @@ passed such a call on would run a different one.
 The board option `systemServices` adds an INT 15h handler to the floppy
 BIOS. AH=88h reports 0 KiB above 1 MiB. Every other function, including
 the AH=86h wait, returns with carry set and AH=86h, the answer for a
-function the BIOS lacks. The option is off by default, so the stock ROM
-keeps its bytes and a call without a guest handler still faults.
+function the BIOS lacks. The other services then also answer functions
+they lack: INT 10h from AH=10h, which programs use to look for a newer
+adapter, and INT 16h return with the registers unchanged, INT 14h returns
+AX=8000h, and INT 1Ah sets carry. A lower INT 10h function or an argument
+that the text screen cannot show still faults. The option is off by default,
+so the stock ROM keeps its bytes and faults on all of these.
 
 Setup also uses indexed 16-bit displacements and absolute addresses
 that precede an immediate value. The adapter computes these addresses
