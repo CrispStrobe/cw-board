@@ -1680,8 +1680,8 @@ so does any call for a second disk. With `rtc`, the setup bytes hold drive type
 signature, or with `boot: true`, the hard disk does. Seeks take no time, and
 the pause between sectors is the disk model's, so its speed says nothing about
 a real drive. How this board splits a doubleword at 1F0h, the width signal and
-some register details have not been checked against the ATA standard. The
-drawn circuit in the editor has no such part yet.
+some register details have not been checked against the ATA standard. A
+[drawn circuit](I80386DX-CIRCUIT.md) can have the disk as well.
 
 The command line has `--hard-disk=PATH`. The image counts as 16 heads and 63
 sectors unless `--hard-disk-chs=C,H,S` gives another geometry. The file stays

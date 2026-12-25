@@ -2,7 +2,9 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {assembleRaw} from '../src/i8086-asm.js';
 import {Wired386DXATA} from '../src/experimental/i80386dx-ata.js';
+import {createI80386DXCircuitBoard} from '../src/experimental/i80386dx-circuit.js';
 import {createI80386DXBootROM, createI80386DXMemoryBoard} from '../src/experimental/i80386dx-memory-board.js';
+import {draw386Board} from './helpers/draw-i80386dx.mjs';
 
 const GEOMETRY = {cylinders: 20, heads: 4, sectors: 17};
 const SECTORS = 20 * 4 * 17;
@@ -334,4 +336,49 @@ test('the option refuses other geometries and boards', () => {
     assert.throws(make({image, ...GEOMETRY}, {atPIC: false}), /atPIC/);
     assert.throws(make({image, ...GEOMETRY, boot: true}), /floppyBIOS/);
     assert.throws(make({image, ...GEOMETRY}, {floppyBIOS: true}), /systemServices/);
+});
+
+test('a drawn circuit has the disk, and its wires carry it', () => {
+    const {enabled, cpuPackage, ...hardware} = HARDWARE;
+    const contents = () => {
+        const floppyImage = new Uint8Array(512);
+        floppyImage.set(assembleRaw(transfer + ending, 0x7c00, {longJumps: true}));
+        floppyImage.set([0x55, 0xaa], 0x1fe);
+        return {floppyBIOS: true, systemServices: true, floppyImage,
+            floppyGeometry: {cylinders: 1, heads: 1, sectors: 1, bytesPerSector: 512},
+            hardDisk: {image: diskImage(), ...GEOMETRY}};
+    };
+    const {document} = draw386Board({...hardware, hardDisk: contents().hardDisk}, {chipsPerBoard: 3});
+    // Only the IRQ14 terminal tells what this part is.
+    const part = document.parts.find(({id, params}) => id === 'ide' || params?.role === 'ide');
+    const drawnAs = name => {
+        const copy = structuredClone(document);
+        const rename = value => value === part.id ? name : value;
+        for (const item of copy.parts) if (item.id === part.id) Object.assign(item, {id: name, params: {pins: item.params.pins}});
+        for (const link of copy.wires) for (const side of ['from', 'to']) {
+            if (typeof link[side] === 'string') link[side] = rename(link[side]);
+            else if (link[side].part) link[side].part = rename(link[side].part);
+        }
+        return copy;
+    };
+    const {board, ids} = createI80386DXCircuitBoard(drawnAs('U9'), contents());
+    assert.equal(ids.U9, 'ide');
+    board.stepPhase({reset: true});
+    const stock = boot('compiled', transfer);
+    assert.deepEqual(run(board), run(stock));
+    assert.deepEqual(board.exportHardDiskImage(), stock.exportHardDiskImage());
+
+    const cut = drawnAs('U9');
+    const at = (link, side) => typeof link[side] === 'string' ? `${link[side]}.${link[`${side}Terminal`]}` : `${link[side].part}.${link[side].terminal}`;
+    const wires = cut.wires.length;
+    cut.wires = cut.wires.filter(link => !['from', 'to'].some(side => at(link, side) === 'U9.irq14'));
+    assert.equal(cut.wires.length, wires - 1);
+    const {board: silent} = createI80386DXCircuitBoard(cut, contents());
+    silent.stepPhase({reset: true});
+    assert.throws(() => run(silent), /FLOATING: pic_secondary\.ir6/);
+
+    const {hardDisk, ...empty} = contents();
+    assert.throws(() => createI80386DXCircuitBoard(document, empty), {code: 'DRAWN_PART', message: /hardDisk option/});
+    const {document: without} = draw386Board(hardware);
+    assert.throws(() => createI80386DXCircuitBoard(without, contents()), {code: 'DRAWN_PART', message: /lacks the ide part/});
 });
