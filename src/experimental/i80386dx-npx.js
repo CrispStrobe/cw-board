@@ -66,6 +66,16 @@ export class Wired386DXNPX {
     get error() { return this.#error; }
     /** The phase in which the levels change without a bus cycle. */
     get wakeAt() { return this.#until; }
+    /** ERROR# is high and stays there when the operation ends. */
+    get errorFree() { return !this.#error && !this.#unit.error; }
+
+    /** Whether this write ends without a protocol error. */
+    accepts(port, value) {
+        return port === NPX_OPCODE_PORT ? !this.requesting && npxTransfer(value) !== null : this.#state === 'operand';
+    }
+
+    /** Whether a result waits at the data port. */
+    offers(port) { return port === NPX_DATA_PORT && this.#state === 'result'; }
 
     reset() {
         this.#unit.reset();

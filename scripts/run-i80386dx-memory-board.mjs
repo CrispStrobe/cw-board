@@ -119,7 +119,9 @@ if (!process.argv.includes('--experimental')) {
     const atPIC = process.argv.includes('--at-pic');
     const npx = process.argv.includes('--npx');
     const systemServices = process.argv.includes('--system-services');
-    const extendedMemory = process.argv.includes('--extended-memory');
+    const extendedOptions = process.argv.filter(arg => arg === '--extended-memory' || arg.startsWith('--extended-memory='));
+    const extendedMemory = extendedOptions.length > 0 && (extendedOptions[0] === '--extended-memory' ||
+        Number(extendedOptions[0].slice('--extended-memory='.length)) * 1024);
     const openBus = process.argv.includes('--open-bus');
     const textScreen = process.argv.includes('--text-screen');
     const rtcOptions = process.argv.filter(arg => arg === '--rtc' || arg.startsWith('--rtc='));
@@ -196,8 +198,8 @@ if (!process.argv.includes('--experimental')) {
     } else if ((atPIC || npx || systemServices || textScreen) && !imagePath) {
         console.error('Use --at-pic, --npx, --system-services and --text-screen with --floppy-image.');
         process.exitCode = 1;
-    } else if (extendedMemory && (!imagePath || ramKiB !== 640 || nativeBusPath !== undefined)) {
-        console.error('Use --extended-memory with --floppy-image, 640 KiB and the JavaScript bus.');
+    } else if (extendedOptions.length && (extendedOptions.length !== 1 || ![true, 0x200000, 0x400000].includes(extendedMemory) || !imagePath || ramKiB !== 640 || nativeBusPath !== undefined)) {
+        console.error('Use one --extended-memory, --extended-memory=2048 or --extended-memory=4096 with --floppy-image, 640 KiB and the JavaScript bus.');
         process.exitCode = 1;
     } else if (openBus && (!imagePath || nativeBusPath !== undefined)) {
         console.error('Use --open-bus with --floppy-image and the JavaScript bus.');

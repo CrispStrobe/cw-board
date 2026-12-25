@@ -1,5 +1,4 @@
 import {assembleRaw} from '../i8086-asm.js';
-import {I80386DX_EXTENDED_BYTES} from './i80386dx-a20.js';
 import {WIRED_KEYBOARD_ENTRY} from './i80386dx-keyboard-rom.js';
 import {TEXT_COLUMNS, TEXT_ROWS, WIRED_VIDEO_ENTRY} from './i80386dx-video-rom.js';
 
@@ -287,7 +286,7 @@ export function assembleWiredSystemVideo() {
  * source and the destination. The move runs in protected mode with interrupts off. It opens the
  * A20 gate and leaves it as it was.
  */
-export function assembleWiredExtendedServices() {
+export function assembleWiredExtendedServices(extendedBytes) {
     return assembleRaw(`
         cmp ah,88h
         je memory_size
@@ -304,9 +303,9 @@ export function assembleWiredExtendedServices() {
     memory_sizes:                   ; KiB below 16 MiB, then 64 KiB blocks above.
         xor bx,bx
         xor dx,dx
-        mov cx,${I80386DX_EXTENDED_BYTES >>> 10}
+        mov cx,${extendedBytes >>> 10}
     memory_size:
-        mov ax,${I80386DX_EXTENDED_BYTES >>> 10}
+        mov ax,${extendedBytes >>> 10}
     succeed:
         push bp
         mov bp,sp

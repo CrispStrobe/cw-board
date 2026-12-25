@@ -2,11 +2,12 @@
 import {CircuitFault, bitPins} from './digital-circuit.js';
 import {decode286Status} from './harris-80c286-contract.js';
 
-// Address pins and select of each registered model, and of the 512K x 8 SRAM.
+// Address pins and select of each registered model, and of the larger SRAMs.
 const MEMORY_KINDS = new Map([
     ['62256', {addressPins: Object.freeze(bitPins('a', 15)), select: 'csb'}],
     ['28c256', {addressPins: Object.freeze(bitPins('a', 15)), select: 'ceb'}],
-    ['as6c4008', {addressPins: Object.freeze(bitPins('a', 19)), select: 'csb'}]
+    ['as6c4008', {addressPins: Object.freeze(bitPins('a', 19)), select: 'csb'}],
+    ['as6c8008', {addressPins: Object.freeze(bitPins('a', 20)), select: 'csb'}]
 ]);
 const MEMORY_DATA_PINS = Object.freeze(bitPins('d', 8));
 const MEMORY_CONTROL_PINS = Object.freeze(['vcc', 'gnd', 'oeb', 'web']);
