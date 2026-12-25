@@ -2821,6 +2821,21 @@ These are medians of five alternating rounds on a loaded shared host. Phases,
 board state, serial output and the resulting diskette matched in every run.
 [Floppy write receipt](receipts/2026-12-24-wired-floppy-writes.json)
 
+The planned forms used to be a list of the encodings which FreeDOS had been
+seen to use, so other real-mode programs often left the fast path. The regular
+8086 opcode families are now complete, with every register and address form.
+So are immediate shifts and pushes, `LOOPE`, `LOOPNE`, `CMC`, `SAHF` and
+`LAHF`. A test compares each encoding with the general path, cycle by cycle.
+The exceptions are far pointers in memory: the listed encodings read theirs as
+one dword, the general path as two words. The remaining encodings stay on the
+general path, so that phase counts do not change.
+
+The FreeDOS installer unpacking its second diskette to the hard disk ran 49.0
+million instructions in 600 million phases. Median host CPU of three alternating
+rounds fell from 29.8 s to 12.5 s, with the same board state and hard disk. A
+cold boot to the prompt takes about 0.1 s longer, 2.8 instead of 2.7 s, for
+the larger table and its rehearsal.
+
 ### Batches across serial samples
 
 `runWhileSerialQuiet(budget, samplePhases)` returns at the first multiple of
