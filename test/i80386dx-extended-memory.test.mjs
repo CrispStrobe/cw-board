@@ -181,7 +181,7 @@ begin:
     jnc failed
     cmp ah,2
     jne failed
-    mov ax,0c000h
+    mov ax,4100h
     int 15h
     jnc failed
     ${report}

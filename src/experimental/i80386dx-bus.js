@@ -220,6 +220,12 @@ export class I80386DXBus {
             controlValue | CONTROL_BITS.ads_n | (locked ? 0 : CONTROL_BITS.lock_n), 0);
     }
 
+    /** Take the idle levels of a bus on which nothing has followed the closed cycle. */
+    closeIdlePhases(vector) {
+        this.#writeHold = null;
+        return writeBusVector(vector, null, null, I80386DX_IDLE_CONTROL, 0);
+    }
+
     submitInterruptAcknowledge() {
         if (!this.canSubmit || this.#locked) {
             throw new CircuitFault('BUS_UNAVAILABLE', 'requires reset and the start of an idle bus period');

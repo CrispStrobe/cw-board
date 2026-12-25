@@ -152,6 +152,18 @@ with 4 MiB of extended memory and HDPMI32 loaded:
 Both programs and an assembly with JWasm left the same RAM and serial output,
 and the same board state at each sample of 65,521 phases.
 
+The batches reach memory through one object. It was a literal with getters, and
+V8 keeps the properties of such an object in a dictionary. Defining the getters
+afterwards avoids that, with the same phases, states and output. In three more
+interleaved pairs `gifsicle --info` fell from 18.0 to 19.1 s to 15.2 to 15.5 s,
+and the Lua script from 11.6 to 12.2 s to 10.4 to 11.0 s. A FreeDOS boot from
+reset stayed within noise.
+
+A decoded instruction cannot change CR0, the code segment, the interrupt flag
+or the debug state, so a run of them tests these once. That took
+`gifsicle --info` from 16.0 to 16.6 s to 14.6 to 14.9 s in three pairs of a later
+session. The Lua script did not change measurably.
+
 Some details are approximate:
 
 - Updates of a descriptor's accessed bit and a TSS's busy bit do not assert LOCK#.
@@ -1551,7 +1563,12 @@ modes 2 and 3 with any divisor, but needs the two-byte access which the BIOS
 sets. The wait can run a little long, and one of more than about an hour
 returns with carry set. Every other function returns with carry set and
 AH=86h, the answer for a function the BIOS lacks; so does the wait on a
-board without `pit`. The other services then also answer functions
+board without `pit`. On a board with `rtc` and `atPIC`, AH=C0h points ES:BX at a
+table which describes an AT with model byte FCh, submodel 1, a second 8259 and a
+real-time clock, and F000:FFFE holds the model byte. The layout follows
+[Ralf Brown's list](http://www.ctyme.com/intr/rb-1594.htm). HimemX reads the
+table to rule out a Micro Channel. With the model byte, `MEM` shows the full 2,048K
+of XMS under FDXMS, where it showed only the free 1,889K before. The other services then also answer functions
 they lack: INT 16h returns with the registers unchanged, INT 14h returns
 AX=8000h, and INT 1Ah sets carry.
 
@@ -1979,6 +1996,10 @@ on every net match single steps. An error, pending or about to appear, still
 goes through the nets. A Lua 5 script with 5,000 tables under HDPMI32 takes
 201,083,949 phases either way: 26.7 to 27.1 s of CPU time before and 17.5 to
 18.2 s with this, in three interleaved pairs on one shared host.
+
+A wait no longer ends the batch either, unless an interrupt request is pending
+or the wait reaches the next clock edge. With HDPMI32 already loaded, the same
+script fell from 9.9 to 10.2 s to 7.9 to 8.5 s in three further pairs.
 
 The option needs the JavaScript bus. Without it the board, its ROM and its checkpoints are
 unchanged. FreeDOS boots with it:
