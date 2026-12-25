@@ -214,17 +214,19 @@ prints its JSON receipt.
 ## Optional wired 8254 counter
 
 Pass `pit: true` to install counter 0 at I/O port `0x40` and its control
-register at `0x43`. This model admits binary modes 0, 2 and 3. The board
-routes byte selects, address, direction and data through the net solver.
-Register accesses commit on READY# acknowledgement. The other channels and
-8254 read-back commands are outside this board profile.
+register at `0x43`. This model admits binary modes 0, 2, 3 and 4
+and the read-back command, but the native timer has neither mode 4 nor
+read-back. The board routes byte selects, address, direction and data through
+the net solver. Register accesses commit on READY# acknowledgement. BCD
+counting, modes 1 and 5 and any counter without wires are refused. An odd count
+in mode 3 gives a period one clock too long.
 
 The board supplies an ideal clock with a four-phase half period. Its
 CLK0 wire feeds the counter, which advances on falling edges even during
 CPU wait states or when stepping phases after HLT. GATE0 is wired high
 and OUT0 goes to an explicit probe. Inspect the solved probe and clock
 levels through `snapshot().pit` and use `editWires` to change those
-connections. Mode 2 holds OUT0 low until the next falling edge. This
+connections. Modes 2 and 4 hold OUT0 low until the next falling edge. This
 profile exposes the waveform for inspection. Add the wired PIC options
 below to route the waveform to an interrupt input.
 

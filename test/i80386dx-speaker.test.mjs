@@ -93,7 +93,7 @@ for (const backend of ['reference', 'compiled']) {
     });
 
     test(`${backend}: counter 1 and a board without the speaker still refuse`, () => {
-        for (const control of [0x54, 0xd8]) {
+        for (const control of [0x54, 0xc4]) {
             assert.throws(() => run(createBoard(backend, out(0x43, control)).board), /UNSUPPORTED_PIT_PORT/);
         }
         const plain = {speaker: false, onSpeaker: undefined};
@@ -101,6 +101,23 @@ for (const backend of ['reference', 'compiled']) {
         assert.throws(() => run(createBoard(backend, out(0x61, 3), plain).board), /UNMAPPED_CYCLE/);
     });
 }
+
+test('the read-back command returns the status and count of counter 2', () => {
+    for (const backend of ['reference', 'compiled']) {
+        const {board} = createBoard(backend, [
+            ...out(0x43, 0x90), ...out(0x42, 100),         // Mode 0, 100 clocks, gate off
+            ...out(0x43, 0xc8), 0xe4, 0x42, 0x88, 0xc4,    // Latch both; MOV AH,status
+            0xe4, 0x42, 0x04, 0x05, 0xe6, 0x80,            // Count + 5 to POST
+            0x88, 0xe0, 0xe6, 0x80
+        ]);
+        const posts = [];
+        while (board.snapshot().cpu.status !== 'halted') {
+            const transfer = board.stepPhase();
+            if (transfer?.kind === 'io-write' && transfer.address === 0x80) posts.push(board.snapshot().postByte);
+        }
+        assert.deepEqual(posts, [105, 0x10]);
+    }
+});
 
 test('batches of every length give the clock-stepped waveform', () => {
     for (const hardware of [{}, {pic: true}, {pic: true, com1: true, dma: true}]) {

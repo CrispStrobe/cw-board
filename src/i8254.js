@@ -336,8 +336,12 @@ class Counter {
         }
     }
 
+    /** Whether a held mode 4 strobe is low. It ends on the next clock at any gate level. */
+    _strobing() { return !!this.hooks.holdMode2Low && this.mode === 4 && !this.out; }
+
     advance(ticks) {
         if (this.nullCount) return;
+        if (ticks > 0 && this._strobing() && !this.gate) this._setOut(1);
         // Only modes 0, 2, 3 and 4 are LEVEL-gated. Modes 1 and 5 are started
         // by a gate EDGE and then count regardless of the level -- returning
         // early on a low gate froze the one-shot the edge had just armed.
@@ -350,7 +354,7 @@ class Counter {
         if (!this.bcd && this.mode <= 5 && Number.isInteger(ticks) && ticks > 0) {
             const decrement = this.mode === 3 ? ticks * 2 : ticks;
             const edge = this.mode === 2 ? 1 : 0;
-            if (this.ce > decrement + edge) {
+            if (this.ce > decrement + edge && !this._strobing()) {
                 this.ce -= decrement;
                 return;
             }
@@ -405,11 +409,12 @@ class Counter {
             }
         } else if (m === 4) {
             // Software triggered strobe: the COUNT WRITE starts it.
+            if (this._strobing()) this._setOut(1);
             if (!this._atZero()) {
                 this.ce = this._dec(this.ce);
                 if (this._atZero()) {
                     this._setOut(0);
-                    this._setOut(1);
+                    if (!this.hooks.holdMode2Low) this._setOut(1);
                 }
             }
         } else if (m === 5) {
@@ -429,6 +434,7 @@ class Counter {
     }
 
     ticksToEdge() {
+        if (!this.nullCount && this._strobing()) return 1;
         if (this.nullCount || (!this.gate && this.mode !== 1 && this.mode !== 5)) return Infinity;
         const remaining = this.bcd ? this._bcdToInt(this.ce) : this.ce;
         if (this.mode === 2) return Math.max(1, remaining - 1);
