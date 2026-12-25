@@ -2989,6 +2989,12 @@ area. The terminal supplies the glyphs for this text mode.
 [BIOS character read](https://fd.lod.bz/rbil/interrup/video/1008.html).
 [BIOS cursor shape](https://fd.lod.bz/rbil/interrup/video/1001.html).
 
+Programs which draw straight into the page do not show on COM1. FreeDOS
+`FDISK` is one. The board method `readTextScreen()` returns the 25 lines
+with CP437 as Unicode, and `--text-screen` adds them to the command-line
+report. It needs the compiled solver and the JavaScript models, and the text
+memory may have its address or data lines permuted. Otherwise it returns null.
+
 A checkpoint from the original FreeDOS 1.4 floppy at `22B4:023A`
 started at the first `VFONT.COM /D` character read. The wired board
 hid the cursor, selected the default font, and restored cursor

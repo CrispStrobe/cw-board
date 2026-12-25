@@ -139,12 +139,14 @@ test('raw floppy CLI adds the INT 15h services on request', context => {
         out 80h,al
         hlt
     `, 0x7c00));
-    const extended = runImage(context, probe, '--system-services');
+    const extended = runImage(context, probe, '--system-services', '--text-screen');
     assert.equal(extended.report.outcome, 'guest-halt');
+    assert.deepEqual(extended.report.textScreen, Array(25).fill(''));
     assert.equal(extended.report.postByte, 0x5a);
     const stock = runImage(context, probe);
     assert.equal(stock.status, 1);
     assert.equal(stock.report.fault.code, 'UNINITIALIZED_BOOT_VECTOR');
+    assert.equal('textScreen' in stock.report, false);
 });
 
 test('raw floppy CLI prints the kernel-style teletype marker and restores BX and flags', context => {

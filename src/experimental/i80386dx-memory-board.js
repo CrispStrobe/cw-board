@@ -30,7 +30,8 @@ import {
 } from './i80386dx-keyboard-rom.js';
 import {assembleWiredSerialInit, WIRED_SERIAL_INIT_ENTRY} from './i80386dx-serial-rom.js';
 import {
-    assembleWiredVideo, assembleWiredVideoData, WIRED_TEXT_BASE, WIRED_TEXT_PAGE_BYTES, WIRED_VIDEO_ENTRY
+    assembleWiredVideo, assembleWiredVideoData, CP437_GLYPHS, TEXT_COLUMNS, TEXT_ROWS, WIRED_TEXT_BASE,
+    WIRED_TEXT_PAGE_BYTES, WIRED_VIDEO_ENTRY
 } from './i80386dx-video-rom.js';
 import {I80386DXPGA, I80386DX_PGA132, I80386DX_PGA_IDLE_INPUTS, i80386DXPackagePin} from './i80386dx-pga.js';
 import {assembleWiredPICSetup, WIRED_PIC_SETUP_ENTRY} from './i80386dx-pic-rom.js';
@@ -2768,6 +2769,22 @@ export function createI80386DXMemoryBoard({
             diskette.eject(0);
             peripheralOutputsDirty = true;
             return true;
+        },
+        /**
+         * The 25 lines in the text memory, where programs may draw without the BIOS and COM1.
+         * Null on a board without that memory, or where its wiring is not known.
+         */
+        readTextScreen() {
+            const lanes = memoryMap?.text;
+            if (!lanes) return null;
+            const cellAt = index => {
+                const {id, order} = lanes[index & 3];
+                const {mem} = memories.get(id).state;
+                const offset = ((WIRED_TEXT_BASE & 0xffff) + index) >>> 2;
+                return order ? order.load[mem[order.offsets[offset]]] : mem[offset];
+            };
+            return Array.from({length: TEXT_ROWS}, (_, row) => Array.from({length: TEXT_COLUMNS}, (__, column) =>
+                CP437_GLYPHS[cellAt((row * TEXT_COLUMNS + column) * 2)]).join('').trimEnd());
         },
         exportFloppyImage() { return diskette?.exportImage() ?? null; },
         requestDMA({kind, address, width, value = 0}) {

@@ -295,3 +295,33 @@ test('compiled: INT 19h returns from track 79 with every BIOS option', () => {
     assert.equal(result.cpu.status, 'halted');
     assert.equal(result.postByte, 0x5a);
 });
+
+test('compiled: the text screen shows what a program draws without the BIOS', () => {
+    const {floppyImage, floppyGeometry} = createI80386DXFloppyBootImage();
+    floppyImage.set(assembleRaw(`
+        mov ax,0b800h
+        mov es,ax
+        mov ax,1f48h
+        mov es:[0],ax
+        mov ax,1f69h
+        mov es:[2],ax
+        mov ax,07b0h
+        mov es:[${(24 * 80 + 79) * 2}],ax
+        hlt
+    `, 0x7c00));
+    const options = {enabled: true, cpuPackage: 'pga132', atDMA: true, floppy: true, floppyBIOS: true,
+        pic: true, interrupts: true, floppyImage, floppyGeometry};
+    const swapped = wires => wires.map(link => link.to === 'text0' && /^(d[07]|a[01])$/.test(link.toTerminal) ?
+        {...link, toTerminal: {d0: 'd7', d7: 'd0', a0: 'a1', a1: 'a0'}[link.toTerminal]} : link);
+    for (const editWires of [undefined, swapped]) {
+        const board = createI80386DXMemoryBoard({...options, netBackend: 'compiled', com1: true, editWires});
+        board.stepPhase({reset: true});
+        assert.equal(board.runPhases(60000).cpu.status, 'halted');
+        const screen = board.readTextScreen();
+        assert.equal(screen.length, 25);
+        assert.equal(screen[0], 'Hi');
+        assert.equal(screen[24], `${' '.repeat(79)}░`);
+    }
+    assert.equal(createI80386DXMemoryBoard({...options, netBackend: 'compiled'}).readTextScreen(), null);
+    assert.equal(createI80386DXMemoryBoard({...options, netBackend: 'reference', com1: true}).readTextScreen(), null);
+});
