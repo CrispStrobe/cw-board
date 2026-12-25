@@ -110,7 +110,8 @@ function needsPath(bytes, count) {
     return (bytes[index] & 0xf4) === 0xe4 || (bytes[index] & 0xfc) === 0x6c || bytes[index] === 0xf1;
 }
 
-const FETCHED_ENTRIES = 16384;
+// DOS, the BIOS and a memory manager use the same low address bits. With 16 K entries they evicted each other.
+const FETCHED_ENTRIES = 65536;
 const unfetched = () => ({
     address: -1, default32: false, firstStamp: 0, lastStamp: 0, length: 0, locks: false, whole: false,
     plan: null, bytes: new Uint8Array(MAX_INSTRUCTION_BYTES)
