@@ -30,10 +30,15 @@ import {
 } from './i80386dx-keyboard-rom.js';
 import {assembleWiredSerialInit, WIRED_SERIAL_INIT_ENTRY} from './i80386dx-serial-rom.js';
 import {
-    assembleWiredVideo, assembleWiredVideoData, WIRED_TEXT_BASE, WIRED_TEXT_PAGE_BYTES, WIRED_VIDEO_ENTRY
+    assembleWiredVideo, assembleWiredVideoData, CP437_GLYPHS, TEXT_COLUMNS, TEXT_ROWS, WIRED_TEXT_BASE,
+    WIRED_TEXT_PAGE_BYTES, WIRED_VIDEO_ENTRY
 } from './i80386dx-video-rom.js';
 import {I80386DXPGA, I80386DX_PGA132, I80386DX_PGA_IDLE_INPUTS, i80386DXPackagePin} from './i80386dx-pga.js';
 import {assembleWiredPICSetup, WIRED_PIC_SETUP_ENTRY} from './i80386dx-pic-rom.js';
+import {
+    assembleWiredSystemServices, WIRED_RESTART_ENTRY, WIRED_SYSTEM_CLOCK_ENTRY, WIRED_SYSTEM_ENTRY,
+    WIRED_SYSTEM_KEYBOARD_ENTRY, WIRED_SYSTEM_VIDEO_ENTRY
+} from './i80386dx-system-rom.js';
 import {NPX_DATA_PORT, NPX_OPCODE_PORT, Wired386DXNPX} from './i80386dx-npx.js';
 import {NPX_PORT_BASE, NPX_PORT_IRQ, Wired386DXNPXPort} from './i80386dx-npx-port.js';
 import {RTC_BASE, Wired386DXRTC} from './i80386dx-rtc.js';
@@ -281,7 +286,7 @@ function biosDataWordInterrupt(address) {
     ];
 }
 
-export function createI80386DXFloppyBootROM({cascade = true, int13 = false, floppyGeometry, serialTeletype = false, sramBytes = 0x10000, pit = false, rtc = false, atPIC = false, npx = false, npxPort = npx && atPIC} = {}) {
+export function createI80386DXFloppyBootROM({cascade = true, int13 = false, floppyGeometry, serialTeletype = false, sramBytes = 0x10000, pit = false, rtc = false, atPIC = false, npx = false, npxPort = npx && atPIC, systemServices = false} = {}) {
     if (!I80386DX_SRAM_BYTES.includes(sramBytes)) throw new RangeError('SRAM must be 64, 128, 256 or 640 KiB');
     const rom = createI80386DXBootROM();
     const diskette = int13 ? wiredDisketteParameters(floppyGeometry) : null;
@@ -289,19 +294,23 @@ export function createI80386DXFloppyBootROM({cascade = true, int13 = false, flop
     // One floppy drive and optionally a coprocessor and one UART.
     const equipment = 0x0001 | (npx ? 0x0002 : 0) | (serialTeletype ? 0x0200 : 0);
     const clockEntry = rtc ? WIRED_RTC_ENTRY : WIRED_CLOCK_ENTRY;
+    // With the system services, these entries first turn away functions the ROM lacks.
+    const videoVector = systemServices ? WIRED_SYSTEM_VIDEO_ENTRY : WIRED_VIDEO_ENTRY;
+    const keyboardVector = systemServices ? WIRED_SYSTEM_KEYBOARD_ENTRY : WIRED_KEYBOARD_ENTRY;
+    const clockVector = systemServices ? WIRED_SYSTEM_CLOCK_ENTRY : clockEntry;
     const bootstrap = int13 || serialTeletype ? 0x800 : 0x100;
     if (bootstrap !== 0x100) {
-        const displacement = bootstrap - 0x103;
+        const displacement = (systemServices ? WIRED_RESTART_ENTRY : bootstrap) - 0x103;
         rom.set([0xe9, displacement & 0xff, displacement >>> 8], 0x100);
     }
     rom.set([
         ...(npx ? [0xdb, 0xe3] : []), // FNINIT ends the error which an 80387 shows after RESET
         ...(serialTeletype ? [
-            0x66, 0xb8, WIRED_VIDEO_ENTRY & 0xff, WIRED_VIDEO_ENTRY >>> 8, 0x00, 0xf0,
+            0x66, 0xb8, videoVector & 0xff, videoVector >>> 8, 0x00, 0xf0,
             0x66, 0xa3, 0x40, 0x00, // Vector 10h points to the serial text service
             0x66, 0xb8, WIRED_SERIAL_INIT_ENTRY & 0xff, WIRED_SERIAL_INIT_ENTRY >>> 8, 0x00, 0xf0,
             0x66, 0xa3, 0x50, 0x00, // Vector 14h points to the serial initialization service
-            0x66, 0xb8, WIRED_KEYBOARD_ENTRY & 0xff, WIRED_KEYBOARD_ENTRY >>> 8, 0x00, 0xf0,
+            0x66, 0xb8, keyboardVector & 0xff, keyboardVector >>> 8, 0x00, 0xf0,
             0x66, 0xa3, 0x58, 0x00, // Vector 16h points to the serial keyboard service
             0xb8, WIRED_KEYBOARD_BUFFER_START, 0x00,
             0xa3, 0x1a, 0x04, // BDA keyboard head
@@ -324,7 +333,11 @@ export function createI80386DXFloppyBootROM({cascade = true, int13 = false, flop
             0xa3, BIOS_CONVENTIONAL_MEMORY_KIB & 0xff, BIOS_CONVENTIONAL_MEMORY_KIB >>> 8,
             0x66, 0xb8, WIRED_INT13_ENTRY & 0xff, WIRED_INT13_ENTRY >>> 8, 0x00, 0xf0,
             0x66, 0xa3, 0x4c, 0x00,                          // Vector 13h points to the disk service
-            0x66, 0xb8, clockEntry & 0xff, clockEntry >>> 8, 0x00, 0xf0,
+            ...(systemServices ? [
+                0x66, 0xb8, WIRED_SYSTEM_ENTRY & 0xff, WIRED_SYSTEM_ENTRY >>> 8, 0x00, 0xf0,
+                0x66, 0xa3, 0x54, 0x00                     // INT 15h system services
+            ] : []),
+            0x66, 0xb8, clockVector & 0xff, clockVector >>> 8, 0x00, 0xf0,
             0x66, 0xa3, 0x68, 0x00,                          // INT 1Ah BIOS clock services
             0x66, 0xb8, WIRED_TIMER_HOOK_ENTRY & 0xff, WIRED_TIMER_HOOK_ENTRY >>> 8, 0x00, 0xf0,
             0x66, 0xa3, 0x70, 0x00,                          // INT 1Ch guest clock hook
@@ -360,6 +373,7 @@ export function createI80386DXFloppyBootROM({cascade = true, int13 = false, flop
             throw new RangeError('disk BIOS overlaps the floppy bootstrap');
         }
         rom.set(diskBIOS, WIRED_INT13_ENTRY);
+        if (systemServices) rom.set(assembleWiredSystemServices({clockEntry, clockFunctions: atPIC ? 8 : 6, pit, bootstrap}), WIRED_SYSTEM_ENTRY);
     } else {
         rom.set([0xb0, 0x20, 0xe6, 0x20, 0xcf], 0x200); // IRQ6 handler: PIC EOI and IRET
     }
@@ -563,6 +577,9 @@ class Wired386DXPortB {
 }
 
 const PIC_SPECIAL_NESTING = 0x10;
+// Buffered mode makes SP#/EN# an output, and ICW4 then names the role which that pin gave.
+const PIC_BUFFERED = 0x08;
+const PIC_BUFFERED_PRIMARY = 0x04;
 
 /** ICW1 also restores fixed priority with IR7 lowest, and clears special mask mode. */
 class Wired8259 extends I8259 {
@@ -592,7 +609,7 @@ class Wired8259 extends I8259 {
 }
 
 function picInitialized(controller) {
-    return controller.initPhase === 0 && (controller.icw4 & ~(2 | PIC_SPECIAL_NESTING)) === 1;
+    return controller.initPhase === 0 && (controller.icw4 & 0xe1) === 1;
 }
 
 /** `cascade` is ICW3 of a PIC on the two-PIC board: the primary's slave inputs or the secondary's address. */
@@ -613,10 +630,14 @@ function validatePICAccess(controller, register, write, value, {cascade = null, 
         // The datasheet reserves automatic EOI for the primary.
         if (secondary && (value & 2)) throw new CircuitFault('UNSUPPORTED_PIC_MODE', 'the secondary PIC has no automatic EOI');
         // Special full nesting is for a primary with a slave.
-        const optional = cascade === null || secondary ? 2 : 2 | PIC_SPECIAL_NESTING;
+        const optional = 2 | PIC_BUFFERED | PIC_BUFFERED_PRIMARY | (cascade === null || secondary ? 0 : PIC_SPECIAL_NESTING);
         if ((value & ~optional) !== 1) {
             throw new CircuitFault('UNSUPPORTED_PIC_MODE',
-                `ICW4 must select 8086 mode without buffering${optional === 2 ? ' or special full nesting' : ''}`);
+                `ICW4 must select 8086 mode${optional & PIC_SPECIAL_NESTING ? '' : ' without special full nesting'}`);
+        }
+        if (cascade !== null && (value & PIC_BUFFERED) && Boolean(value & PIC_BUFFERED_PRIMARY) === secondary) {
+            throw new CircuitFault('UNSUPPORTED_PIC_MODE',
+                `buffered ICW4 must name the ${secondary ? 'secondary' : 'primary'} PIC as it is wired`);
         }
         return;
     }
@@ -659,6 +680,7 @@ export function createI80386DXMemoryBoard({
     haltCycle = false,
     npx = false,
     npxPort = npx && atPIC,
+    systemServices = false,
     editWires = wires => wires,
     checkpoint,
     nativeBusModule,
@@ -695,6 +717,8 @@ export function createI80386DXMemoryBoard({
     if (floppyBIOS && (!floppy || floppyImage === undefined || !pic || !interrupts || !romLowAlias)) {
         throw new RangeError('floppyBIOS requires mounted media, the wired PIC and interrupts, and the low ROM alias');
     }
+    if (typeof systemServices !== 'boolean') throw new TypeError('systemServices');
+    if (systemServices && !floppyBIOS) throw new RangeError('systemServices requires floppyBIOS');
     if (floppyBIOS && rom !== undefined) throw new RangeError('floppyBIOS supplies the ROM');
     if (typeof rtc !== 'boolean') throw new TypeError('rtc');
     if (!rtc && rtcSeconds !== undefined) throw new RangeError('rtcSeconds requires the wired clock');
@@ -702,10 +726,10 @@ export function createI80386DXMemoryBoard({
     const diskette = floppy ? new Wired386DXFloppy(floppyImage, floppyGeometry, floppyWritable) : null;
     if (rom === undefined) {
         rom = floppyBIOS
-            ? createI80386DXFloppyBootROM({cascade: atDMA, int13: true, floppyGeometry: diskette.geometry, serialTeletype, sramBytes, pit, rtc, atPIC, npx, npxPort})
+            ? createI80386DXFloppyBootROM({cascade: atDMA, int13: true, floppyGeometry: diskette.geometry, serialTeletype, sramBytes, pit, rtc, atPIC, npx, npxPort, systemServices})
             : createI80386DXBootROM();
     }
-    const cpuOptions = {enabled, interrupts, nmi, hold, serialTeletype, floppyBIOS, atPIC, pipelining, haltCycle, npx, npxPort, nativeBusModule};
+    const cpuOptions = {enabled, interrupts, nmi, hold, serialTeletype, floppyBIOS, atPIC, pipelining, haltCycle, npx, npxPort, systemServices, nativeBusModule};
     const cpu = pga ? new I80386DXPGA(cpuOptions) : new I80386DXBootCPU(cpuOptions);
     if (!(rom instanceof Uint8Array) || rom.length !== ROM_SIZE) throw new RangeError('ROM must be a 64 KiB Uint8Array');
     if (typeof com1 !== 'boolean') throw new TypeError('com1');
@@ -2745,6 +2769,22 @@ export function createI80386DXMemoryBoard({
             diskette.eject(0);
             peripheralOutputsDirty = true;
             return true;
+        },
+        /**
+         * The 25 lines in the text memory, where programs may draw without the BIOS and COM1.
+         * Null on a board without that memory, or where its wiring is not known.
+         */
+        readTextScreen() {
+            const lanes = memoryMap?.text;
+            if (!lanes) return null;
+            const cellAt = index => {
+                const {id, order} = lanes[index & 3];
+                const {mem} = memories.get(id).state;
+                const offset = ((WIRED_TEXT_BASE & 0xffff) + index) >>> 2;
+                return order ? order.load[mem[order.offsets[offset]]] : mem[offset];
+            };
+            return Array.from({length: TEXT_ROWS}, (_, row) => Array.from({length: TEXT_COLUMNS}, (__, column) =>
+                CP437_GLYPHS[cellAt((row * TEXT_COLUMNS + column) * 2)]).join('').trimEnd());
         },
         exportFloppyImage() { return diskette?.exportImage() ?? null; },
         requestDMA({kind, address, width, value = 0}) {

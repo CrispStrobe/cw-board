@@ -966,7 +966,7 @@ test('a rejected controller write faults on the same phase', () => {
         ['FDC_FIFO_DIRECTION', leave + out(0x3f5, 3, 0xdf, 3) + out(0x3f5, 0x46, 0, 0, 0, 1, 2, 1, 0x1b, 0xff, 0)],
         ['FDC_FIFO_DIRECTION', leave + out(0x3f5, 4, 0, 3)],
         ['FDC_FIFO_DIRECTION', leave + seen(0x3f5)],
-        ['UNSUPPORTED_DMA_MODE', out(0x0b, 0x66)],
+        ['UNSUPPORTED_DMA_MODE', out(0x0b, 0xc6)],
         ['UNSUPPORTED_DMA_MODE', out(0x08, 1)],
         ['UNSUPPORTED_DMA_CHANNEL', out(0x09, 5)],
         ['UNSUPPORTED_DMA_PAGE', out(0x81, 1)],

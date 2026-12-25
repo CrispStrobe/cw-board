@@ -242,7 +242,9 @@ and a data port at `0x21`. With `pit: true`, the board wires OUT0 to
 IR0 by default. The other IRQ inputs are grounded. The PIC latches a
 rising edge, retains masked requests, exposes INT through a probe, and
 supports explicit and automatic EOI, rotating priority and special mask mode.
-A second cascaded PIC, level triggering and buffered operation are refused.
+Buffered mode (ICW4 bit 3) is accepted and changes nothing, as the board has no
+buffer on SP#/EN#. Level triggering is refused, and so is a cascade without the
+[second PIC](#second-pic).
 The polling lesson keeps INTR idle and services the request by issuing OCW3
 and reading the poll word.
 
@@ -361,7 +363,7 @@ adds CPU-programmed channel registers and a peripheral request line.
 
 Pass `isa8237: true` to connect the primary 8237 control registers and
 the channel 2 page register to the I/O bus. The board supports channel 2
-incrementing byte transfers. The default SRAM occupies page zero. The test
+byte transfers, and mode bit 5 makes the address count down. The default SRAM occupies page zero. The test
 peripheral requests service through a wired DREQ2 net. Each byte runs
 through HOLD/HLDA and the existing SRAM READY# path. The peripheral
 receives DACK2# and drives the selected data lane for a write, or samples
@@ -448,7 +450,7 @@ node scripts/run-i80386dx-memory-board.mjs --experimental --pga --compiled --at-
 Select 5, 6 or 7 to boot the corresponding ROM. Each moves two words to
 byte addresses 0502h and 0504h, reads them back as EAX `0x89ABCDEF`,
 and reports POST `0xEF`. The unqualified `--at-dma16` flag selects
-channel 5. The fixture covers incrementing transfers within installed SRAM.
+channel 5. The fixture covers transfers within installed SRAM.
 
 ## Expanded SRAM and DMA page wrapping
 
@@ -1524,6 +1526,31 @@ function that the ROM lacks, even when the guest has hooked the vector.
 The ROM handlers do not check for unknown functions, so a hook that
 passed such a call on would run a different one.
 
+The board option `systemServices` adds an INT 15h handler to the floppy
+BIOS. AH=88h reports 0 KiB above 1 MiB. On a board with `pit`, AH=86h waits
+CX:DX microseconds by polling counter 0, with interrupts on. It works in
+modes 2 and 3 with any divisor, but needs the two-byte access which the BIOS
+sets. The wait can run a little long, and one of more than about an hour
+returns with carry set. Every other function returns with carry set and
+AH=86h, the answer for a function the BIOS lacks; so does the wait on a
+board without `pit`. The other services then also answer functions
+they lack: INT 10h from AH=10h, which programs use to look for a newer
+adapter, and INT 16h return with the registers unchanged, INT 14h returns
+AX=8000h, and INT 1Ah sets carry. A lower INT 10h function or an argument
+that the text screen cannot show still faults. The option is off by default,
+so the stock ROM keeps its bytes and faults on all of these. The command
+line has it as `--system-services`. The native timer lacks the read-back
+command, so the wait faults there.
+
+With `systemServices`, INT 19h and a jump to the reset address also restart
+a running system, as `FDAPM WARMBOOT` does. The ROM resets the floppy
+controller and takes drive A back to track 0 before the usual bootstrap,
+which on its own expects a machine that has just been powered on. FreeDOS
+restarts to its prompt this way. `FDAPM COLDBOOT` writes to the keyboard
+controller at port 64h, which the board lacks, and faults. INT 17h reports a
+time-out, an I/O error and no paper, because there is no printer. DOS then
+shows its usual error for `PRN`.
+
 Setup also uses indexed 16-bit displacements and absolute addresses
 that precede an immediate value. The adapter computes these addresses
 before requesting a memory transfer and honors segment overrides.
@@ -1781,7 +1808,8 @@ fault. ICW1 must select cascaded mode, and ICW3 must be 04h for the first PIC
 and 02h for the second. Automatic EOI faults on the second. The first also
 takes the special fully nested mode (ICW4 bit 4), in which IRQ8 can interrupt
 the handler of IRQ12. A handler must then end the interrupt on the first PIC
-only once the second has nothing left in service.
+only once the second has nothing left in service. In buffered mode, ICW4 bit 2
+must be set for the first PIC and clear for the second.
 
 With `rtc`, the clock drives IRQ8, and its periodic, alarm and update
 interrupts work. The other inputs of the second PIC are grounded; `editWires`
@@ -2960,6 +2988,12 @@ font for bank zero and reports a 16-scanline font in the BIOS data
 area. The terminal supplies the glyphs for this text mode.
 [BIOS character read](https://fd.lod.bz/rbil/interrup/video/1008.html).
 [BIOS cursor shape](https://fd.lod.bz/rbil/interrup/video/1001.html).
+
+Programs which draw straight into the page do not show on COM1. FreeDOS
+`FDISK` is one. The board method `readTextScreen()` returns the 25 lines
+with CP437 as Unicode, and `--text-screen` adds them to the command-line
+report. It needs the compiled solver and the JavaScript models, and the text
+memory may have its address or data lines permuted. Otherwise it returns null.
 
 A checkpoint from the original FreeDOS 1.4 floppy at `22B4:023A`
 started at the first `VFONT.COM /D` character read. The wired board

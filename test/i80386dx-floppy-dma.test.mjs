@@ -39,6 +39,21 @@ test('compiled settled outputs match reference phases during floppy DMA and time
     assert.fail('floppy ROM did not finish the short DMA transfer');
 });
 
+test('compiled: a decrementing channel stores a diskette sector backwards', () => {
+    const rom = createI80386DXFloppyROM();
+    const setup = [0xb0, 0x00, 0xe6, 0x04, 0xb0, 0x06, 0xe6, 0x04, 0xb0, 0xff, 0xe6, 0x05, 0xb0, 0x01, 0xe6, 0x05, 0xb0, 0x46];
+    const at = rom.findIndex((_, start) => setup.every((byte, index) => rom[start + index] === byte));
+    rom[at + 1] = 0xff; // The last byte of the buffer at 0600h
+    rom[at + 5] = 0x07;
+    rom[at + 17] = 0x66;
+    const board = boot('compiled', {rom});
+    const snapshot = board.runPhases(10000);
+    assert.equal(snapshot.cpu.status, 'halted');
+    assert.equal(snapshot.isa8237.transferred, 512);
+    assert.equal(snapshot.isa8237.channel2.curAddr, 0x5ff);
+    assert.deepEqual(read(board, 0x600, 512), createI80386DXFloppyDemoImage().floppyImage.reverse());
+});
+
 for (const backend of ['reference', 'compiled']) {
     test(`${backend}: ROM reads all 512 diskette bytes through the cascade and polls wired IRQ6`, () => {
         const board = boot(backend, {pic: true});

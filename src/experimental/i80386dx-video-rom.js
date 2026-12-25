@@ -40,7 +40,7 @@ export function assembleWiredVideoData() {
 
 // Each ROM entry holds the UTF-8 bytes for one CP437 display cell.
 // The first two rows use the PC text-mode glyphs for C0 positions.
-const CP437_GLYPHS = [
+export const CP437_GLYPHS = [
     ...' ☺☻♥♦♣♠•◘○◙♂♀♪♫☼',
     ...'►◄↕‼¶§▬↨↑↓→←∟↔▲▼',
     ...Array.from({length: 95}, (_, index) => String.fromCharCode(0x20 + index)),
