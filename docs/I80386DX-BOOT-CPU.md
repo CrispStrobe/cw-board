@@ -1581,6 +1581,15 @@ selects port 92h. By default it opens the gate through a keyboard controller,
 and its command D1h faults here. The command line has the option as
 `--extended-memory`.
 
+`extendedMemory: 0x400000` fits 4 MiB instead, as four 1 MiB chips in the same
+places with A21 on their extra address pin. `true` and `0x200000` both mean 2 MiB.
+The chip is modelled on the AS6C8008, which a distributor lists for 2.7 to 5.5 V,
+without its second chip enable. The command line takes the size in KiB, as in
+`--extended-memory=4096`. A larger size would need another decoder, since this
+one has 32 outputs, all in use. `MEM` reports 4,096K of XMS. A Lua 5 script which
+fills 25,000 tables stops for lack of memory with 2 MiB. With 4 MiB, under
+HDPMI32, it prints the same results as on the host.
+
 `openBus` lets software probe for hardware which is not there. A resistor pack
 on the 32 data lines, with its common pin at VCC, holds them high while nothing
 drives them, so an absent port or empty memory reads as ones. A write which no
@@ -1598,7 +1607,7 @@ same 86,356,678 phases (two runs each on a shared host, all within 0.1 s).
 
 Programs with 32-bit DOS extenders run on this board: CWSDPMI, HDPMI32 and
 PMODE/W. An LZOP archive made here passes LZOP's own test and MD5SUM matches the
-host, both with JEMM386 and without. LPQ1 stops for lack of memory.
+host, both with JEMM386 and without. LPQ1 stops for lack of memory, even with 4 MiB.
 
 `keyboardIRQ` moves the console's input from polling to IRQ4. Each byte from
 COM1 goes into the BIOS keyboard queue as it arrives, so typing ahead during
@@ -1946,8 +1955,14 @@ These differ from a PC AT:
   Software has to repeat it.
 - With CR0.ET clear, the 80287's 16-bit protocol, ESC raises an error on the host.
 
-Instructions for the 387 run on the nets, not in memory batches. The option needs
-the JavaScript bus. Without it the board, its ROM and its checkpoints are
+On the stock wires direct batches carry the 387's cycles too, and they skip the
+phases in which the CPU only waits for BUSY#. Phases, checkpoints and the levels
+on every net match single steps. An error, pending or about to appear, still
+goes through the nets. A Lua 5 script with 5,000 tables under HDPMI32 takes
+201,083,949 phases either way: 26.7 to 27.1 s of CPU time before and 17.5 to
+18.2 s with this, in three interleaved pairs on one shared host.
+
+The option needs the JavaScript bus. Without it the board, its ROM and its checkpoints are
 unchanged. FreeDOS boots with it:
 
 ```sh

@@ -23,7 +23,7 @@ I80386DXPGA.prototype.runMemoryCycles = function(limit, interruptLevel, store) {
         for (const name of ['read', 'write']) {
             const access = store[name];
             store[name] = function(address, ...rest) {
-                if (address >= 0x100000 && address < 0x300000) extended++;
+                if (address >= 0x100000 && address < 0x500000) extended++;
                 return access.call(this, address, ...rest);
             };
         }
@@ -120,7 +120,8 @@ const BLOCK = (from, to, words) => `
     jne failed
 `;
 
-const SERVICES = `
+// Moves to the ends of the memory and across its middle, where the highest address line changes.
+const services = bytes => `
     jmp begin
     table db 48 dup(0)
 begin:
@@ -131,22 +132,22 @@ begin:
     stc
     int 15h
     jc failed
-    cmp ax,2048
+    cmp ax,${bytes >>> 10}
     jne failed
     mov ax,0e801h
     mov bx,sp
     stc
     int 15h
     jc failed
-    cmp ax,2048
+    cmp ax,${bytes >>> 10}
     jne failed
     cmp cx,ax
     jne failed
     or bx,dx
     jnz failed
     ${BLOCK(0x7c41, 0x100001, 23)}
-    ${BLOCK(0x100001, 0x2fffd2, 23)}
-    ${BLOCK(0x2fffd2, 0x702, 23)}
+    ${BLOCK(0x100001, 0xfffd2 + bytes, 23)}
+    ${BLOCK(0xfffd2 + bytes, 0x702, 23)}
     mov si,7c41h
     mov di,702h
     mov cx,23
@@ -158,7 +159,7 @@ begin:
     mov ax,2401h
     int 15h
     jc failed
-    ${BLOCK(0x702, 0x1ffffd, 8)}
+    ${BLOCK(0x702, 0xffffd + bytes / 2, 8)}
     mov ax,2402h
     int 15h
     cmp ax,1
@@ -186,6 +187,9 @@ begin:
     ${report}
 `;
 
+const LARGE = 0x400000;
+const SERVICES = services(0x200000), LARGE_SERVICES = services(LARGE);
+
 const reversed = (chip, prefix, count) => wires => wires.map(link => {
     const [, pin] = link.to === chip ? new RegExp(`^${prefix}(\\d+)$`).exec(link.toTerminal) ?? [] : [];
     return pin === undefined || Number(pin) >= count ? link : {...link, toTerminal: `${prefix}${count - 1 - Number(pin)}`};
@@ -200,8 +204,11 @@ function finish(board) {
     return state;
 }
 
-for (const [name, source] of [['the A20 gate', GATE], ['INT 15h', SERVICES]]) {
-    for (const [hardware, options] of [['plain', {}], ['full', FULL], ['pipelined', {pipelining: true}]]) {
+for (const [name, source, size] of [
+    ['the A20 gate', GATE, {}], ['INT 15h', SERVICES, {}], ['INT 15h with 4 MiB', LARGE_SERVICES, {extendedMemory: LARGE}]
+]) {
+    const full = {...FULL, ...size};
+    for (const [hardware, options] of [['plain', size], ['full', full], ['pipelined', {pipelining: true, ...size}]]) {
         test(`${name}: both solvers agree on a ${hardware} board`, () => {
             const [reference, compiled] = ['reference', 'compiled'].map(netBackend => {
                 const board = start(source, {...options, netBackend});
@@ -214,8 +221,8 @@ for (const [name, source] of [['the A20 gate', GATE], ['INT 15h', SERVICES]]) {
     }
 
     test(`${name}: direct batches and checkpoints keep every phase`, () => {
-        const permuted = wires => reversed('xram1', 'a', 19)(reversed('xram2', 'd', 8)(wires));
-        for (const options of [FULL, {...FULL, editWires: permuted}]) {
+        const permuted = wires => reversed('xram1', 'a', size.extendedMemory ? 20 : 19)(reversed('xram2', 'd', 8)(wires));
+        for (const options of [full, {...full, editWires: permuted}]) {
             extended = 0;
             const stepped = start(source, options), batched = start(source, options);
             const saved = [];
@@ -239,13 +246,35 @@ for (const [name, source] of [['the A20 gate', GATE], ['INT 15h', SERVICES]]) {
     });
 }
 
-test('the block move fills the chips which its addresses select', () => {
-    const board = start(SERVICES);
-    finish(board);
-    const boot = assembleRaw(SERVICES, 0x7c00, {longJumps: true});
-    const at = address => board.inspectMemory(`xram${address & 3}`).bytes[(address & 0x1fffff) >>> 2];
-    const copy = base => Array.from({length: 16}, (_, i) => at(base + i));
-    for (const base of [0x100001, 0x2fffd2, 0x1ffffd]) assert.deepEqual(copy(base), [...boot.subarray(0x41, 0x51)]);
+for (const bytes of [0x200000, LARGE]) {
+    test(`the block move fills the chips which its addresses select, with ${bytes >>> 20} MiB`, () => {
+        const source = services(bytes), board = start(source, {extendedMemory: bytes});
+        finish(board);
+        const boot = assembleRaw(source, 0x7c00, {longJumps: true});
+        const at = address => board.inspectMemory(`xram${address & 3}`).bytes[(address & (bytes - 1)) >>> 2];
+        const copy = base => Array.from({length: 16}, (_, i) => at(base + i));
+        for (const base of [0x100001, 0xfffd2 + bytes, 0xffffd + bytes / 2]) {
+            assert.deepEqual(copy(base), [...boot.subarray(0x41, 0x51)]);
+        }
+        let used = 0;
+        for (let lane = 0; lane < 4; lane++) for (const byte of board.inspectMemory(`xram${lane}`).bytes) used += Number(byte !== 0);
+        const moved = [[0x41, 46], [0x41, 46], [0x41, 16]].reduce((sum, [from, length]) =>
+            sum + boot.subarray(from, from + length).filter(Boolean).length, 0);
+        assert.equal(used, moved);
+    });
+}
+
+test('the size is part of a checkpoint, and 0x200000 is the default one', () => {
+    const save = extendedMemory => {
+        const board = start(GATE, {extendedMemory});
+        while (!board.canCheckpoint()) board.stepPhase();
+        return board.saveCheckpoint();
+    };
+    const [small, large] = [true, LARGE].map(save);
+    assert.deepEqual(save(0x200000), small);
+    assert.equal(finish(start(GATE, {extendedMemory: 0x200000, checkpoint: small})).postByte, PASS);
+    assert.throws(() => start(GATE, {extendedMemory: true, checkpoint: large}));
+    assert.throws(() => start(GATE, {extendedMemory: LARGE, checkpoint: small}));
 });
 
 // The first pass leaves the gate open, and one word above 1 MiB.
@@ -298,6 +327,17 @@ test('a drawn circuit has the gate, the chips and the reset port', () => {
     assert.deepEqual(finish(board), finish(start(SERVICES, {resetPort: true})));
 });
 
+test('a drawn circuit takes the size from its chips', () => {
+    const hardware = {...HARDWARE, extendedMemory: LARGE};
+    const {document} = draw386Board(hardware, {chipsPerBoard: 3});
+    const {board, options} = createI80386DXCircuitBoard(document, software(LARGE_SERVICES));
+    assert.equal(options.extendedMemory, LARGE);
+    board.stepPhase({reset: true});
+    assert.deepEqual(finish(board), finish(start(LARGE_SERVICES, {extendedMemory: LARGE})));
+    document.parts.find(({kind}) => kind === 'as6c8008').kind = 'as6c4008';
+    assert.throws(() => createI80386DXCircuitBoard(document, software(LARGE_SERVICES)), {code: 'DRAWN_PART'});
+});
+
 test('CMOS reports the memory with a valid checksum', () => {
     const state = finish(start(`
         jmp begin
@@ -342,7 +382,7 @@ test('the board refuses other port values, sizes and buses', () => {
     assert.throws(() => fast.runPhases(120000), {code: 'UNSUPPORTED_A20_PORT_VALUE'});
     const stock = start('in al,92h\nhlt', {extendedMemory: false});
     assert.throws(() => stock.runPhases(120000), {code: 'FLOATING'});
-    assert.throws(() => start(GATE, {extendedMemory: 1}), TypeError);
+    for (const extendedMemory of [1, 0x100000, 0x800000, '4096']) assert.throws(() => start(GATE, {extendedMemory}), TypeError);
     assert.throws(() => start(GATE, {sramBytes: 0x40000}), RangeError);
     assert.throws(() => start(GATE, {nativeBusModule: {}}), RangeError);
 });

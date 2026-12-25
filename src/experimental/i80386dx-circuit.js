@@ -4,6 +4,7 @@
  * no stock connection is added. See docs/I80386DX-CIRCUIT.md.
  */
 import {CircuitFault, bitPins} from './digital-circuit.js';
+import {extendedOptionOf, I80386DX_EXTENDED_CHIPS} from './i80386dx-a20.js';
 import {createI80386DXMemoryBoard, I80386DX_SRAM_BYTES} from './i80386dx-memory-board.js';
 import {i80386DXPackagePin} from './i80386dx-pga.js';
 
@@ -11,8 +12,8 @@ const CPU_KIND = 'i80386dx_pga';
 const FIXTURE_KIND = 'i80386dx_fixture';
 const RAM_KIND = '62256';
 const ROM_KIND = '28c256';
-const EXTENDED_KIND = 'as6c4008';
-const CHIP_ROLES = new Map([[RAM_KIND, /^(ram\d+|text[0-3])$/], [ROM_KIND, /^rom[0-3]$/], [EXTENDED_KIND, /^xram[0-3]$/]]);
+const CHIP_ROLES = new Map([[RAM_KIND, /^(ram\d+|text[0-3])$/], [ROM_KIND, /^rom[0-3]$/],
+    ...[...I80386DX_EXTENDED_CHIPS.values()].map(kind => [kind, /^xram[0-3]$/])]);
 const BREADBOARD_KIND = 'breadboard';
 const SUPPLY_KINDS = new Set(['vcc', 'gnd']);
 const COLUMNS = {full: 63, half: 30, mini: 17};
@@ -182,11 +183,14 @@ function boardOptions({parts, netOf}, roles) {
         sramBytes = ramChips === 4 && !wide ? 0x10000 : ramChips * 0x8000;
     }
     if (!I80386DX_SRAM_BYTES.includes(sramBytes)) refuse('DRAWN_PART', `${ramChips} SRAM chips do not fill a memory size`);
+    const extendedKinds = new Set([...roles.keys()].filter(role => role.startsWith('xram')).map(role => find(role).kind));
+    if (extendedKinds.size > 1) refuse('DRAWN_PART', 'the SRAM above 1 MiB mixes two kinds of chip');
+    const [extendedBytes] = [...I80386DX_EXTENDED_CHIPS].find(([, kind]) => extendedKinds.has(kind)) ?? [0x200000];
     const interrupts = has('pic') && netOf(roles.get('pic'), 'inta_n').length > 0;
     return {
         sramBytes, com1: has('com1'), pit: has('pit'), speaker: has('speaker'), haltCycle: has('halt_probe'), rtc: has('rtc'), pic: has('pic'), interrupts, atPIC: has('pic_secondary'), npx: has('npx'), npxPort: has('npx_port'), nmi: has('nmi_switch'),
         atDMA: has('dma_secondary'), floppy: has('fdc'), isa8237: has('isa_dma'), dma: has('dma'),
-        hold: has('dma') || has('hold_switch'), pipelining: has('latch'), resetPort: has('reset_port'), extendedMemory: has('a20_port'), openBus: has('data_pullups')
+        hold: has('dma') || has('hold_switch'), pipelining: has('latch'), resetPort: has('reset_port'), extendedMemory: has('a20_port') && extendedOptionOf(extendedBytes), openBus: has('data_pullups')
     };
 }
 

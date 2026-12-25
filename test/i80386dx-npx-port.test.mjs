@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {assembleRaw} from '../src/i8086-asm.js';
 import {createI80386DXCircuitBoard} from '../src/experimental/i80386dx-circuit.js';
 import {createI80386DXMemoryBoard} from '../src/experimental/i80386dx-memory-board.js';
+import {Wired386DXNPX} from '../src/experimental/i80386dx-npx.js';
+import {I80386DXPGA} from '../src/experimental/i80386dx-pga.js';
 import {draw386Board} from './helpers/draw-i80386dx.mjs';
 
 const OPTIONS = {
@@ -191,6 +193,72 @@ test('the batch length changes nothing', () => {
         .map(([backend, budget]) => run(boot(backend, TWO_ERRORS), budget));
     for (const state of states) assert.deepEqual(state, states[0]);
 });
+
+// Memory operands, a wait on every result and one instruction which runs on beside the 387.
+const NUMBERS = `
+    ${setup(2)}
+    mov word ptr [600h],3
+    mov cx,12
+again:
+    ${at(0xdf, 0, 0x600)}
+    ${code(0xd8, 0xc8, 0xd9, 0xfa)}
+    ${at(0xdb, 7, 0x620)}
+    ${at(0xdb, 5, 0x620)}
+    ${at(0xdf, 6, 0x630)}
+    inc word ptr [600h]
+    ${at(0xdd, 6, 0x640)}
+    ${at(0xdd, 4, 0x640)}
+    dec cx
+    jz done
+    jmp again
+done:
+    ${WAIT}
+    cmp word ptr [630h],14h
+    jne failed
+    ${ending}${HANDLER}`;
+
+for (const [name, program, options, share] of [
+    ['operands', NUMBERS, {}, 0.95],
+    ['operands under a timer interrupt', NUMBERS, {pit: true, com1: true}, 0.95],
+    ['errors through IRQ13', TWO_ERRORS, {}, 0],
+    ['errors on ERROR#', `${setup(16).replace(vector(16, 'failed'), '')}${DIVIDE}${DIVIDE}${check}${HANDLER}`, {npxPort: false}, 0]
+]) {
+    test(`batches carry the 387 like single phases: ${name}`, t => {
+        let batching = false, inside = 0, total = 0;
+        const {runMemoryCycles} = I80386DXPGA.prototype;
+        t.mock.method(I80386DXPGA.prototype, 'runMemoryCycles', function(...args) {
+            batching = true;
+            try { return runMemoryCycles.apply(this, args); } finally { batching = false; }
+        });
+        const {write} = Wired386DXNPX.prototype;
+        t.mock.method(Wired386DXNPX.prototype, 'write', function(...args) {
+            total++;
+            inside += Number(batching);
+            return write.apply(this, args);
+        });
+        const budgets = [250, 4, 97, 5, 31, 1000, 13, 8, 3, 64, 33];
+        const batched = boot('compiled', program, options), stepped = boot('compiled', program, options);
+        const inProgram = ({cpu}) => cpu.cs === 0 && cpu.eip >= 0x7c00 && cpu.eip < 0x7e00;
+        let state = batched.snapshot(), counted = 0;
+        while (!inProgram(state)) state = batched.runPhases(64);
+        while (stepped.snapshot().phases < state.phases) stepped.stepPhase();
+        total = 0;
+        for (let turn = 0; !ended(state) || state.cpu.status !== 'halted'; turn++) {
+            const before = total;
+            state = batched.runPhases(budgets[turn % budgets.length]);
+            counted += total - before;
+            while (stepped.snapshot().phases < state.phases) stepped.stepPhase();
+            assert.deepEqual(state, stepped.snapshot());
+            assert.equal(batched.canCheckpoint(), stepped.canCheckpoint());
+            // This includes the drivers of every net.
+            if (batched.canCheckpoint()) assert.deepEqual(batched.saveCheckpoint(), stepped.saveCheckpoint());
+            assert.ok(state.phases < 400000);
+        }
+        assert.equal(state.postByte, 0xa5);
+        assert.ok(counted > 8 && inside >= share * counted, `${inside} of ${counted}`);
+        t.diagnostic(`${inside} of ${counted}`);
+    });
+}
 
 test('checkpoints carry the held BUSY# and the request', () => {
     const expected = run(boot('compiled', TWO_ERRORS));

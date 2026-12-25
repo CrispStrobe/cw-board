@@ -1,11 +1,24 @@
 import {CircuitFault} from './digital-circuit.js';
 
 export const I80386DX_EXTENDED_BASE = 0x100000;
-export const I80386DX_EXTENDED_BYTES = 0x200000;
+// Sizes of the memory from there up, and the SRAM of which one bank of four holds each.
+export const I80386DX_EXTENDED_CHIPS = new Map([[0x200000, 'as6c4008'], [0x400000, 'as6c8008']]);
+const DEFAULT_BYTES = 0x200000;
 export const A20_PORT_BASE = 0x90;
 // Port 92h, the only one of the four which this part answers.
 export const A20_PORT_REGISTER = 2;
 const OPEN = 0x02;
+
+/** The bytes which the `extendedMemory` option asks for. `true` is 2 MiB. */
+export function extendedBytesOf(option) {
+    if (option === false) return 0;
+    if (option === true) return DEFAULT_BYTES;
+    if (!I80386DX_EXTENDED_CHIPS.has(option)) throw new TypeError('extendedMemory must be a boolean, 0x200000 or 0x400000');
+    return option;
+}
+
+/** The option for a size, with 2 MiB as `true`. */
+export const extendedOptionOf = bytes => bytes === DEFAULT_BYTES ? true : bytes || false;
 
 /**
  * Bit 1 of port 92h, which opens the A20 gate. The gate also opens whenever

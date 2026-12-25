@@ -175,7 +175,6 @@ export class I80386DXGeneralPath {
     #lastAddress = 0;
     #lastWidth = 0;
     #store = null;
-    #limit = 0;
     #transfer = {kind: null, address: 0, width: 0, value: 0, locked: false};
     // Pages by address-space generation, so that a replay before a CR3 load
     // still finds the pages of the old address space.
@@ -246,10 +245,7 @@ export class I80386DXGeneralPath {
     }
 
     /** Perform cycles directly against this store while it can take them. */
-    runOn(store, limit) {
-        this.#store = store;
-        this.#limit = limit;
-    }
+    runOn(store) { this.#store = store; }
 
     /** Continue with the store; true once the operation has retired. */
     advance() {
@@ -269,15 +265,26 @@ export class I80386DXGeneralPath {
         this.#log.length = this.#issued = 0;
     }
 
+    /** Whether these levels end the wait of the operation. */
+    #released(levels) {
+        return (levels & (this.#log[this.#issued].kind === NPX_READY ? NPX_BUSY_N : NPX_BUSY_N | NPX_PEREQ)) !== 0;
+    }
+
+    /** Whether the operation goes on waiting at these levels. */
+    waitsAt(levels) { return this.sampling && !this.#released(levels); }
+
+    #takeSample(levels) {
+        const entry = this.#log[this.#issued++];
+        entry.value = levels;
+        entry.done = 1;
+    }
+
     /** Sample the status pins at the start of a bus state; true once the operation has retired. */
     sample(read) {
         const levels = read('busy_n') * NPX_BUSY_N | read('error_n') * NPX_ERROR_N | read('pereq') * NPX_PEREQ;
         while (this.#busy && this.sampling) {
-            const entry = this.#log[this.#issued];
-            if (!(levels & (entry.kind === NPX_READY ? NPX_BUSY_N : NPX_BUSY_N | NPX_PEREQ))) return false;
-            entry.value = levels;
-            entry.done = 1;
-            this.#issued++;
+            if (!this.#released(levels)) return false;
+            this.#takeSample(levels);
             if (this.#issued === this.#log.length && this.#run()) return true;
         }
         return false;
@@ -353,8 +360,13 @@ export class I80386DXGeneralPath {
     #drain() {
         const store = this.#store, log = this.#log;
         while (this.#issued < log.length) {
-            if (store === null || store.completed >= this.#limit || store.paused) return false;
-            if (this.sampling) return false;
+            if (store === null || store.completed >= store.limit || store.paused) return false;
+            if (this.sampling) {
+                const levels = store.sampleCoprocessor();
+                if (levels < 0 || !this.#released(levels)) return false;
+                this.#takeSample(levels);
+                continue;
+            }
             const {kind, address, width, value, locked} = this.request;
             if (locked) return false;
             let result = value;
