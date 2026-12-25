@@ -170,6 +170,36 @@ test('compiled: INT 15h AH=86h refuses a wait which overflows the timer count', 
     assert.equal(result.postByte, 0x5a);
 });
 
+// A guest hook answers AH=53h and passes other calls to the ROM, as resident programs do.
+for (const backend of ['reference', 'compiled']) {
+    test(`${backend}: a guest hook on INT 15h passes calls on to the ROM`, () => {
+        const result = run(backend, `
+            xor ax,ax
+            mov ds,ax
+            mov ax,[54h]
+            mov [600h],ax
+            mov ax,[56h]
+            mov [602h],ax
+            mov ax,offset hook
+            mov [54h],ax
+            mov [56h],cs
+            mov ax,5300h
+            int 15h
+            cmp ax,1234h
+            jne failed
+            ${calls}
+        hook:
+            cmp ah,53h
+            je own
+            db 02eh, 0ffh, 02eh, 00h, 06h
+        own:
+            mov ax,1234h
+            iret`);
+        assert.equal(result.cpu.status, 'halted');
+        assert.equal(result.postByte, 0x5a);
+    });
+}
+
 test('compiled: text functions with arguments the screen cannot show still fault', () => {
     for (const setup of ['mov ax,0b00h', 'mov ax,1104h\nmov bl,1', 'mov ax,1300h\nmov bh,1']) {
         assert.throws(() => run('compiled', `${setup}\nint 10h\nhlt`, {com1: true}), {code: 'UNSUPPORTED_BOOT_OPCODE'});
