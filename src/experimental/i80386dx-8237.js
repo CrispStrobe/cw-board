@@ -13,7 +13,7 @@ const wiredMode = (value, firstChannel, lastChannel, allowVerify = false) => {
     const direction = value & 0x0c;
     return channel >= firstChannel && channel <= lastChannel &&
         (direction === 4 || direction === 8 || (allowVerify && direction === 0)) &&
-        (value & 0x20) === 0 && value >>> 6 !== 3;
+        value >>> 6 !== 3;
 };
 
 /** A wired DMA channel and its staged peripheral stream. */
@@ -59,7 +59,7 @@ export class Wired386DX8237 {
             throw new CircuitFault('UNSUPPORTED_DMA_CHANNEL', 'a software request needs a connected device');
         }
         if ((register === 11 && !this.#acceptsMode(value)) || (register === 8 && value !== 0 && value !== 4)) {
-            throw new CircuitFault('UNSUPPORTED_DMA_MODE', 'requires channel 2 and incrementing byte transfers');
+            throw new CircuitFault('UNSUPPORTED_DMA_MODE', 'requires byte transfers with single, block or demand mode on channel 2');
         }
     };
 
@@ -128,7 +128,7 @@ export class Wired386DX8237 {
         const intoMemory = this.floppy ? this.floppy.toMemory : device.intoMemory;
         const verify = Boolean(this.floppy && intoMemory && channel.transferType === 0);
         if ((!verify && channel.transferType !== (intoMemory ? 1 : 2)) ||
-            channel.mode === 3 || channel.decrement) {
+            channel.mode === 3) {
             throw new CircuitFault('DMA_PERIPHERAL_DIRECTION', 'program the DMA channel for the attached stream');
         }
         const page = this.width === 1 ? channel.page : channel.page & 0xfe;
@@ -276,7 +276,7 @@ export class Wired386DX8237Cascade {
         if ((register === 11 && value !== 0xc0 && !wiredMode(value, 1, 3)) ||
             (register === 10 && value > 7) || (register === 15 && value > 15) ||
             (Object.hasOwn(supported, register) && !supported[register].includes(value))) {
-            throw new CircuitFault('UNSUPPORTED_DMA_CASCADE_MODE', 'secondary DMA supports channel 4 cascade and incrementing word transfers');
+            throw new CircuitFault('UNSUPPORTED_DMA_CASCADE_MODE', 'secondary DMA supports channel 4 cascade and word transfers');
         }
     }
 

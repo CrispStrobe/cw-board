@@ -363,7 +363,7 @@ adds CPU-programmed channel registers and a peripheral request line.
 
 Pass `isa8237: true` to connect the primary 8237 control registers and
 the channel 2 page register to the I/O bus. The board supports channel 2
-incrementing byte transfers. The default SRAM occupies page zero. The test
+byte transfers, and mode bit 5 makes the address count down. The default SRAM occupies page zero. The test
 peripheral requests service through a wired DREQ2 net. Each byte runs
 through HOLD/HLDA and the existing SRAM READY# path. The peripheral
 receives DACK2# and drives the selected data lane for a write, or samples
@@ -450,7 +450,7 @@ node scripts/run-i80386dx-memory-board.mjs --experimental --pga --compiled --at-
 Select 5, 6 or 7 to boot the corresponding ROM. Each moves two words to
 byte addresses 0502h and 0504h, reads them back as EAX `0x89ABCDEF`,
 and reports POST `0xEF`. The unqualified `--at-dma16` flag selects
-channel 5. The fixture covers incrementing transfers within installed SRAM.
+channel 5. The fixture covers transfers within installed SRAM.
 
 ## Expanded SRAM and DMA page wrapping
 

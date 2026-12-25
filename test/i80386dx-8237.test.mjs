@@ -213,9 +213,22 @@ for (const backend of ['reference', 'compiled']) {
         assert.equal(memory(board, 0), 0xcd);
     });
 
+    test(`${backend}: a decrementing channel 2 stores bytes downward and wraps inside the page`, () => {
+        const rom = createI80386DX8237ROM();
+        rom.set([1, 0xe6, 4, 0xb0, 0], 0x107); // address low and high
+        rom[modeByte(rom)] = 0x66;
+        const board = boot(backend, {rom});
+        board.stageDMA8237(payload);
+        board.runPhases(850);
+        const {channel2, terminalCounts} = board.snapshot().isa8237;
+        assert.equal(terminalCounts, 1);
+        assert.equal(channel2.curAddr, 0xfffd);
+        assert.deepEqual([1, 0, 0xffff, 0xfffe].map(address => memory(board, address)), [...payload]);
+    });
+
     test(`${backend}: unsupported channel modes or page addresses fault at the I/O write`, () => {
         for (const [offset, byte, expected] of [[0x101, 1, /UNSUPPORTED_DMA_PAGE/],
-            [modeByte(createI80386DX8237ROM()), 0x66, /UNSUPPORTED_DMA_MODE/]]) {
+            [modeByte(createI80386DX8237ROM()), 0xc6, /UNSUPPORTED_DMA_MODE/]]) {
             const rom = createI80386DX8237ROM();
             rom[offset] = byte;
             const board = boot(backend, {rom});

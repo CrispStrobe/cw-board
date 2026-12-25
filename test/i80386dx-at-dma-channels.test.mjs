@@ -79,6 +79,18 @@ for (const backend of ['reference', 'compiled']) {
             assert.deepEqual(board.dma8237Output(channel), payload);
         });
 
+        test(`${backend}: AT channel ${channel} moves words downward`, () => {
+            const rom = createI80386DX8237WordROM({channel});
+            rom[0x107] = 0x82; // Byte address 0504h
+            rom[0x117] |= 0x20;
+            const board = boot(backend, {rom});
+            assert.ok(board.stageDMA8237(payload, {channel}));
+            const result = board.runPhases(850);
+            assert.equal(result.cpu.status, 'halted');
+            assert.equal(result.dmaWords[channel][`channel${channel}`].curAddr, 0x280);
+            assert.equal(result.cpu.eax, 0xcdef89ab);
+        });
+
         test(`${backend}: a cut DACK${channel}# faults before touching either byte lane`, () => {
             const board = boot(backend, {rom: createI80386DX8237WordROM({channel}),
                 editWires: wires => wires.filter(link => link.to !== `dma_word_peripheral_${channel}` ||
