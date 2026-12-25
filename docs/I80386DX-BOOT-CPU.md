@@ -134,6 +134,24 @@ as does address pipelining.
 The figures are instructions a second. Planned real-mode loops reach several
 million. See the [receipt](receipts/2026-12-23-wired-protected-mode.json).
 
+Common 32-bit instructions no longer enter the core there. Each is decoded once
+when its bytes are fetched, and the decoded form then does moves, arithmetic,
+shifts, near branches, stack operations and the steps of MOVS and STOS. It
+checks limits, rights and the TLB before it changes anything. If a check fails,
+or tracing, a breakpoint or an interrupt shadow is active, the core executes the
+instruction as before. So do 16-bit addressing and every form without a plan.
+The test runs random operands through both and compares registers, flags and the
+order of the accesses. These are three interleaved pairs on one shared host,
+with 4 MiB of extended memory and HDPMI32 loaded:
+
+| Program, host CPU | Phases | Before | After |
+| --- | ---: | ---: | ---: |
+| Lua 5 script with 5,000 tables | 201,083,949 | 17.6 to 18.0 s | 11.8 to 12.0 s |
+| `gifsicle --info`, which unpacks itself first | 675,259,426 | 36.3 to 37.2 s | 18.4 to 19.0 s |
+
+Both programs and an assembly with JWasm left the same RAM and serial output,
+and the same board state at each sample of 65,521 phases.
+
 Some details are approximate:
 
 - Updates of a descriptor's accessed bit and a TSS's busy bit do not assert LOCK#.
