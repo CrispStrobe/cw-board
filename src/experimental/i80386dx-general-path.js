@@ -28,7 +28,7 @@ const PAGE_PRESENT = 1, PAGE_WRITABLE = 2, PAGE_USER = 4, PAGE_ACCESSED = 0x20, 
 const BLOCKED = Object.freeze({name: 'blocked'});
 
 const BREAKPOINT_ENABLES = 0xff;
-const TRACE_FLAG = 0x100, INTERRUPT_FLAG = 0x200, RESUME_OR_VIRTUAL = 0x30000;
+const TRACE_FLAG = 0x100, INTERRUPT_FLAG = 0x200, RESUME_FLAG = 0x10000;
 const WHOLE_STEP = Object.freeze({type: 'step'});
 
 const OPERAND_SIZE = 0x66, ADDRESS_SIZE = 0x67, LOCK = 0xf0;
@@ -137,7 +137,7 @@ function fetchWhole(entry, store, address, available, default32) {
     entry.length = length;
     entry.locks = locksBus(bytes, length);
     entry.whole = !needsPath(bytes, length);
-    entry.plan = default32 && entry.whole ? planFlat(bytes, length) : null;
+    entry.plan = entry.whole ? planFlat(bytes, length, default32) : null;
     entry.firstStamp = store.stamps[stampOf(address)];
     entry.lastStamp = store.stamps[stampOf(address + length - 1)];
     entry.address = address;
@@ -476,6 +476,8 @@ export class I80386DXGeneralPath {
         this.#store = store;
         this.active = this.#whole = true;
         let retired = false, blocked = false, length = 0, codeAddress = 0;
+        // The last cycle of a retired instruction. One which is taken back leaves others behind.
+        let written = false, operandAddress = 0, operandWidth = 0;
         // The page of the last fetch, which stays while decoded instructions run.
         let codePage = -1, codeBase = 0;
         // What the core's own record of an instruction leaves out.
@@ -505,7 +507,7 @@ export class I80386DXGeneralPath {
                     entry.length > 0x1000 - (address & 0xfff)) break;
                 // No decoded instruction changes the state tested so far, so the next
                 // one only needs its bytes and its room.
-                if (entry.plan !== null && !(cpu.eflags & RESUME_OR_VIRTUAL) && !cpu._interruptShadow &&
+                if (entry.plan !== null && !(cpu.eflags & RESUME_FLAG) && !cpu._interruptShadow &&
                     !cpu._nmiShadow && !cpu._debugShadow && !cpu._debugArmed && !cpu._debugEvents) {
                     const {base, limit: codeLimit, default32} = code;
                     let {completed} = store, at = address, ran = false;
@@ -516,6 +518,9 @@ export class I80386DXGeneralPath {
                         cpu.cycles++;
                         cpu._instructionBytes = entry.length;
                         length = this.#cycles ? 0 : entry.length;
+                        written = this.#lastWritten;
+                        operandAddress = this.#lastAddress;
+                        operandWidth = this.#lastWidth;
                         codeAddress = at;
                         completed += entry.length + this.#cycles;
                         const next = cpu.eip, nextLinear = (base + next) >>> 0;
@@ -564,6 +569,9 @@ export class I80386DXGeneralPath {
                 blocked = false;
                 retired = true;
                 length = this.#cycles ? 0 : entry.length;
+                written = this.#lastWritten;
+                operandAddress = this.#lastAddress;
+                operandWidth = this.#lastWidth;
                 codeAddress = address;
                 store.completed += entry.length + this.#cycles;
                 if (this.#cycles && this.#locking) store.lockedAt = store.completed;
@@ -575,9 +583,9 @@ export class I80386DXGeneralPath {
             staged.bytes = bytes;
         }
         if (retired) {
-            last.kind = length ? 'code-read' : this.#lastWritten ? 'memory-write' : 'memory-read';
-            last.address = length ? codeAddress + length - 1 : this.#lastAddress;
-            last.width = length ? 1 : this.#lastWidth;
+            last.kind = length ? 'code-read' : written ? 'memory-write' : 'memory-read';
+            last.address = length ? codeAddress + length - 1 : operandAddress;
+            last.width = length ? 1 : operandWidth;
             // Reading the last transfer back gives the value it left on the bus.
             last.value = store.read(last.address, last.width);
         }

@@ -1,5 +1,5 @@
 /*
- * Common 32-bit protected-mode instructions from a decoded plan.
+ * Common protected-mode and virtual-8086 instructions from a decoded plan.
  *
  * `planFlat` turns the bytes of an instruction into a plan, or null for one
  * which only the core executes. `runFlat` checks everything which could stop
@@ -10,13 +10,17 @@
 const LOAD = 0, STORE = 1, STORE_IMMEDIATE = 2, ADDRESS = 3, TO_MEMORY = 4, TO_REGISTER = 5, IMMEDIATE = 6,
     TEST = 7, TEST_IMMEDIATE = 8, STEP = 9, JUMP_IF = 10, JUMP = 11, CALL = 12, RETURN = 13, PUSH = 14,
     PUSH_IMMEDIATE = 15, POP = 16, SHIFT = 17, EXTEND = 18, MULTIPLY = 19, JUMP_TO = 20, CALL_TO = 21, SET_IF = 22,
-    NOT = 23, NEGATE = 24, LEAVE = 25, EXCHANGE = 26, WIDEN = 27, SIGN = 28, STRING = 29;
+    NOT = 23, NEGATE = 24, LEAVE = 25, EXCHANGE = 26, WIDEN = 27, SIGN = 28, STRING = 29,
+    FLAGS = 30, LOOP = 31, TRANSLATE = 32, ENTER = 33, FROM_SEGMENT = 34, TO_SEGMENT = 35, PUSH_SEGMENT = 36,
+    POP_SEGMENT = 37, FAR_POINTER = 38;
 
-const ES = 0, CS = 1, SS = 2, DS = 3;
+const ES = 0, CS = 1, SS = 2, DS = 3, FS = 4, GS = 5;
 const SEGMENTS = new Map([[0x26, 0], [0x2e, 1], [0x36, 2], [0x3e, 3], [0x64, 4], [0x65, 5]]);
 const COMPARE = 0x38;
-const CARRY = 0x01, DIRECTION = 0x400, OVERFLOW = 0x800;
+const CARRY = 0x01, ZERO = 0x40, DIRECTION = 0x400, OVERFLOW = 0x800;
 const COUNT_IN_CL = -1;
+// The base and index registers of 16-bit addresses.
+const BASES = [3, 3, 5, 5, 6, 7, 5, 3], INDEXES = [6, 7, 6, 7, -1, -1, -1, -1];
 
 /** The most bus cycles which a plan takes after its code bytes. */
 export const FLAT_CYCLES = 4;
@@ -24,19 +28,20 @@ export const FLAT_CYCLES = 4;
 const signed8 = value => (value << 24) >> 24;
 const signed16 = value => (value << 16) >> 16;
 
-/** Read `length` bytes as code with 32-bit operands and addresses by default. */
-export function planFlat(bytes, length) {
-    let index = 0, width = 32, override = -1, repeat = false;
+/** Read `length` bytes as code with 32-bit or 16-bit operands and addresses by default. */
+export function planFlat(bytes, length, default32 = true) {
+    const native = default32 ? 32 : 16;
+    let index = 0, width = native, override = -1, repeat = 0;
     for (;; index++) {
-        if (bytes[index] === 0x66) width = 16;
-        else if (bytes[index] === 0xf3) repeat = true;
+        if (bytes[index] === 0x66) width = 48 - native;
+        else if (bytes[index] === 0xf2 || bytes[index] === 0xf3) repeat = bytes[index];
         else if (SEGMENTS.has(bytes[index])) override = SEGMENTS.get(bytes[index]);
         else break;
     }
     const opcode = bytes[index] === 0x0f ? 0x100 | bytes[++index] : bytes[index];
     index++;
     const plan = {
-        kind: LOAD, width, length, register: 0, operand: 0, inMemory: false, segment: DS, base: -1, scaled: -1, shift: 0,
+        kind: LOAD, width, native, mask: default32 ? -1 : 0xffff, length, register: 0, operand: 0, inMemory: false, segment: DS, base: -1, scaled: -1, shift: 0,
         displacement: 0, immediate: 0, operation: 0, repeat
     };
     const form = (kind, fields) => Object.assign(plan, {kind}, fields);
@@ -55,6 +60,17 @@ export function planFlat(bytes, length) {
         plan.operand = rm;
         if (mode === 3) return true;
         plan.inMemory = true;
+        if (!default32) {
+            if (rm === 6 && mode === 0) plan.displacement = immediate(2);
+            else {
+                plan.base = BASES[rm];
+                plan.scaled = INDEXES[rm];
+                if (plan.base === 5) plan.segment = SS;
+                if (mode) plan.displacement = immediate(mode);
+            }
+            if (override >= 0) plan.segment = override;
+            return true;
+        }
         let base = rm;
         if (rm === 4) {
             const sib = bytes[index++];
@@ -76,7 +92,7 @@ export function planFlat(bytes, length) {
     };
     const byteForm = !(opcode & 1);
 
-    if (opcode === 0xa4 || opcode === 0xa5 || opcode === 0xaa || opcode === 0xab) {
+    if (opcode >= 0xa4 && opcode < 0xb0 && (opcode & 0xfe) !== 0xa8) {
         return form(STRING, {
             width: byteForm ? 8 : width, segment: override >= 0 ? override : DS, operation: opcode & 0xfe
         });
@@ -84,7 +100,12 @@ export function planFlat(bytes, length) {
     if (repeat) return null;
     if (opcode < 0x40) {
         const operation = opcode & 0x38, layout = opcode & 7;
-        if (layout > 5) return null;
+        // 32-bit code reads a selector as part of a dword.
+        if (layout > 5) {
+            if (opcode > 0x1f || width === 32) return null;
+            if (layout === 6) return form(PUSH_SEGMENT, {operand: opcode >>> 3});
+            return opcode === 0x17 ? null : form(POP_SEGMENT, {operand: opcode >>> 3});
+        }
         if (byteForm) plan.width = 8;
         if (layout > 3) return form(IMMEDIATE, {operation, immediate: immediate(operandBytes())});
         return modRM() ? form(layout > 1 ? TO_REGISTER : TO_MEMORY, {operation}) : null;
@@ -92,8 +113,8 @@ export function planFlat(bytes, length) {
     if (opcode < 0x50) return form(STEP, {operand: opcode & 7, operation: opcode & 8});
     if (opcode < 0x58) return form(PUSH, {operand: opcode & 7});
     if (opcode < 0x60) return form(POP, {operand: opcode & 7});
-    // With a 16-bit operand the branches cut EIP.
-    const nearBranch = width === 32;
+    // With a 16-bit operand the branches in 32-bit code cut EIP.
+    const nearBranch = width === native;
     if (opcode >= 0x70 && opcode < 0x80) {
         return nearBranch ? form(JUMP_IF, {operation: opcode & 15, immediate: immediate(1)}) : null;
     }
@@ -103,7 +124,7 @@ export function planFlat(bytes, length) {
         return form(STORE_IMMEDIATE, {operand: opcode & 7, immediate: immediate(operandBytes())});
     }
     if (opcode >= 0x180 && opcode < 0x190) {
-        return nearBranch ? form(JUMP_IF, {operation: opcode & 15, immediate: immediate(4)}) : null;
+        return nearBranch ? form(JUMP_IF, {operation: opcode & 15, immediate: immediate(operandBytes())}) : null;
     }
     if (opcode >= 0x190 && opcode < 0x1a0) {
         plan.width = 8;
@@ -123,16 +144,25 @@ export function planFlat(bytes, length) {
     case 0x84: case 0x85:
         if (byteForm) plan.width = 8;
         return modRM() ? form(TEST) : null;
+    case 0x86: case 0x87:
+        if (byteForm) plan.width = 8;
+        // With memory it locks the bus.
+        return modRM() && !plan.inMemory ? form(EXCHANGE) : null;
     case 0x88: case 0x89: case 0x8a: case 0x8b:
         if (byteForm) plan.width = 8;
         return modRM() ? form(opcode & 2 ? LOAD : STORE) : null;
+    case 0x8c:
+        if (!modRM() || plan.register > GS) return null;
+        if (plan.inMemory) plan.width = 16;
+        return form(FROM_SEGMENT);
+    case 0x8e: return modRM() && plan.register !== CS && plan.register !== SS && plan.register <= GS ? form(TO_SEGMENT) : null;
     case 0x8d: return modRM() && plan.inMemory ? form(ADDRESS) : null;
     case 0x98: return form(WIDEN);
     case 0x99: return form(SIGN);
     case 0xa0: case 0xa1: case 0xa2: case 0xa3:
         if (byteForm) plan.width = 8;
         return form(opcode & 2 ? STORE : LOAD, {
-            inMemory: true, segment: override >= 0 ? override : DS, displacement: immediate(4)
+            inMemory: true, segment: override >= 0 ? override : DS, displacement: immediate(native >>> 3)
         });
     case 0xa8: case 0xa9:
         if (byteForm) plan.width = 8;
@@ -147,10 +177,24 @@ export function planFlat(bytes, length) {
     case 0xc6: case 0xc7:
         if (byteForm) plan.width = 8;
         return modRM() && plan.register === 0 ? form(STORE_IMMEDIATE, {immediate: immediate(operandBytes())}) : null;
+    case 0xc4: case 0xc5: case 0x1b4: case 0x1b5:
+        return modRM() && plan.inMemory ?
+            form(FAR_POINTER, {operand: [ES, DS][opcode - 0xc4] ?? (opcode === 0x1b4 ? FS : GS)}) : null;
+    case 0xc8: {
+        const allocation = immediate(2) & 0xffff;
+        return nearBranch && !(bytes[index] & 31) ? form(ENTER, {immediate: allocation}) : null;
+    }
     case 0xc9: return nearBranch ? form(LEAVE) : null;
-    case 0xe8: return nearBranch ? form(CALL, {immediate: immediate(4)}) : null;
-    case 0xe9: return nearBranch ? form(JUMP, {immediate: immediate(4)}) : null;
+    case 0xd7: return form(TRANSLATE, {segment: override >= 0 ? override : DS});
+    case 0xe0: case 0xe1: case 0xe2: case 0xe3:
+        return nearBranch ? form(LOOP, {operation: opcode & 3, immediate: immediate(1)}) : null;
+    case 0xe8: return nearBranch ? form(CALL, {immediate: immediate(operandBytes())}) : null;
+    case 0xe9: return nearBranch ? form(JUMP, {immediate: immediate(operandBytes())}) : null;
     case 0xeb: return nearBranch ? form(JUMP, {immediate: immediate(1)}) : null;
+    // The flags keep `immediate` and change by `operation`.
+    case 0xf5: return form(FLAGS, {immediate: -1, operation: CARRY});
+    case 0xf8: case 0xf9: return form(FLAGS, {immediate: ~CARRY, operation: opcode & 1 ? CARRY : 0});
+    case 0xfc: case 0xfd: return form(FLAGS, {immediate: ~DIRECTION, operation: opcode & 1 ? DIRECTION : 0});
     case 0xf6: case 0xf7:
         if (byteForm) plan.width = 8;
         if (!modRM() || plan.register > 3) return null;
@@ -164,6 +208,8 @@ export function planFlat(bytes, length) {
         if (plan.register === 6) return form(PUSH);
         return nearBranch && (plan.register === 2 || plan.register === 4) ?
             form(plan.register === 2 ? CALL_TO : JUMP_TO) : null;
+    case 0x1a0: case 0x1a8: return width === 16 ? form(PUSH_SEGMENT, {operand: opcode === 0x1a0 ? FS : GS}) : null;
+    case 0x1a1: case 0x1a9: return width === 16 ? form(POP_SEGMENT, {operand: opcode === 0x1a1 ? FS : GS}) : null;
     // `operation` 1 extends the sign, and `immediate` is the source's width.
     case 0x1b6: case 0x1b7: case 0x1be: case 0x1bf:
         return modRM() ? form(EXTEND, {operation: Number(opcode >= 0x1be), immediate: byteForm ? 8 : 16}) : null;
@@ -182,14 +228,14 @@ function offsetOf(plan, cpu) {
     let offset = plan.displacement;
     if (plan.base >= 0) offset += cpu._reg(plan.base, 32);
     if (plan.scaled >= 0) offset += cpu._reg(plan.scaled, 32) << plan.shift;
-    return offset >>> 0;
+    return (offset & plan.mask) >>> 0;
 }
 
 /** The linear address of an operand, or -1 where the core has to look. */
 function linearOf(cpu, segment, offset, bytes, write) {
     const cache = cpu.segmentCaches[segment];
     if (cache.null || !cache.present || cache.expandDown || offset + bytes - 1 > cache.limit ||
-        (write ? !cache.writable : cache.code && !cache.readable)) return -1;
+        (write ? !cache.writable && !cpu.virtual8086 : cache.code && !cache.readable)) return -1;
     return (cache.base + offset) >>> 0;
 }
 
@@ -217,45 +263,73 @@ function store(plan, cpu, memory, value) {
     else setRegister(cpu, plan.operand, plan.width, value);
 }
 
+const stackWidth = cpu => cpu.segmentCaches[SS].default32 ? 32 : 16;
+
 function push(cpu, memory, value, bytes) {
-    if (!cpu.segmentCaches[SS].default32) return false;
-    const next = (cpu.esp - bytes) >>> 0, linear = linearOf(cpu, SS, next, bytes, true);
+    const stack = stackWidth(cpu), next = stack === 32 ? (cpu.esp - bytes) >>> 0 : (cpu.esp - bytes) & 0xffff;
+    const linear = linearOf(cpu, SS, next, bytes, true);
     if (linear < 0 || !memory.reserveFlat(linear, bytes)) return false;
     memory.writeFlat(value);
-    cpu.esp = next;
+    cpu._setReg(4, stack, next);
     return true;
 }
 
-/** The value at `offset` on a 32-bit stack, or -1. */
-function stacked(cpu, memory, offset, bytes) {
-    const linear = cpu.segmentCaches[SS].default32 ? linearOf(cpu, SS, offset >>> 0, bytes, false) : -1;
+/** The value which register `index` points to on the stack, or -1. */
+function stacked(cpu, memory, index, bytes) {
+    const linear = linearOf(cpu, SS, cpu._reg(index, stackWidth(cpu)), bytes, false);
     return linear < 0 ? -1 : memory.readFlat(linear, bytes);
 }
 
+/** Leave ESP `bytes` above register `index`. */
+function release(cpu, index, bytes) { cpu._setReg(4, stackWidth(cpu), cpu._reg(index, 32) + bytes); }
+
 const enters = (cpu, target) => target <= cpu.segmentCaches[CS].limit;
 
-/** One transfer. The core starts and ends each repetition, which keeps its record of the flags. */
+/** One transfer. A repetition keeps the core's record of the flags before it. */
 function runString(plan, cpu, memory) {
-    const {width, repeat} = plan, bytes = width >>> 3, moves = plan.operation === 0xa4;
-    if (repeat) {
-        const context = cpu._repeatContext;
-        if (!context || context.cs !== cpu.cs || context.eip !== cpu.eip || cpu.ecx <= 1) return false;
+    const {width, native, operation, repeat} = plan, bytes = width >>> 3, {eflags} = cpu;
+    const next = (cpu.eip + plan.length) >>> 0, count = repeat ? cpu._reg(1, native) : 1;
+    if (count === 0) {
+        cpu._repeatContext = null;
+        cpu.eip = next;
+        return true;
     }
-    const target = linearOf(cpu, ES, cpu.edi, bytes, true);
-    if (target < 0 || !memory.reserveFlat(target, bytes)) return false;
+    const moves = operation === 0xa4, compares = operation === 0xa6, scans = operation === 0xae;
+    const reads = moves || compares || operation === 0xac, stores = moves || operation === 0xaa;
     let value = 0;
-    if (moves) {
-        const source = linearOf(cpu, plan.segment, cpu.esi, bytes, false);
+    if (stores) {
+        const target = linearOf(cpu, ES, cpu._reg(7, native), bytes, true);
+        if (target < 0 || !memory.reserveFlat(target, bytes)) return false;
+    }
+    if (reads) {
+        const source = linearOf(cpu, plan.segment, cpu._reg(6, native), bytes, false);
         if (source < 0) return false;
         value = memory.readFlat(source, bytes);
         if (value < 0) return false;
     } else value = register(cpu, 0, width);
-    memory.writeFlat(value);
-    const delta = cpu.eflags & DIRECTION ? -bytes : bytes;
-    if (moves) cpu.esi = (cpu.esi + delta) >>> 0;
-    cpu.edi = (cpu.edi + delta) >>> 0;
-    if (repeat) cpu.ecx--;
-    else cpu.eip = (cpu.eip + plan.length) >>> 0;
+    if (stores) memory.writeFlat(value);
+    else if (compares || scans) {
+        const target = linearOf(cpu, ES, cpu._reg(7, native), bytes, false);
+        if (target < 0) return false;
+        const other = memory.readFlat(target, bytes);
+        if (other < 0) return false;
+        cpu._add(value, other, width, true);
+    } else setRegister(cpu, 0, width, value);
+    const delta = eflags & DIRECTION ? -bytes : bytes;
+    if (reads) cpu._setReg(6, native, cpu._reg(6, native) + delta);
+    if (stores || compares || scans) cpu._setReg(7, native, cpu._reg(7, native) + delta);
+    if (repeat) {
+        const context = cpu._repeatContext;
+        cpu._setReg(1, native, count - 1);
+        if (count > 1 && (!(compares || scans) || (repeat === 0xf3) === ((cpu.eflags & ZERO) !== 0))) {
+            if (!context || context.cs !== cpu.cs || context.eip !== cpu.eip) {
+                cpu._repeatContext = {cs: cpu.cs, eip: cpu.eip, flags: eflags >>> 0};
+            }
+            return true;
+        }
+        cpu._repeatContext = null;
+    }
+    cpu.eip = next;
     return true;
 }
 
@@ -316,25 +390,25 @@ export function runFlat(plan, cpu, memory) {
         if (!cpu._condition(plan.operation)) break;
         // falls through
     case JUMP:
-        next = (next + plan.immediate) >>> 0;
+        next = ((next + plan.immediate) & plan.mask) >>> 0;
         if (!enters(cpu, next)) return false;
         break;
     case CALL: {
-        const target = (next + plan.immediate) >>> 0;
-        if (!enters(cpu, target) || !push(cpu, memory, next, 4)) return false;
+        const target = ((next + plan.immediate) & plan.mask) >>> 0;
+        if (!enters(cpu, target) || !push(cpu, memory, next, width >>> 3)) return false;
         next = target;
         break;
     }
     case JUMP_TO: case CALL_TO: {
-        const target = operandOf(plan, cpu, memory, 32);
-        if (target < 0 || !enters(cpu, target) || (kind === CALL_TO && !push(cpu, memory, next, 4))) return false;
+        const target = operandOf(plan, cpu, memory, width);
+        if (target < 0 || !enters(cpu, target) || (kind === CALL_TO && !push(cpu, memory, next, width >>> 3))) return false;
         next = target;
         break;
     }
     case RETURN: {
-        const target = stacked(cpu, memory, cpu.esp, 4);
+        const target = stacked(cpu, memory, 4, width >>> 3);
         if (target < 0 || !enters(cpu, target)) return false;
-        cpu.esp = (cpu.esp + 4 + plan.immediate) >>> 0;
+        release(cpu, 4, (width >>> 3) + plan.immediate);
         next = target;
         break;
     }
@@ -344,17 +418,17 @@ export function runFlat(plan, cpu, memory) {
         break;
     }
     case POP: {
-        const value = stacked(cpu, memory, cpu.esp, width >>> 3);
+        const value = stacked(cpu, memory, 4, width >>> 3);
         if (value < 0) return false;
-        cpu.esp = (cpu.esp + (width >>> 3)) >>> 0;
+        release(cpu, 4, width >>> 3);
         cpu._setReg(plan.operand, width, value);
         break;
     }
     case LEAVE: {
-        const value = stacked(cpu, memory, cpu.ebp, 4);
+        const value = stacked(cpu, memory, 5, width >>> 3);
         if (value < 0) return false;
-        cpu.esp = (cpu.ebp + 4) >>> 0;
-        cpu.ebp = value;
+        release(cpu, 5, width >>> 3);
+        cpu._setReg(5, width, value);
         break;
     }
     case SHIFT: {
@@ -394,9 +468,9 @@ export function runFlat(plan, cpu, memory) {
         break;
     }
     case EXCHANGE: {
-        const value = cpu._reg(plan.operand, width);
-        cpu._setReg(plan.operand, width, cpu._reg(0, width));
-        cpu._setReg(0, width, value);
+        const value = register(cpu, plan.operand, width);
+        setRegister(cpu, plan.operand, width, register(cpu, plan.register, width));
+        setRegister(cpu, plan.register, width, value);
         break;
     }
     case WIDEN:
@@ -405,6 +479,71 @@ export function runFlat(plan, cpu, memory) {
     case SIGN:
         cpu._setReg(2, width, (width === 32 ? cpu.eax | 0 : signed16(cpu.eax)) < 0 ? -1 : 0);
         break;
+    case FLAGS:
+        cpu.eflags = (cpu.eflags & plan.immediate) ^ plan.operation;
+        break;
+    case LOOP: {
+        // LOOPNE, LOOPE, LOOP and JCXZ.
+        const {native, operation} = plan, count = operation === 3 ? cpu._reg(1, native) : (cpu._reg(1, native) - 1) & plan.mask;
+        if (operation === 3 ? count === 0 :
+            count !== 0 && (operation === 2 || (operation === 1) === ((cpu.eflags & ZERO) !== 0))) {
+            next = ((next + plan.immediate) & plan.mask) >>> 0;
+            if (!enters(cpu, next)) return false;
+        }
+        if (operation !== 3) cpu._setReg(1, native, count);
+        break;
+    }
+    case TRANSLATE: {
+        const linear = linearOf(cpu, plan.segment, ((cpu.ebx + (cpu.eax & 255)) & plan.mask) >>> 0, 1, false);
+        const value = linear < 0 ? -1 : memory.readFlat(linear, 1);
+        if (value < 0) return false;
+        cpu._setReg8(0, value);
+        break;
+    }
+    case ENTER: {
+        const stack = stackWidth(cpu), bytes = width >>> 3, mask = stack === 32 ? -1 : 0xffff;
+        const frame = ((cpu.esp - bytes) & mask) >>> 0, end = ((frame - plan.immediate) & mask) >>> 0;
+        if ((plan.immediate && linearOf(cpu, SS, end, plan.immediate, false) < 0) ||
+            !push(cpu, memory, cpu._reg(5, width), bytes)) return false;
+        cpu._setReg(5, width, frame);
+        cpu._setReg(4, stack, end);
+        break;
+    }
+    case FROM_SEGMENT:
+        if (!reserved(plan, cpu, memory)) return false;
+        store(plan, cpu, memory, cpu._segValue(plan.register));
+        break;
+    // Only virtual-8086 mode loads a segment without its descriptor.
+    case TO_SEGMENT: {
+        const selector = cpu.virtual8086 ? operandOf(plan, cpu, memory, 16) : -1;
+        if (selector < 0) return false;
+        cpu._loadSeg(plan.register, selector);
+        break;
+    }
+    case PUSH_SEGMENT:
+        if (!push(cpu, memory, cpu._segValue(plan.operand), 2)) return false;
+        break;
+    case POP_SEGMENT: {
+        const selector = cpu.virtual8086 ? stacked(cpu, memory, 4, 2) : -1;
+        if (selector < 0) return false;
+        release(cpu, 4, 2);
+        cpu._loadSeg(plan.operand, selector);
+        break;
+    }
+    case FAR_POINTER: {
+        if (!cpu.virtual8086) return false;
+        const bytes = width >>> 3, offset = offsetOf(plan, cpu);
+        const first = linearOf(cpu, plan.segment, offset, bytes, false);
+        const second = linearOf(cpu, plan.segment, ((offset + bytes) & plan.mask) >>> 0, 2, false);
+        if (first < 0 || second < 0) return false;
+        const value = memory.readFlat(first, bytes);
+        if (value < 0) return false;
+        const selector = memory.readFlat(second, 2);
+        if (selector < 0) return false;
+        cpu._loadSeg(plan.operand, selector);
+        cpu._setReg(plan.register, width, value);
+        break;
+    }
     default:
         return runString(plan, cpu, memory);
     }
