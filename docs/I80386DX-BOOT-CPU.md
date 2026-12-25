@@ -1574,9 +1574,12 @@ With `systemServices`, INT 15h reports the size in AH=88h and AX=E801h, moves
 blocks with AH=87h and serves the gate in AX=2400h to 2403h. The move runs in protected
 mode with interrupts off and puts the gate back as it was. A table whose
 limits are too small for the move is refused with AH=02h and carry. With
-`rtc`, the setup bytes hold the size too. FreeDOS starts to its prompt on this
-board. No extended-memory driver has been tried on it. The command line has
-the option as `--extended-memory`.
+`rtc`, the setup bytes hold the size too. With HimemX 3.39 or
+FDXMS 0.94 and `DOS=HIGH`, the FreeDOS kernel moves into the first 64 KiB above
+1 MiB, and `MEM` reports the rest as XMS. FDXMS needs its `PS` argument, which
+selects port 92h. By default it opens the gate through a keyboard controller,
+and its command D1h faults here. The command line has the option as
+`--extended-memory`.
 
 `keyboardIRQ` moves the console's input from polling to IRQ4. Each byte from
 COM1 goes into the BIOS keyboard queue as it arrives, so typing ahead during
