@@ -1,4 +1,5 @@
 import {assembleRaw} from '../i8086-asm.js';
+import {I80386DX_EXTENDED_BYTES} from './i80386dx-a20.js';
 import {WIRED_KEYBOARD_ENTRY} from './i80386dx-keyboard-rom.js';
 import {TEXT_COLUMNS, TEXT_ROWS, WIRED_VIDEO_ENTRY} from './i80386dx-video-rom.js';
 
@@ -7,6 +8,7 @@ export const WIRED_SYSTEM_KEYBOARD_ENTRY = 0x1b40;
 export const WIRED_SYSTEM_CLOCK_ENTRY = 0x1b70;
 export const WIRED_RESTART_ENTRY = 0x1c00;
 export const WIRED_SYSTEM_VIDEO_ENTRY = 0x1d80;
+export const WIRED_EXTENDED_ENTRY = 0x2100;
 const WAIT_ENTRY = 0x1b80;
 
 const jumpTo = entry => `
@@ -275,4 +277,157 @@ export function assembleWiredSystemVideo() {
     ignore:
         iret
     `, WIRED_SYSTEM_VIDEO_ENTRY);
+}
+
+/**
+ * INT 15h on a board with memory above 1 MiB: its size in AH=88h, the block move in AH=87h and
+ * the A20 gate in AX=2400h to 2403h. Other functions go on to the handler above.
+ *
+ * AH=87h takes CX words and a table of six descriptors at ES:SI, of which the caller fills in the
+ * source and the destination. The move runs in protected mode with interrupts off. It opens the
+ * A20 gate and leaves it as it was.
+ */
+export function assembleWiredExtendedServices() {
+    return assembleRaw(`
+        cmp ah,88h
+        je memory_size
+        cmp ah,87h
+        je block_move
+        cmp ax,2400h
+        jb other
+        cmp ax,2403h
+        jbe a20_gate
+    other: ${jumpTo(WIRED_SYSTEM_ENTRY)}
+
+    memory_size:
+        mov ax,${I80386DX_EXTENDED_BYTES >>> 10}
+    succeed:
+        push bp
+        mov bp,sp
+        and byte ptr [bp+6],0feh
+        pop bp
+        iret
+
+    a20_gate:
+        cmp al,2
+        je a20_state
+        ja a20_support
+        add al,al
+        out 92h,al
+        shr al,1
+        mov ah,0
+        jmp succeed
+    a20_state:
+        in al,92h
+        shr al,1
+        mov ah,0
+        jmp succeed
+    a20_support:
+        mov bx,2                    ; Port 92h, no keyboard controller.
+        mov ah,0
+        jmp succeed
+
+    block_move:
+        push bp
+        mov bp,sp
+        and byte ptr [bp+6],0feh
+        push ax
+        push cx
+        push dx
+        push si
+        push di
+        push ds
+        push es
+        cld
+        mov byte ptr [bp-1],0
+        jcxz moved
+        cmp cx,8000h
+        ja refuse_move
+        mov di,cx                   ; The last offset each segment must reach.
+        add di,di
+        dec di
+        cmp es:[si+10h],di
+        jae source_fits
+        test byte ptr es:[si+16h],8fh
+        jz refuse_move
+    source_fits:
+        cmp es:[si+18h],di
+        jae destination_fits
+        test byte ptr es:[si+1eh],8fh
+        jz refuse_move
+    destination_fits:
+        mov byte ptr es:[si+15h],93h
+        mov byte ptr es:[si+1dh],93h
+        mov ax,es
+        mov dx,16
+        mul dx
+        add ax,si
+        adc dx,0
+        mov word ptr es:[si+8],2fh  ; The table itself, which LGDT reads here.
+        mov es:[si+0ah],ax
+        mov dh,93h
+        mov es:[si+0ch],dx
+        mov word ptr es:[si+0eh],0
+        mov word ptr es:[si+20h],0ffffh
+        mov word ptr es:[si+22h],0
+        mov word ptr es:[si+24h],9b0fh
+        mov word ptr es:[si+26h],0
+        mov ax,ss
+        mov dx,16
+        mul dx
+        mov word ptr es:[si+28h],0ffffh
+        mov es:[si+2ah],ax
+        mov dh,93h
+        mov es:[si+2ch],dx
+        mov word ptr es:[si+2eh],0
+        cli
+        in al,92h
+        mov dl,al
+        mov al,2
+        out 92h,al
+        db 66h,50h                  ; push eax
+        db 26h,0fh,01h,54h,08h      ; lgdt es:[si+8]
+        db 0fh,20h,0c0h             ; mov eax,cr0
+        or al,1
+        db 0fh,22h,0c0h             ; mov cr0,eax
+        db 0eah
+        dw offset protected, 20h
+    protected:
+        mov ax,10h
+        mov ds,ax
+        mov ax,18h
+        mov es,ax
+        xor si,si
+        xor di,di
+        shr cx,1
+        db 0f3h,66h,0a5h            ; rep movsd
+        adc cx,cx
+        rep movsw
+        mov ax,28h                  ; Real mode needs segments of 64 KiB again.
+        mov ds,ax
+        mov es,ax
+        db 0fh,20h,0c0h
+        and al,0feh
+        db 0fh,22h,0c0h
+        db 0eah
+        dw offset real, 0f000h
+    real:
+        db 66h,58h                  ; pop eax
+        mov al,dl
+        out 92h,al
+    moved:
+        pop es
+        pop ds
+        pop di
+        pop si
+        pop dx
+        pop cx
+        pop ax
+        pop bp
+        iret
+    refuse_move:
+        mov byte ptr [bp-1],2
+        or byte ptr [bp+6],1
+        jmp moved
+    `, WIRED_EXTENDED_ENTRY, {longJumps: true});
 }

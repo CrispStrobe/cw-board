@@ -1,0 +1,47 @@
+import {CircuitFault} from './digital-circuit.js';
+
+export const I80386DX_EXTENDED_BASE = 0x100000;
+export const I80386DX_EXTENDED_BYTES = 0x200000;
+export const A20_PORT_BASE = 0x90;
+// Port 92h, the only one of the four which this part answers.
+export const A20_PORT_REGISTER = 2;
+const OPEN = 0x02;
+
+/**
+ * Bit 1 of port 92h, which opens the A20 gate. The gate also opens whenever
+ * the CPU is reset, because its first fetch from FFFFFFF0h needs A20 high.
+ * The fast reset in bit 0 and the other bits are left out.
+ */
+export class Wired386DXA20Port {
+    #latch = OPEN;
+
+    reset() { this.#latch = OPEN; }
+
+    validate(register, write, value) {
+        if (write && value & ~OPEN) {
+            throw new CircuitFault('UNSUPPORTED_A20_PORT_VALUE',
+                `port 92h only has bit 1, not ${value.toString(16).toUpperCase().padStart(2, '0')}h`);
+        }
+    }
+
+    peek() { return this.#latch; }
+    read() {}
+    write(register, value) { this.#latch = value; }
+
+    get open() { return this.#latch === OPEN; }
+
+    getState() { return {latch: this.#latch}; }
+    setState({latch}) { this.#latch = latch; }
+}
+
+/** The AND gate between A20 of the CPU and the memory. */
+export function createA20Gate() {
+    return {
+        id: 'a20_gate', pins: ['a20', 'a20_open', 'a20_gated'], outputs: ['a20_gated'],
+        evaluate(read) {
+            const open = read('a20_open'), level = read('a20');
+            if (open === 0 || level === 0) return {a20_gated: 0};
+            return {a20_gated: open === 1 && level === 1 ? 1 : 'X'};
+        }
+    };
+}

@@ -11,6 +11,8 @@ const CPU_KIND = 'i80386dx_pga';
 const FIXTURE_KIND = 'i80386dx_fixture';
 const RAM_KIND = '62256';
 const ROM_KIND = '28c256';
+const EXTENDED_KIND = 'as6c4008';
+const CHIP_ROLES = new Map([[RAM_KIND, /^(ram\d+|text[0-3])$/], [ROM_KIND, /^rom[0-3]$/], [EXTENDED_KIND, /^xram[0-3]$/]]);
 const BREADBOARD_KIND = 'breadboard';
 const SUPPLY_KINDS = new Set(['vcc', 'gnd']);
 const COLUMNS = {full: 63, half: 30, mini: 17};
@@ -19,11 +21,11 @@ const CHIP_DATA = bitPins('d', 8);
 const FIXTURE_ROLES = new Set(['decode', 'control', 'post', 'inputs', 'latch', 'com1', 'pit', 'pit_clock', 'pit_probe', 'port_b', 'speaker', 'rtc', 'npx', 'npx_port',
     'pic', 'pic_probe', 'pic_secondary', 'fdc', 'fdc_dma', 'isa_dma', 'isa_dma_page', 'dma', 'dma_peripheral', 'dma_secondary',
     'dma_secondary_page', 'dma_word_peripheral', 'dma_word_peripheral_6', 'dma_word_peripheral_7',
-    'dma_primary_eop', 'dma_secondary_eop', 'hold_switch', 'hlda_probe', 'halt_probe', 'nmi_switch']);
+    'dma_primary_eop', 'dma_secondary_eop', 'hold_switch', 'hlda_probe', 'halt_probe', 'nmi_switch', 'reset_port', 'a20_port', 'a20_gate']);
 // A terminal which only one fixture has. The other fixtures need a role or its id.
 const ROLE_BY_TERMINAL = new Map([
     ['rom_cs_n', 'decode'], ['ram_we_n', 'control'], ['clk2', 'inputs'], ['le', 'latch'], ['irq', 'com1'],
-    ['out0', 'pit'], ['clk', 'pit_clock'], ['gate2', 'port_b'], ['tone', 'speaker'], ['ir0', 'pic'], ['irq6', 'fdc'], ['irq13', 'npx_port'], ['pereq', 'npx'], ['dreq2', 'isa_dma'],
+    ['out0', 'pit'], ['clk', 'pit_clock'], ['gate2', 'port_b'], ['tone', 'speaker'], ['ir0', 'pic'], ['irq6', 'fdc'], ['irq13', 'npx_port'], ['a20_gated', 'a20_gate'], ['a20_open', 'a20_port'], ['cpu_reset', 'reset_port'], ['pereq', 'npx'], ['dreq2', 'isa_dma'],
     ['dreq5', 'dma_secondary'], ['ads_n', 'dma'], ['dack5_n', 'dma_word_peripheral'],
     ['dack6_n', 'dma_word_peripheral_6'], ['dack7_n', 'dma_word_peripheral_7']
 ]);
@@ -122,7 +124,7 @@ function assignRoles({parts, netOf}) {
         ids.set(part.id, role);
     };
     const isRole = (kind, role) => kind === FIXTURE_KIND ? FIXTURE_ROLES.has(role) :
-        (kind === RAM_KIND ? /^(ram\d+|text[0-3])$/ : /^rom[0-3]$/).test(role);
+        CHIP_ROLES.get(kind).test(role);
     const chips = [];
     for (const part of parts) {
         const {id, kind, params} = part;
@@ -131,7 +133,7 @@ function assignRoles({parts, netOf}) {
             // A supply symbol is one more pin of the supply on the inputs part.
             if (kind === 'vcc' && (params?.volts ?? 5) !== 5) refuse('DRAWN_PART', `"${id}" is not a 5 V supply`);
             ids.set(id, 'inputs');
-        } else if (![FIXTURE_KIND, RAM_KIND, ROM_KIND].includes(kind)) {
+        } else if (kind !== FIXTURE_KIND && !CHIP_ROLES.has(kind)) {
             refuse('DRAWN_PART', `the 386DX board has no model for "${id}" (${kind})`);
         } else if (params?.role !== undefined && !isRole(kind, params.role)) {
             refuse('DRAWN_PART', `"${id}" cannot have the role "${params.role}"`);
@@ -158,7 +160,7 @@ function assignRoles({parts, netOf}) {
             if (lane !== undefined) role = `rom${lane}`;
         } else {
             role = netOf(part.id, 'csb').filter(end => end.part === decode)
-                .map(({terminal}) => /^(ram\d+|text\d)_cs_n$/.exec(terminal)?.[1]).find(Boolean);
+                .map(({terminal}) => /^(x?ram\d+|text\d)_cs_n$/.exec(terminal)?.[1]).find(Boolean);
         }
         assign(part, role ?? refuse('DRAWN_PART', isROM ? `no data pin of "${part.id}" reaches the 386DX` :
             `"${part.id}" is on no select line of the decoder`));
@@ -184,7 +186,7 @@ function boardOptions({parts, netOf}, roles) {
     return {
         sramBytes, com1: has('com1'), pit: has('pit'), speaker: has('speaker'), haltCycle: has('halt_probe'), rtc: has('rtc'), pic: has('pic'), interrupts, atPIC: has('pic_secondary'), npx: has('npx'), npxPort: has('npx_port'), nmi: has('nmi_switch'),
         atDMA: has('dma_secondary'), floppy: has('fdc'), isa8237: has('isa_dma'), dma: has('dma'),
-        hold: has('dma') || has('hold_switch'), pipelining: has('latch')
+        hold: has('dma') || has('hold_switch'), pipelining: has('latch'), resetPort: has('reset_port'), extendedMemory: has('a20_port')
     };
 }
 

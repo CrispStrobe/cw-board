@@ -1,0 +1,337 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {assembleRaw} from '../src/i8086-asm.js';
+import {createI80386DXCircuitBoard} from '../src/experimental/i80386dx-circuit.js';
+import {createI80386DXFloppyBootImage, createI80386DXMemoryBoard} from '../src/experimental/i80386dx-memory-board.js';
+import {I80386DXPGA} from '../src/experimental/i80386dx-pga.js';
+import {draw386Board} from './helpers/draw-i80386dx.mjs';
+
+const PASS = 0x5a, FAIL = 0xff;
+const BUDGETS = [1, 4, 7, 33, 250, 1021];
+const HARDWARE = {
+    sramBytes: 0xa0000, atDMA: true, floppy: true, pic: true, interrupts: true, extendedMemory: true
+};
+const FULL = {com1: true, pit: true, speaker: true, rtc: true, atPIC: true, npx: true, resetPort: true};
+
+// Data transfers above 1 MiB which direct batches carried out.
+let extended = 0;
+const counted = new WeakSet();
+const {runMemoryCycles} = I80386DXPGA.prototype;
+I80386DXPGA.prototype.runMemoryCycles = function(limit, interruptLevel, store) {
+    if (!counted.has(store)) {
+        counted.add(store);
+        for (const name of ['read', 'write']) {
+            const access = store[name];
+            store[name] = function(address, ...rest) {
+                if (address >= 0x100000 && address < 0x300000) extended++;
+                return access.call(this, address, ...rest);
+            };
+        }
+    }
+    return runMemoryCycles.call(this, limit, interruptLevel, store);
+};
+
+function software(source) {
+    const media = createI80386DXFloppyBootImage();
+    media.floppyImage.set(assembleRaw(source, 0x7c00, {longJumps: true}));
+    return {floppyBIOS: true, systemServices: true, ...media};
+}
+
+function start(source, options = {}) {
+    const board = createI80386DXMemoryBoard({
+        enabled: true, cpuPackage: 'pga132', netBackend: 'compiled', ...HARDWARE, ...software(source), ...options
+    });
+    if (!options.checkpoint) board.stepPhase({reset: true});
+    return board;
+}
+
+const report = `
+    mov al,5ah
+    jmp report
+failed:
+    mov al,0ffh
+report:
+    out 80h,al
+    hlt
+`;
+
+// The same far address reaches 500h or 100500h, and each holds its own routine.
+// Calls take turns, so stale instructions from the other side would show.
+const GATE = `
+    xor ax,ax
+    mov ds,ax
+    mov dx,0ffffh
+    mov es,dx
+    in al,92h
+    cmp al,0
+    jne failed
+    mov word ptr [500h],01b3h       ; mov bl,1 and retf
+    mov byte ptr [502h],0cbh
+    cmp word ptr es:[510h],01b3h
+    jne failed
+    mov word ptr es:[600h],7777h    ; Wraps to 5F0h.
+    cmp word ptr [5f0h],7777h
+    jne failed
+    mov al,2
+    out 92h,al
+    in al,92h
+    cmp al,2
+    jne failed
+    cmp word ptr es:[510h],0
+    jne failed
+    mov word ptr es:[510h],02b3h
+    mov byte ptr es:[512h],0cbh
+    cmp word ptr [500h],01b3h
+    jne failed
+    mov cx,4
+turns:
+    db 9ah
+    dw 510h, 0ffffh
+    cmp bl,2
+    jne failed
+    mov al,0
+    out 92h,al
+    db 9ah
+    dw 510h, 0ffffh
+    cmp bl,1
+    jne failed
+    mov al,2
+    out 92h,al
+    loop turns
+    ${report}
+`;
+
+const BLOCK = (from, to, words) => `
+    mov word ptr [table+10h],0ffffh
+    mov word ptr [table+12h],${from & 0xffff}
+    mov byte ptr [table+14h],${from >>> 16}
+    mov word ptr [table+18h],0ffffh
+    mov word ptr [table+1ah],${to & 0xffff}
+    mov byte ptr [table+1ch],${to >>> 16}
+    mov si,offset table
+    mov cx,${words}
+    mov ax,87a5h
+    stc
+    int 15h
+    jc failed
+    cmp ax,00a5h
+    jne failed
+    cmp cx,${words}
+    jne failed
+`;
+
+const SERVICES = `
+    jmp begin
+    table db 48 dup(0)
+begin:
+    xor ax,ax
+    mov ds,ax
+    mov es,ax
+    mov ah,88h
+    stc
+    int 15h
+    jc failed
+    cmp ax,2048
+    jne failed
+    ${BLOCK(0x7c41, 0x100001, 23)}
+    ${BLOCK(0x100001, 0x2fffd2, 23)}
+    ${BLOCK(0x2fffd2, 0x702, 23)}
+    mov si,7c41h
+    mov di,702h
+    mov cx,23
+    repe cmpsw
+    jne failed
+    in al,92h
+    cmp al,0
+    jne failed
+    mov ax,2401h
+    int 15h
+    jc failed
+    ${BLOCK(0x702, 0x1ffffd, 8)}
+    mov ax,2402h
+    int 15h
+    cmp ax,1
+    jne failed
+    mov ax,2403h
+    int 15h
+    cmp bx,2
+    jne failed
+    mov ax,2400h
+    int 15h
+    in al,92h
+    cmp al,0
+    jne failed
+    mov word ptr [table+18h],14     ; One byte short.
+    mov si,offset table
+    mov cx,8
+    mov ah,87h
+    int 15h
+    jnc failed
+    cmp ah,2
+    jne failed
+    mov ax,0c000h
+    int 15h
+    jnc failed
+    ${report}
+`;
+
+const reversed = (chip, prefix, count) => wires => wires.map(link => {
+    const [, pin] = link.to === chip ? new RegExp(`^${prefix}(\\d+)$`).exec(link.toTerminal) ?? [] : [];
+    return pin === undefined || Number(pin) >= count ? link : {...link, toTerminal: `${prefix}${count - 1 - Number(pin)}`};
+});
+
+const contents = board => board.describeTopology().parts.filter(({id}) => /^x?ram\d+$/.test(id))
+    .map(({id}) => [id, board.inspectMemory(id)]);
+
+function finish(board) {
+    const state = board.runPhases(120000);
+    assert.equal(state.cpu.status, 'halted');
+    return state;
+}
+
+for (const [name, source] of [['the A20 gate', GATE], ['INT 15h', SERVICES]]) {
+    for (const [hardware, options] of [['plain', {}], ['full', FULL], ['pipelined', {pipelining: true}]]) {
+        test(`${name}: both solvers agree on a ${hardware} board`, () => {
+            const [reference, compiled] = ['reference', 'compiled'].map(netBackend => {
+                const board = start(source, {...options, netBackend});
+                return {board, state: finish(board)};
+            });
+            assert.equal(compiled.state.postByte, PASS);
+            assert.deepEqual(compiled.state, reference.state);
+            assert.deepEqual(contents(compiled.board), contents(reference.board));
+        });
+    }
+
+    test(`${name}: direct batches and checkpoints keep every phase`, () => {
+        const permuted = wires => reversed('xram1', 'a', 19)(reversed('xram2', 'd', 8)(wires));
+        for (const options of [FULL, {...FULL, editWires: permuted}]) {
+            extended = 0;
+            const stepped = start(source, options), batched = start(source, options);
+            const saved = [];
+            let state = batched.snapshot();
+            for (let turn = 0; state.postByte === null || state.cpu.status !== 'halted'; turn++) {
+                assert.ok(state.phases < 120000);
+                state = batched.runPhases(BUDGETS[turn % BUDGETS.length]);
+                while (stepped.snapshot().phases < state.phases) {
+                    stepped.stepPhase();
+                    if (stepped.canCheckpoint() && stepped.snapshot().phases % 5 === 0) saved.push(stepped.saveCheckpoint());
+                }
+                assert.deepEqual(state, stepped.snapshot());
+            }
+            assert.equal(state.postByte, PASS);
+            assert.ok(extended > 4, String(extended));
+            const [open, closed] = [true, false].map(side => saved.filter(({a20Port}) => a20Port.latch !== 0 === side).slice(-5));
+            assert.ok(open.length > 1 && closed.length > 1);
+            for (const checkpoint of [...open, ...closed]) assert.deepEqual(start(source, {...options, checkpoint}).runPhases(120000), state);
+            assert.deepEqual(contents(batched), contents(stepped));
+        }
+    });
+}
+
+test('the block move fills the chips which its addresses select', () => {
+    const board = start(SERVICES);
+    finish(board);
+    const boot = assembleRaw(SERVICES, 0x7c00, {longJumps: true});
+    const at = address => board.inspectMemory(`xram${address & 3}`).bytes[(address & 0x1fffff) >>> 2];
+    const copy = base => Array.from({length: 16}, (_, i) => at(base + i));
+    for (const base of [0x100001, 0x2fffd2, 0x1ffffd]) assert.deepEqual(copy(base), [...boot.subarray(0x41, 0x51)]);
+});
+
+// The first pass leaves the gate open, and one word above 1 MiB.
+test('a reset opens the gate for the first fetch, and the ROM closes it again', () => {
+    const source = `
+        xor ax,ax
+        mov ds,ax
+        mov dx,0ffffh
+        mov es,dx
+        cmp word ptr [600h],1234h
+        je second
+        mov word ptr [600h],1234h
+        mov al,2
+        out 92h,al
+        mov word ptr es:[610h],4321h
+        mov al,0
+        out 92h,al
+        mov al,0feh
+        out 64h,al
+        hlt
+    second:
+        in al,92h
+        cmp al,0
+        jne failed
+        cmp word ptr es:[610h],1234h
+        jne failed
+        mov al,2
+        out 92h,al
+        cmp word ptr es:[610h],4321h
+        jne failed
+        ${report}`;
+    const [reference, compiled] = ['reference', 'compiled'].map(netBackend =>
+        finish(start(source, {resetPort: true, netBackend})));
+    assert.equal(compiled.postByte, PASS);
+    assert.deepEqual(compiled, reference);
+});
+
+test('the wires of the gate are what moves A20', () => {
+    const stuck = wires => wires.map(link => link.from === 'a20_port' && link.to === 'a20_gate' ?
+        {...link, from: 'inputs', fromTerminal: 'vcc'} : link);
+    assert.equal(finish(start(GATE, {editWires: stuck})).postByte, FAIL);
+});
+
+test('a drawn circuit has the gate, the chips and the reset port', () => {
+    const hardware = {...HARDWARE, resetPort: true};
+    const {board, options} = createI80386DXCircuitBoard(draw386Board(hardware, {chipsPerBoard: 3}).document, software(SERVICES));
+    assert.equal(options.extendedMemory, true);
+    assert.equal(options.resetPort, true);
+    board.stepPhase({reset: true});
+    assert.deepEqual(finish(board), finish(start(SERVICES, {resetPort: true})));
+});
+
+test('CMOS reports the memory with a valid checksum', () => {
+    const state = finish(start(`
+        jmp begin
+        read: out 70h,al
+        in al,71h
+        ret
+    begin:
+        mov al,18h
+        call read
+        mov ah,al
+        mov al,17h
+        call read
+        cmp ax,2048
+        jne failed
+        mov al,31h
+        call read
+        cmp al,8
+        jne failed
+        xor bx,bx
+        mov cx,1e10h
+    sum:
+        mov al,cl
+        call read
+        mov ah,0
+        add bx,ax
+        inc cl
+        dec ch
+        jnz sum
+        mov al,2eh
+        call read
+        mov ah,al
+        mov al,2fh
+        call read
+        cmp ax,bx
+        jne failed
+        ${report}`, {rtc: true}));
+    assert.equal(state.postByte, PASS);
+});
+
+test('the board refuses other port values, sizes and buses', () => {
+    const fast = start('mov al,3\nout 92h,al\nhlt');
+    assert.throws(() => fast.runPhases(120000), {code: 'UNSUPPORTED_A20_PORT_VALUE'});
+    const stock = start('in al,92h\nhlt', {extendedMemory: false});
+    assert.throws(() => stock.runPhases(120000), {code: 'FLOATING'});
+    assert.throws(() => start(GATE, {extendedMemory: 1}), TypeError);
+    assert.throws(() => start(GATE, {sramBytes: 0x40000}), RangeError);
+    assert.throws(() => start(GATE, {nativeBusModule: {}}), RangeError);
+});
