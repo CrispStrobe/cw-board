@@ -78,11 +78,9 @@ const R_OFF = 1e9;
 // max). The ideal high-Z input IS the model, and GMIN keeps every pin a real
 // node. See spec-updates/ideal-high-z-inputs.md.
 
-const SIZE = 32768;          // 32K x 8
-const ADDR_BITS = 15;        // a0 .. a14
+const ADDR_BITS = 15;        // a0 .. a14, 32K x 8
 const DATA_BITS = 8;         // d0 .. d7
 
-const ADDR = Array.from({ length: ADDR_BITS }, (_, i) => `a${i}`);
 const DATA = Array.from({ length: DATA_BITS }, (_, i) => `d${i}`);
 const IDEAL_READ_LEVELS = Object.freeze([
     Object.freeze({vTh: 0, rTh: R_OUT}),
@@ -97,13 +95,16 @@ function digitalReadDrives(byte) {
 const commitNothing = () => {};
 
 /**
- * One 32Kx8 parallel memory.
+ * One parallel memory, 32Kx8 unless it has more address pins.
  * @param {string} selPin   'csb' (SRAM) or 'ceb' (EEPROM) — pin 20.
- * @param {string[]} terminals  physical DIP-28 order.
+ * @param {string[]} terminals  physical DIP order.
  * @param {number} fill     power-on byte.
  * @param {boolean} eeprom  honour params.readOnly.
+ * @param {number} addressBits  number of address pins.
  */
-function parallelMemory(selPin, terminals, fill, eeprom) {
+function parallelMemory(selPin, terminals, fill, eeprom, addressBits = ADDR_BITS) {
+    const size = 2 ** addressBits;
+    const addressPins = Array.from({ length: addressBits }, (_, i) => `a${i}`);
     function advance(part, state, vcc, cycle, addr, sampleByte, deferWrite, ideal = false) {
         // Cycle turnaround: release the bus for one solve pass before
         // sampling or driving it, or the chip reads back its own
@@ -168,10 +169,10 @@ function parallelMemory(selPin, terminals, fill, eeprom) {
         terminals,
 
         init(part) {
-            const mem = new Uint8Array(SIZE).fill(fill);
+            const mem = new Uint8Array(size).fill(fill);
             const contents = part?.params?.contents;
             if (Array.isArray(contents) || ArrayBuffer.isView(contents)) {
-                const n = Math.min(SIZE, contents.length);
+                const n = Math.min(size, contents.length);
                 for (let i = 0; i < n; i++) mem[i] = contents[i] & 0xff;
             }
             return {
@@ -197,8 +198,8 @@ function parallelMemory(selPin, terminals, fill, eeprom) {
             const cycle = !selected ? 'idle' : we ? 'write' : oe ? 'read' : 'idle';
 
             let addr = 0;
-            for (let i = 0; i < ADDR_BITS; i++) {
-                if (read(ADDR[i]) > th) addr |= 1 << i;
+            for (let i = 0; i < addressBits; i++) {
+                if (read(addressPins[i]) > th) addr |= 1 << i;
             }
 
             return advance(part, state, vcc, cycle, addr, () => {
@@ -263,6 +264,21 @@ const DIP28 = (sel) => [
     'vcc', 'web', 'a13', 'a8', 'a9', 'a11', 'oeb',
     'a10', sel, 'd7', 'd6', 'd5', 'd4', 'd3',
 ];
+
+// JEDEC 32-pin 512Kx8 SRAM, also in package order:
+//   1 A18   2 A16   3 A14  4 A12  5 A7  6 A6  7 A5  8 A4
+//   9 A3   10 A2   11 A1  12 A0  13 D0 14 D1 15 D2 16 GND
+//  32 VCC  31 A15  30 A17 29 /WE 28 A13 27 A8 26 A9 25 A11
+//  24 /OE  23 A10  22 /CE 21 D7  20 D6 19 D5 18 D4 17 D3
+const DIP32 = [
+    'a18', 'a16', 'a14', 'a12', 'a7', 'a6', 'a5', 'a4',
+    'a3', 'a2', 'a1', 'a0', 'd0', 'd1', 'd2', 'gnd',
+    'vcc', 'a15', 'a17', 'web', 'a13', 'a8', 'a9', 'a11',
+    'oeb', 'a10', 'csb', 'd7', 'd6', 'd5', 'd4', 'd3',
+];
+
+/** A 512Kx8 SRAM for boards which bring their own model. It is not in the device catalogue. */
+export const createSRAM512K = () => parallelMemory('csb', DIP32, 0x00, false, 19);
 
 export function registerBusMemory() {
     // SRAM: volatile, powers up indeterminate — we choose 0x00.

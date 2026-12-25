@@ -39,7 +39,7 @@ const inOrder = values => values.every((value, index) => value === index);
  * `slots` maps a select net to its bank and place there. Returns null unless
  * the chip answers every address of its place with a byte of its own.
  */
-function recoverChip({id, readOnly}, nets, {slots, address, data, levels, outputEnable, writeEnable}) {
+function recoverChip({id, readOnly, addressPins}, nets, {slots, address, data, levels, outputEnable, writeEnable}) {
     const net = pin => nets.get(terminal(id, pin));
     const slot = slots.get(net(readOnly ? 'ceb' : 'csb'));
     if (!slot || slot.readOnly !== readOnly || levels.get(net('vcc')) !== 1 || levels.get(net('gnd')) !== 0 ||
@@ -53,8 +53,8 @@ function recoverChip({id, readOnly}, nets, {slots, address, data, levels, output
 
     const addressBits = [];
     let fixed = 0;
-    for (let pin = 0; pin < 15; pin++) {
-        const key = net(`a${pin}`);
+    for (const [pin, name] of addressPins.entries()) {
+        const key = net(name);
         if (levels.has(key)) {
             fixed |= levels.get(key) << pin;
             addressBits.push(null);
@@ -67,7 +67,7 @@ function recoverChip({id, readOnly}, nets, {slots, address, data, levels, output
     const plain = fixed === 0 && inOrder(byteOrder) && inOrder(addressBits.slice(0, slot.addressBits));
     const place = {bank: slot.bank, index: slot.index ?? lane, id};
     if (plain) return {...place, order: null};
-    const offsets = Uint16Array.from({length: 2 ** slot.addressBits}, (_, offset) =>
+    const offsets = Uint32Array.from({length: 2 ** slot.addressBits}, (_, offset) =>
         addressBits.reduce((sum, bit, pin) => bit === null ? sum : sum | (((offset >>> bit) & 1) << pin), fixed));
     const store = Uint8Array.from({length: 256}, (_, value) =>
         byteOrder.reduce((sum, bit, pin) => sum | (((value >>> bit) & 1) << pin), 0));

@@ -14,10 +14,12 @@ const INTERRUPT_REQUEST = 0x80;
 const CENTURY = 0x32;
 
 /** Setup bytes which AT programs read, with the checksum over 10h to 2Dh. */
-function setupBytes({memoryKiB, disketteType, equipment}) {
-    const setup = [[0x10, disketteType << 4], [0x14, equipment & 0xff], [0x15, memoryKiB & 0xff], [0x16, memoryKiB >>> 8]];
+function setupBytes({memoryKiB, extendedKiB = 0, disketteType, equipment}) {
+    const setup = [[0x10, disketteType << 4], [0x14, equipment & 0xff], [0x15, memoryKiB & 0xff], [0x16, memoryKiB >>> 8],
+        ...(extendedKiB ? [[0x17, extendedKiB & 0xff], [0x18, extendedKiB >>> 8]] : [])];
     const sum = setup.reduce((total, [, value]) => total + value, 0);
-    return [...setup, [0x2e, sum >>> 8], [0x2f, sum & 0xff], [CENTURY, 0x20]];
+    return [...setup, [0x2e, sum >>> 8], [0x2f, sum & 0xff],
+        ...(extendedKiB ? [[0x30, extendedKiB & 0xff], [0x31, extendedKiB >>> 8]] : []), [CENTURY, 0x20]];
 }
 
 /**

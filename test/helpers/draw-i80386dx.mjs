@@ -1,7 +1,5 @@
 import {createI80386DXMemoryBoard} from '../../src/experimental/i80386dx-memory-board.js';
 
-const PIN_COUNT = 28;
-
 function shuffled(items, random) {
     const result = [...items];
     for (let i = result.length - 1; i > 0; i--) {
@@ -20,18 +18,20 @@ export function draw386Board(options = {}, {seed = 1, chipsPerBoard = 4} = {}) {
     const {parts, wires} = createI80386DXMemoryBoard({enabled: true, cpuPackage: 'pga132', ...options}).describeTopology();
     const drawn = [], leads = new Map(), used = new Map(), names = new Map();
     // Chips carry no role: only their nets tell the bank and the byte lane.
-    const isChip = id => /^(ram|rom|text)\d+$/.test(id);
+    const isChip = id => /^(x?ram|rom|text)\d+$/.test(id);
     const chips = shuffled(parts.filter(({id}) => isChip(id)), random);
+    const pitch = Math.max(...chips.map(({terminals}) => terminals.length / 2)) + 1;
     chips.forEach(({id, terminals}, index) => {
-        const boardId = `bb${Math.floor(index / chipsPerBoard) + 1}`, first = (index % chipsPerBoard) * 15 + 1;
+        const boardId = `bb${Math.floor(index / chipsPerBoard) + 1}`, first = (index % chipsPerBoard) * pitch + 1;
         if (index % chipsPerBoard === 0) drawn.push({id: boardId, kind: 'breadboard', params: {size: 'full'}});
-        // A DIP straddles the gutter: pins 1 to 14 in row f, the others back along row e.
+        // A DIP straddles the gutter: half of its pins in row f, the others back along row e.
+        const half = terminals.length / 2;
         const leadMap = Object.fromEntries(terminals.map((terminal, pin) =>
-            [terminal, pin < PIN_COUNT / 2 ? `f${first + pin}` : `e${first + pin - PIN_COUNT / 2}`]));
+            [terminal, pin < half ? `f${first + pin}` : `e${first + pin - half}`]));
         const name = `IC${index + 1}`;
         names.set(id, name);
         for (const [terminal, hole] of Object.entries(leadMap)) leads.set(`${name}.${terminal}`, {boardId, hole});
-        drawn.push({id: name, kind: id.startsWith('rom') ? '28c256' : '62256', params: {}, seat: {boardId, leadMap}});
+        drawn.push({id: name, kind: id.startsWith('rom') ? '28c256' : id.startsWith('xram') ? 'as6c4008' : '62256', params: {}, seat: {boardId, leadMap}});
     });
     for (const {id, terminals} of parts) {
         if (id === 'cpu') {

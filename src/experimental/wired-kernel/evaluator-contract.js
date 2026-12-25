@@ -1,5 +1,6 @@
 /** Private admission certificates for owned, pure evaluator implementations. */
 import {bitPins,readBits} from '../digital-circuit.js';
+import {I80386DX_EXTENDED_BASE, I80386DX_EXTENDED_BYTES} from '../i80386dx-a20.js';
 import {WIRED_TEXT_BASE, WIRED_TEXT_PAGE_BYTES} from '../i80386dx-video-rom.js';
 const admitted=new WeakSet();
 function certifyKernelEvaluator(part,operation) {
@@ -51,9 +52,10 @@ export function createHarrisBusOwner({id='bus_owner',dmaTransfer=false}={}) {
     }},{kind:'bus-owner',dmaTransfer});
 }
 
-export function create386DXMemoryDecoder({romLowAlias, sramBytes, textMemory}) {
+export function create386DXMemoryDecoder({romLowAlias, sramBytes, textMemory, extendedMemory = false}) {
     if (![0x10000, 0x20000, 0x40000, 0xa0000].includes(sramBytes) ||
-        typeof romLowAlias !== 'boolean' || typeof textMemory !== 'boolean') {
+        typeof romLowAlias !== 'boolean' || typeof textMemory !== 'boolean' ||
+        typeof extendedMemory !== 'boolean' || (extendedMemory && sramBytes !== 0xa0000)) {
         throw new RangeError('386DX decoder configuration');
     }
     const ramChips = Math.ceil(sramBytes / 0x20000) * 4;
@@ -64,7 +66,8 @@ export function create386DXMemoryDecoder({romLowAlias, sramBytes, textMemory}) {
     const DECODE_INPUTS = [...ADDRESS, ...ENABLE, 'w_r', 'm_io'];
     const ramSelects = Array.from({length: ramChips}, (_, chip) => ramSelect(chip));
     const textSelects = textMemory ? ENABLE.map((_, lane) => textSelect(lane)) : [];
-    const outputs = ['rom_cs_n', 'ram_oe_n', 'ram_selected', 'post_selected', ...ramSelects, ...textSelects];
+    const extendedSelects = extendedMemory ? ENABLE.map((_, lane) => `xram${lane}_cs_n`) : [];
+    const outputs = ['rom_cs_n', 'ram_oe_n', 'ram_selected', 'post_selected', ...ramSelects, ...textSelects, ...extendedSelects];
     const SELECT_SHIFT = 4;
     const ALL_LANES = (1 << ENABLE.length) - 1;
     const inactiveSelects = (2 ** outputs.length - 1) & ~((1 << SELECT_SHIFT) - 1);
@@ -74,13 +77,16 @@ export function create386DXMemoryDecoder({romLowAlias, sramBytes, textMemory}) {
         const write = writeLevel === 1;
         const ram = memory && address >= 0 && address < sramBytes;
         const text = textMemory && memory && address >= WIRED_TEXT_BASE && address < WIRED_TEXT_BASE + WIRED_TEXT_PAGE_BYTES;
+        const extended = extendedMemory && memory && address >= I80386DX_EXTENDED_BASE &&
+            address < I80386DX_EXTENDED_BASE + I80386DX_EXTENDED_BYTES;
+        const sram = ram || text || extended;
         const rom = memory && !write && (address >= 0xffff0000 ||
             (romLowAlias && address >= 0xf0000 && address < 0x100000));
         const post = address === 0x80 && mode === 0 && write &&
             readLane(0) === 0 && readLane(1) === 1 && readLane(2) === 1 && readLane(3) === 1;
-        let levels = inactiveSelects | Number(!rom) | (Number(!(ram || text) || write) << 1) |
-            (Number(ram || text) << 2) | (Number(post) << 3);
-        if (ram || text) {
+        let levels = inactiveSelects | Number(!rom) | (Number(!sram || write) << 1) |
+            (Number(sram) << 2) | (Number(post) << 3);
+        if (sram) {
             let lanes = ALL_LANES;
             if (write) {
                 lanes = 0;
@@ -90,6 +96,7 @@ export function create386DXMemoryDecoder({romLowAlias, sramBytes, textMemory}) {
             }
             if (ram) levels &= ~(lanes << (SELECT_SHIFT + (address >>> 17) * ENABLE.length));
             if (text) levels &= ~(lanes << (SELECT_SHIFT + ramChips));
+            if (extended) levels &= ~(lanes << (SELECT_SHIFT + ramChips + textSelects.length));
         }
         return levels >>> 0;
     }
@@ -112,5 +119,6 @@ export function create386DXMemoryDecoder({romLowAlias, sramBytes, textMemory}) {
             return () => decode(address(), mode(), write(), readLane);
         }
     }, {kind: '386dx-memory-decoder', romLowAlias, sramBytes, textMemory,
-        textBase: WIRED_TEXT_BASE, textBytes: WIRED_TEXT_PAGE_BYTES});
+        textBase: WIRED_TEXT_BASE, textBytes: WIRED_TEXT_PAGE_BYTES,
+        ...(extendedMemory ? {extendedMemory} : {})});
 }
