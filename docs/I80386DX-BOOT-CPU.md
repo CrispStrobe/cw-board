@@ -1697,6 +1697,11 @@ image, once for each diskette. Byte 1Ch (Ctrl-\) in the console input puts the
 next one in the drive, and the one it replaces goes to the end of the queue. In
 a cooked terminal that key ends the process, so use `stty quit undef` first. All
 images need the size of the first. `--save-floppy` saves the one in the drive.
+A scripted run answered the installer's prompts and changed the diskettes on a
+blank 39 MiB disk (80 cylinders, 16 heads, 63 sectors). It unpacked all six
+and reported the installation complete after 78,150 million phases, in 59 minutes on a
+busy shared host. That disk then started the board to `C:\>` with upper memory,
+XMS and EMS. Its CD driver found no drive, as the board has none.
 
 Setup also uses indexed 16-bit displacements and absolute addresses
 that precede an immediate value. The adapter computes these addresses
