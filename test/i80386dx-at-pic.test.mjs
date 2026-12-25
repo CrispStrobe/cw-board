@@ -176,7 +176,7 @@ leave:
 
 for (const backend of ['reference', 'compiled']) {
     test(`${backend}: only special full nesting lets IRQ8 interrupt the handler of IRQ12`, () => {
-        for (const [icw4, ticks] of [[0x11, 1], [0x01, 0]]) {
+        for (const [icw4, ticks] of [[0x11, 1], [0x01, 0], [0x1d, 1], [0x0d, 0]]) {
             const state = run(boot(backend, nested(icw4, ticks), uartOn(12)));
             assert.equal(state.postByte, 0xa5, `ICW4 ${icw4}`);
             assert.deepEqual([state.picSecondary.isr, state.pic.isr], [0, 0]);
@@ -365,6 +365,16 @@ test('a drawn second PIC works like the stock one', () => {
     assert.deepEqual(run(board), expected);
 });
 
+test('buffered mode on both PICs leaves the clock interrupt as it is', () => {
+    const buffered = [[0x20, 0x11], [0x21, 0x08], [0x21, 0x04], [0x21, 0x0d], [0x21, 0xbb],
+        [0xa0, 0x11], [0xa1, 0x70], [0xa1, 0x02], [0xa1, 0x09], [0xa1, 0xff]].map(([port, value]) => `
+        mov al,${value}
+        out 0${port.toString(16)}h,al`).join('');
+    const state = run(boot('compiled', `cli${buffered}${PERIODIC}`));
+    assert.equal(state.postByte, 0xa5);
+    assert.deepEqual([state.picSecondary.isr, state.picSecondary.mask, state.pic.isr, state.pic.mask], [0, 0xfe, 0, 0xbb]);
+});
+
 test('the board refuses what its PICs cannot do', () => {
     assert.throws(() => createI80386DXMemoryBoard({enabled: true, atPIC: 1}), /atPIC/);
     assert.throws(() => createI80386DXMemoryBoard({enabled: true, atPIC: true}), /atPIC requires/);
@@ -375,5 +385,7 @@ test('the board refuses what its PICs cannot do', () => {
     assert.throws(setup(0xa0, [0x11, 0x70, 0x04]), /UNSUPPORTED_PIC_MODE.*ICW3/);
     assert.throws(setup(0xa0, [0x11, 0x70, 0x02, 0x03]), /UNSUPPORTED_PIC_MODE.*secondary/);
     assert.throws(setup(0xa0, [0x11, 0x70, 0x02, 0x11]), /UNSUPPORTED_PIC_MODE.*nesting/);
-    assert.throws(setup(0x20, [0x11, 0x08, 0x04, 0x09]), /UNSUPPORTED_PIC_MODE.*buffering/);
+    assert.throws(setup(0x20, [0x11, 0x08, 0x04, 0x09]), /UNSUPPORTED_PIC_MODE.*buffered.*primary/);
+    assert.throws(setup(0xa0, [0x11, 0x70, 0x02, 0x0d]), /UNSUPPORTED_PIC_MODE.*buffered.*secondary/);
+    assert.throws(setup(0x20, [0x11, 0x08, 0x04, 0x00]), /UNSUPPORTED_PIC_MODE.*8086 mode/);
 });

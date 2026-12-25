@@ -563,6 +563,9 @@ class Wired386DXPortB {
 }
 
 const PIC_SPECIAL_NESTING = 0x10;
+// Buffered mode makes SP#/EN# an output, and ICW4 then names the role which that pin gave.
+const PIC_BUFFERED = 0x08;
+const PIC_BUFFERED_PRIMARY = 0x04;
 
 /** ICW1 also restores fixed priority with IR7 lowest, and clears special mask mode. */
 class Wired8259 extends I8259 {
@@ -592,7 +595,7 @@ class Wired8259 extends I8259 {
 }
 
 function picInitialized(controller) {
-    return controller.initPhase === 0 && (controller.icw4 & ~(2 | PIC_SPECIAL_NESTING)) === 1;
+    return controller.initPhase === 0 && (controller.icw4 & 0xe1) === 1;
 }
 
 /** `cascade` is ICW3 of a PIC on the two-PIC board: the primary's slave inputs or the secondary's address. */
@@ -613,10 +616,14 @@ function validatePICAccess(controller, register, write, value, {cascade = null, 
         // The datasheet reserves automatic EOI for the primary.
         if (secondary && (value & 2)) throw new CircuitFault('UNSUPPORTED_PIC_MODE', 'the secondary PIC has no automatic EOI');
         // Special full nesting is for a primary with a slave.
-        const optional = cascade === null || secondary ? 2 : 2 | PIC_SPECIAL_NESTING;
+        const optional = 2 | PIC_BUFFERED | PIC_BUFFERED_PRIMARY | (cascade === null || secondary ? 0 : PIC_SPECIAL_NESTING);
         if ((value & ~optional) !== 1) {
             throw new CircuitFault('UNSUPPORTED_PIC_MODE',
-                `ICW4 must select 8086 mode without buffering${optional === 2 ? ' or special full nesting' : ''}`);
+                `ICW4 must select 8086 mode${optional & PIC_SPECIAL_NESTING ? '' : ' without special full nesting'}`);
+        }
+        if (cascade !== null && (value & PIC_BUFFERED) && Boolean(value & PIC_BUFFERED_PRIMARY) === secondary) {
+            throw new CircuitFault('UNSUPPORTED_PIC_MODE',
+                `buffered ICW4 must name the ${secondary ? 'secondary' : 'primary'} PIC as it is wired`);
         }
         return;
     }

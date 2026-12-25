@@ -242,7 +242,9 @@ and a data port at `0x21`. With `pit: true`, the board wires OUT0 to
 IR0 by default. The other IRQ inputs are grounded. The PIC latches a
 rising edge, retains masked requests, exposes INT through a probe, and
 supports explicit and automatic EOI, rotating priority and special mask mode.
-A second cascaded PIC, level triggering and buffered operation are refused.
+Buffered mode (ICW4 bit 3) is accepted and changes nothing, as the board has no
+buffer on SP#/EN#. Level triggering is refused, and so is a cascade without the
+[second PIC](#second-pic).
 The polling lesson keeps INTR idle and services the request by issuing OCW3
 and reading the poll word.
 
@@ -1781,7 +1783,8 @@ fault. ICW1 must select cascaded mode, and ICW3 must be 04h for the first PIC
 and 02h for the second. Automatic EOI faults on the second. The first also
 takes the special fully nested mode (ICW4 bit 4), in which IRQ8 can interrupt
 the handler of IRQ12. A handler must then end the interrupt on the first PIC
-only once the second has nothing left in service.
+only once the second has nothing left in service. In buffered mode, ICW4 bit 2
+must be set for the first PIC and clear for the second.
 
 With `rtc`, the clock drives IRQ8, and its periodic, alarm and update
 interrupts work. The other inputs of the second PIC are grounded; `editWires`

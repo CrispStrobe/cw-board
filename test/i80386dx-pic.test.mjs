@@ -52,6 +52,14 @@ for (const backend of ['reference', 'compiled']) {
         assert.equal(board.snapshot().postByte, 0);
     });
 
+    test(`${backend}: buffered mode polls like any other`, () => {
+        for (const icw4 of [0x09, 0x0d]) {
+            const board = boot(backend, [...initialize.slice(0, -4), ...out(data, icw4), ...startTimer, ...armPoll, ...sample]);
+            until(board, 'io-write', 0x80);
+            assert.equal(board.snapshot().postByte, 0x80);
+        }
+    });
+
     test(`${backend}: masking hides a latched request until the ROM unmasks it`, () => {
         const board = boot(backend, [
             ...initialize, ...out(data, 1), ...startTimer, ...armPoll, ...sample,
