@@ -1546,10 +1546,26 @@ With `systemServices`, INT 19h and a jump to the reset address also restart
 a running system, as `FDAPM WARMBOOT` does. The ROM resets the floppy
 controller and takes drive A back to track 0 before the usual bootstrap,
 which on its own expects a machine that has just been powered on. FreeDOS
-restarts to its prompt this way. `FDAPM COLDBOOT` writes to the keyboard
-controller at port 64h, which the board lacks, and faults. INT 17h reports a
-time-out, an I/O error and no paper, because there is no printer. DOS then
-shows its usual error for `PRN`.
+restarts to its prompt this way. INT 17h reports a time-out, an
+I/O error and no paper, because there is no printer. DOS then shows its usual error for `PRN`.
+
+`resetPort` adds the part of an AT keyboard controller which programs use to
+restart the machine. Command FEh at port 64h raises RESET of the CPU and its
+387 for 64 phases. The other devices keep their state, so the ROM needs
+`systemServices` to boot again. `FDAPM COLDBOOT` then returns to the prompt.
+A read of port 64h shows both buffers empty, any other command faults, and
+there is no keyboard behind it. The option needs the JavaScript bus.
+`--system-services` includes it on that bus. The pulse length is this board's
+choice, not a figure from a datasheet.
+
+`keyboardIRQ` moves the console's input from polling to IRQ4. Each byte from
+COM1 goes into the BIOS keyboard queue as it arrives, so typing ahead during
+disk work is kept. The queue holds 15 keys. When it is full, the next byte
+stays in the UART and the interrupt is off until INT 16h takes a key. A sender
+which checks for room, like the command line, then loses nothing. INT 14h
+receives from the same queue. A program which installs its own IRQ4 handler
+takes COM1 over. `--system-services` includes this option on the JavaScript
+bus.
 
 Setup also uses indexed 16-bit displacements and absolute addresses
 that precede an immediate value. The adapter computes these addresses

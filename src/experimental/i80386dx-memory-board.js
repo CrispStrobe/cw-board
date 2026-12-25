@@ -26,7 +26,8 @@ import {
     WIRED_TIMER_HOOK_ENTRY, WIRED_TIMER_IRQ_ENTRY
 } from './i80386dx-clock-rom.js';
 import {
-    assembleWiredKeyboard, WIRED_KEYBOARD_BUFFER_END, WIRED_KEYBOARD_BUFFER_START, WIRED_KEYBOARD_ENTRY
+    assembleWiredKeyboard, assembleWiredKeyboardIRQ, WIRED_KEYBOARD_BUFFER_END, WIRED_KEYBOARD_BUFFER_START,
+    WIRED_KEYBOARD_ENTRY, WIRED_KEYBOARD_IRQ_ENTRY
 } from './i80386dx-keyboard-rom.js';
 import {assembleWiredSerialInit, WIRED_SERIAL_INIT_ENTRY} from './i80386dx-serial-rom.js';
 import {
@@ -41,6 +42,7 @@ import {
 } from './i80386dx-system-rom.js';
 import {NPX_DATA_PORT, NPX_OPCODE_PORT, Wired386DXNPX} from './i80386dx-npx.js';
 import {NPX_PORT_BASE, NPX_PORT_IRQ, Wired386DXNPXPort} from './i80386dx-npx-port.js';
+import {RESET_PORT_BASE, Wired386DXResetPort} from './i80386dx-reset-port.js';
 import {RTC_BASE, Wired386DXRTC} from './i80386dx-rtc.js';
 import {joinNets, recoverMemoryMap} from './i80386dx-wiring.js';
 import {createMaskedBusMemorySettlement, DigitalBusMemoryAdapter, settleBusMemories} from './latched-memory-components.js';
@@ -286,7 +288,7 @@ function biosDataWordInterrupt(address) {
     ];
 }
 
-export function createI80386DXFloppyBootROM({cascade = true, int13 = false, floppyGeometry, serialTeletype = false, sramBytes = 0x10000, pit = false, rtc = false, atPIC = false, npx = false, npxPort = npx && atPIC, systemServices = false} = {}) {
+export function createI80386DXFloppyBootROM({cascade = true, int13 = false, floppyGeometry, serialTeletype = false, sramBytes = 0x10000, pit = false, rtc = false, atPIC = false, npx = false, npxPort = npx && atPIC, systemServices = false, keyboardIRQ = false} = {}) {
     if (!I80386DX_SRAM_BYTES.includes(sramBytes)) throw new RangeError('SRAM must be 64, 128, 256 or 640 KiB');
     const rom = createI80386DXBootROM();
     const diskette = int13 ? wiredDisketteParameters(floppyGeometry) : null;
@@ -357,8 +359,17 @@ export function createI80386DXFloppyBootROM({cascade = true, int13 = false, flop
             0xb0, 0x00, 0xe6, 0x40, 0xe6, 0x40              // Divisor 65,536
         ] : []),
         ...floppyTransferProgram({count: 512, destination: 0x7c00, cascade, pic: true, interrupts: true, atPIC}),
-        // Keep IRQ0 masked while the bootstrap waits on the floppy IRQ.
-        ...(int13 && pit ? [0xb0, atPIC ? 0xba : 0xbe, 0xe6, 0x21] : []),
+        ...(keyboardIRQ ? [
+            0x66, 0xb8, WIRED_KEYBOARD_IRQ_ENTRY & 0xff, WIRED_KEYBOARD_IRQ_ENTRY >>> 8, 0x00, 0xf0,
+            0x66, 0xa3, 0x30, 0x00,                          // Vector 0Ch points to the receive interrupt
+            0xba, 0xfc, 0x03, 0xb0, 0x0b, 0xee,             // MCR: DTR, RTS and OUT2, which gates IRQ4
+            0xba, 0xf9, 0x03, 0xb0, 0x00, 0xee,             // IER: off and on, for a new edge after a restart
+            0xb0, 0x01, 0xee                                 // Received data
+        ] : []),
+        // Keep IRQ0 and IRQ4 masked while the bootstrap waits on the floppy IRQ.
+        ...(int13 && (pit || keyboardIRQ) ? [
+            0xb0, (atPIC ? 0xbb : 0xbf) & (pit ? 0xfe : 0xff) & (keyboardIRQ ? 0xef : 0xff), 0xe6, 0x21
+        ] : []),
         ...floppyBootHandoff(0x7c00)
     ], bootstrap);
     if (int13) {
@@ -380,8 +391,9 @@ export function createI80386DXFloppyBootROM({cascade = true, int13 = false, flop
     if (atPIC) rom.set(assembleWiredPICSetup({rtc, npx: npxPort}), WIRED_PIC_SETUP_ENTRY);
     if (serialTeletype) {
         rom.set(assembleWiredVideo(COM1_BASE), WIRED_VIDEO_ENTRY);
-        rom.set(assembleWiredKeyboard(), WIRED_KEYBOARD_ENTRY);
-        rom.set(assembleWiredSerialInit(COM1_BASE), WIRED_SERIAL_INIT_ENTRY);
+        rom.set(assembleWiredKeyboard({irq: keyboardIRQ}), WIRED_KEYBOARD_ENTRY);
+        rom.set(assembleWiredSerialInit(COM1_BASE, {keyboardIRQ}), WIRED_SERIAL_INIT_ENTRY);
+        if (keyboardIRQ) rom.set(assembleWiredKeyboardIRQ(), WIRED_KEYBOARD_IRQ_ENTRY);
     }
     return rom;
 }
@@ -681,6 +693,8 @@ export function createI80386DXMemoryBoard({
     npx = false,
     npxPort = npx && atPIC,
     systemServices = false,
+    keyboardIRQ = false,
+    resetPort = false,
     editWires = wires => wires,
     checkpoint,
     nativeBusModule,
@@ -704,6 +718,8 @@ export function createI80386DXMemoryBoard({
     if (typeof npxPort !== 'boolean') throw new TypeError('npxPort');
     if (npxPort && !(npx && atPIC)) throw new RangeError('npxPort requires npx and atPIC');
     if (npx && nativeBusModule !== undefined) throw new RangeError('npx requires the JavaScript bus');
+    if (typeof resetPort !== 'boolean') throw new TypeError('resetPort');
+    if (resetPort && nativeBusModule !== undefined) throw new RangeError('resetPort requires the JavaScript bus');
     if (typeof isa8237 !== 'boolean' || typeof atDMA !== 'boolean') throw new TypeError('isa8237 and atDMA must be boolean');
     if (typeof floppy !== 'boolean' || typeof floppyWritable !== 'boolean') {
         throw new TypeError('floppy and floppyWritable must be boolean');
@@ -719,6 +735,8 @@ export function createI80386DXMemoryBoard({
     }
     if (typeof systemServices !== 'boolean') throw new TypeError('systemServices');
     if (systemServices && !floppyBIOS) throw new RangeError('systemServices requires floppyBIOS');
+    if (typeof keyboardIRQ !== 'boolean') throw new TypeError('keyboardIRQ');
+    if (keyboardIRQ && !(floppyBIOS && com1 === true)) throw new RangeError('keyboardIRQ requires floppyBIOS and COM1');
     if (floppyBIOS && rom !== undefined) throw new RangeError('floppyBIOS supplies the ROM');
     if (typeof rtc !== 'boolean') throw new TypeError('rtc');
     if (!rtc && rtcSeconds !== undefined) throw new RangeError('rtcSeconds requires the wired clock');
@@ -726,7 +744,7 @@ export function createI80386DXMemoryBoard({
     const diskette = floppy ? new Wired386DXFloppy(floppyImage, floppyGeometry, floppyWritable) : null;
     if (rom === undefined) {
         rom = floppyBIOS
-            ? createI80386DXFloppyBootROM({cascade: atDMA, int13: true, floppyGeometry: diskette.geometry, serialTeletype, sramBytes, pit, rtc, atPIC, npx, npxPort, systemServices})
+            ? createI80386DXFloppyBootROM({cascade: atDMA, int13: true, floppyGeometry: diskette.geometry, serialTeletype, sramBytes, pit, rtc, atPIC, npx, npxPort, systemServices, keyboardIRQ})
             : createI80386DXBootROM();
     }
     const cpuOptions = {enabled, interrupts, nmi, hold, serialTeletype, floppyBIOS, atPIC, pipelining, haltCycle, npx, npxPort, systemServices, nativeBusModule};
@@ -777,6 +795,7 @@ export function createI80386DXMemoryBoard({
     });
     const coprocessor = npx ? new Wired386DXNPX() : null;
     const coprocessorPort = npxPort ? new Wired386DXNPXPort() : null;
+    const restart = resetPort ? new Wired386DXResetPort() : null;
     let picOutputDirty = true;
     const slaves = atPIC ? 1 << SECONDARY_PIC_LEVEL : 0;
     const controller = pic ? new Wired8259({onInterrupt: () => { picOutputDirty = true; }}, slaves) : null;
@@ -790,6 +809,8 @@ export function createI80386DXMemoryBoard({
         validate: (register, write, value) => validateTimerAccess(register, write, value, speaker, !!nativePITModule)});
     if (portB) byteDevices.push({id: 'port_b', base: PORT_B_BASE, size: 4, core: portB,
         peek: () => portB.latch | (readPortTone() << 5), matches: register => register === 1});
+    if (restart) byteDevices.push({id: 'reset_port', base: RESET_PORT_BASE, size: 4, core: restart, peek: () => restart.peek(),
+        validate: (...args) => restart.validate(...args), matches: register => register === 0});
     if (dateClock) byteDevices.push({id: 'rtc', base: RTC_BASE, size: 2, core: dateClock, peek: register => dateClock.peek(register),
         validate: (...args) => {
             dateClock.sync(phases);
@@ -834,6 +855,8 @@ export function createI80386DXMemoryBoard({
         wordOutputs.push(ack, tc);
     }
     let previousIRQ = 0, picLevel = 0, previousSecondaryIRQ = 0;
+    // The keyboard controller's reset line joins the board's own at the CPU and the 387.
+    const cpuReset = part => restart ? wire('reset_port', 'cpu_reset', part, 'reset') : wire('inputs', 'reset', part);
     const packageInputs = pga ? {...I80386DX_PGA_IDLE_INPUTS, clk2: 1} : {};
     if (interrupts) delete packageInputs.intr;
     if (nmi) delete packageInputs.nmi;
@@ -855,7 +878,7 @@ export function createI80386DXMemoryBoard({
         ...['ads_n', 'w_r'].map(pin => wire('cpu', pin, 'control')),
         ...['ram_selected', 'post_selected'].map(pin => wire('decode', pin, 'control')),
         wire('control', 'ready_n', 'cpu'),
-        ...['reset', 'bs16_n'].map(pin => wire('inputs', pin, 'cpu')),
+        cpuReset('cpu'), wire('inputs', 'bs16_n', 'cpu'),
         ...DATA.slice(0, 8).map(pin => wire('cpu', pin, 'post'))
     ];
     if (haltCycle) {
@@ -873,10 +896,10 @@ export function createI80386DXMemoryBoard({
         parts.push({id: 'npx', pins: ['nps1_n', 'nps2', 'cmd0_n', 'sten', 'w_r', 'reset', ...NPX_STATUS, ...DATA],
             outputs: [...NPX_STATUS, ...DATA]});
         wires.push(wire('cpu', 'm_io', 'npx', 'nps1_n'), wire('cpu', 'a31', 'npx', 'nps2'), wire('cpu', 'a2', 'npx', 'cmd0_n'),
-            wire('inputs', 'vcc', 'npx', 'sten'), wire('cpu', 'w_r', 'npx'), npxPort ? wire('npx_port', 'npx_reset', 'npx', 'reset') : wire('inputs', 'reset', 'npx'),
+            wire('inputs', 'vcc', 'npx', 'sten'), wire('cpu', 'w_r', 'npx'), npxPort ? wire('npx_port', 'npx_reset', 'npx', 'reset') : cpuReset('npx'),
             ...NPX_STATUS.flatMap(pin => npxPort ?
                 [wire('npx', pin, 'npx_port', `npx_${pin}`), wire('npx_port', pin, 'cpu')] : [wire('npx', pin, 'cpu')]),
-            ...(npxPort ? [wire('inputs', 'reset', 'npx_port')] : []), ...DATA.map(pin => wire('cpu', pin, 'npx')));
+            ...(npxPort ? [cpuReset('npx_port')] : []), ...DATA.map(pin => wire('cpu', pin, 'npx')));
     }
     const Bus = nativeBusModule === undefined ? I80386DXBus : NativeI80386DXBus;
     const dmaBus = dma ? new Bus({enabled, module: nativeBusModule}) : null;
@@ -918,14 +941,15 @@ export function createI80386DXMemoryBoard({
     const floppyIRQ = Boolean(diskette && controller);
     const secondaryOutputs = ['hold_out', 'dack4_n', 'word_grant', ...wordOutputs];
     const devicePins = {dma_secondary: ['dreq4', 'hlda', 'eop_n', ...wordInputs, ...secondaryOutputs], isa_dma: ['dreq2', 'dack2_n', 'tc', 'eop_n'], com1: uartIRQ ? ['irq'] : [], fdc: floppyIRQ ? ['irq6'] : [], pit: ['clk0', 'gate0', 'reset', 'out0', ...(speaker ? ['clk2', 'gate2', 'out2'] : [])], port_b: ['gate2', 'speaker_data', 'out2'], pic: ['reset', ...PIC_IRQ, 'int', ...(interrupts ? ['inta_n'] : []), ...(secondary ? CASCADE_ADDRESS : [])],
-        rtc: [...(clockIRQ ? ['irq'] : []), ...(nmi ? ['nmi_in', 'nmi'] : [])], npx_port: ['reset', ...NPX_PORT_INPUTS, ...NPX_PORT_OUTPUTS, 'npx_reset'], pic_secondary: ['reset', ...PIC_IRQ, 'int', 'inta_n', ...CASCADE_ADDRESS]};
+        rtc: [...(clockIRQ ? ['irq'] : []), ...(nmi ? ['nmi_in', 'nmi'] : [])], npx_port: ['reset', ...NPX_PORT_INPUTS, ...NPX_PORT_OUTPUTS, 'npx_reset'], reset_port: ['reset', 'cpu_reset'], pic_secondary: ['reset', ...PIC_IRQ, 'int', 'inta_n', ...CASCADE_ADDRESS]};
     const deviceOutputs = {dma_secondary: secondaryOutputs, isa_dma: ['dack2_n', 'tc'], com1: devicePins.com1, fdc: devicePins.fdc, pit: speaker ? ['out0', 'out2'] : ['out0'], port_b: ['gate2', 'speaker_data'], pic: ['int', ...(secondary ? CASCADE_ADDRESS : [])],
-        rtc: devicePins.rtc.filter(pin => pin !== 'nmi_in'), npx_port: [...NPX_PORT_OUTPUTS, 'npx_reset'], pic_secondary: ['int']};
+        rtc: devicePins.rtc.filter(pin => pin !== 'nmi_in'), npx_port: [...NPX_PORT_OUTPUTS, 'npx_reset'], reset_port: ['cpu_reset'], pic_secondary: ['int']};
     for (const {id} of byteDevices) {
         parts.push({id, pins: [...BYTE_IO_PINS, ...(devicePins[id] ?? [])],
             outputs: [...DATA, ...(deviceOutputs[id] ?? [])]});
         wires.push(...BYTE_IO_PINS.map(pin => wire('cpu', pin, id)));
     }
+    if (restart) wires.push(wire('inputs', 'reset', 'reset_port'));
     if (timer) {
         parts.push({id: 'pit_clock', pins: ['clk'], outputs: ['clk']}, {id: 'pit_probe', pins: ['in']});
         wires.push(wire('pit_clock', 'clk', 'pit', 'clk0'), wire('inputs', 'reset', 'pit'),
@@ -1257,6 +1281,9 @@ export function createI80386DXMemoryBoard({
         ...Object.fromEntries(['nps1_n', 'nps2', 'cmd0_n', 'sten', 'w_r', 'reset'].map(pin => [pin, bindInput('npx', pin)])),
         drive: Object.fromEntries(NPX_STATUS.map(pin => [pin, bindOutput('npx', pin)]))
     };
+    const readRestartReset = restart ? bindInput('reset_port', 'reset') : null;
+    const readCPUReset = restart ? bindInput('cpu', cpuTerminal('reset')) : null;
+    const driveCPUReset = restart ? bindOutput('reset_port', 'cpu_reset') : null;
     const coprocessorPortPins = !npxPort ? null : {
         reset: bindInput('npx_port', 'reset'),
         read: Object.fromEntries(NPX_PORT_INPUTS.map(pin => [pin, bindInput('npx_port', pin)])),
@@ -1693,6 +1720,12 @@ export function createI80386DXMemoryBoard({
             if (reset || peripheralOutputsDirty) inputsChanged = drivePeripheralOutputs(reset) || inputsChanged;
             if (inputsChanged) circuit.settle();
             if (nmiGate && nmiGate.drive(Number(nmiGate.read() === 1 && !dateClock.nmiMasked))) circuit.settle();
+            if (restart) {
+                if (reset) restart.reset();
+                if (driveCPUReset(restart.advance(readRestartReset()))) circuit.settle();
+            }
+            // A CPU in reset has dropped its bus cycle.
+            const cpuInReset = restart ? readCPUReset() === 1 : reset;
             if (npxPort) {
                 const {reset: readReset, driveReset} = coprocessorPortPins;
                 if (driveReset(coprocessorPort.advanceReset(readReset()))) circuit.settle();
@@ -1844,7 +1877,7 @@ export function createI80386DXMemoryBoard({
             const nextWritingRam = write && !halting && readRAMSelect() === 1;
             posting = nextPosting;
             writingRam = nextWritingRam;
-            if (reset || !busActive) busPhase = 0;
+            if (cpuInReset || !busActive) busPhase = 0;
             else if (busPhase || addressIssued || readAddressStrobe() === 0) busPhase++;
             if (busPhase < 2) {
                 pipelinedCycle = addressIssued && busPhase === 1;
@@ -2318,6 +2351,7 @@ export function createI80386DXMemoryBoard({
             if (picInputsChanged()) sampleAfterPICReset = true;
             if (sampleAfterPICReset || picOutputDirty) return false;
         }
+        if (restart && !restart.idle) return false;
         if (npxPort) {
             if (coprocessorPortChanged()) resampleCoprocessorPort = true;
             if (resampleCoprocessorPort || !coprocessorPort.resetIdle) return false;
@@ -2557,6 +2591,7 @@ export function createI80386DXMemoryBoard({
         ...(atPIC ? {atPIC} : {}),
         ...(npx ? {npx} : {}),
         ...(npxPort ? {npxPort} : {}),
+        ...(resetPort ? {resetPort} : {}),
         wires: editedWires
     });
     const checkpointFormat = 'bw-wired-386dx-v1';
@@ -2584,6 +2619,7 @@ export function createI80386DXMemoryBoard({
             ...(dateClock ? {rtc: dateClock.getState()} : {}),
             ...(npx ? {npx: coprocessor.getState()} : {}),
             ...(npxPort ? {npxPort: {...coprocessorPort.getState(), resample: resampleCoprocessorPort}} : {}),
+            ...(restart ? {resetPort: restart.getState()} : {}),
             ...(secondary ? {secondary: {pic: secondary.getState(), inputs: previousSecondaryIRQ, sampleAfterSecondaryReset}} : {}),
             switches: [...eopInputs].map(([id, input]) => [id, input.asserted]),
             serialOutput, releaseData: [...dataDriversToRelease],
@@ -2640,6 +2676,7 @@ export function createI80386DXMemoryBoard({
             coprocessorPort.setState(state.npxPort);
             resampleCoprocessorPort = state.npxPort.resample;
         }
+        restart?.setState(state.resetPort);
         controller?.setState(state.controller);
         if (secondary) {
             secondary.setState(state.secondary.pic);
@@ -2684,7 +2721,7 @@ export function createI80386DXMemoryBoard({
     }
 
     async function createNativeMemoryRegion(wasmBytes) {
-        if (phases || atDMA || dma || pic || nmi || hold || floppy || speaker || haltCycle || rtc || npx) {
+        if (phases || atDMA || dma || pic || nmi || hold || floppy || speaker || haltCycle || rtc || npx || resetPort) {
             throw new CircuitFault('UNSUPPORTED_NATIVE_REGION',
                 'requires an unclocked board with ROM, SRAM, and optional COM1 and PIT');
         }

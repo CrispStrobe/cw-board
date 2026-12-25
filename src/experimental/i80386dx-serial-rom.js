@@ -1,4 +1,5 @@
 import {assembleRaw} from '../i8086-asm.js';
+import {WIRED_KEYBOARD_ENTRY} from './i80386dx-keyboard-rom.js';
 
 export const WIRED_SERIAL_INIT_ENTRY = 0xb00;
 
@@ -7,7 +8,14 @@ const BAUD_DIVISORS = [1047, 768, 384, 192, 96, 48, 24, 12];
 // Bound polled I/O even when the board is configured without a PIT.
 const SERIAL_POLL_LIMIT = 128;
 
-export function assembleWiredSerialInit(com1Base) {
+// With the keyboard on IRQ4, received bytes are in the keyboard queue. INT 16h
+// reads them from there, and AH=01h leaves ZF clear if there is one.
+const KEYBOARD = `
+        pushf
+        db 9ah
+        dw ${WIRED_KEYBOARD_ENTRY}, 0f000h`;
+
+export function assembleWiredSerialInit(com1Base, {keyboardIRQ = false} = {}) {
     return assembleRaw(`
         push bx
         push cx
@@ -60,10 +68,10 @@ export function assembleWiredSerialInit(com1Base) {
         mov al,cl
         out dx,al
         mov dx,${com1Base + 1}
-        xor al,al
+        ${keyboardIRQ ? 'mov al,1' : 'xor al,al'}
         out dx,al
         mov dx,${com1Base + 4}
-        mov al,3
+        mov al,${keyboardIRQ ? '0bh' : '3'}
         out dx,al
     status:
         mov dx,${com1Base + 5}
@@ -71,6 +79,11 @@ export function assembleWiredSerialInit(com1Base) {
         mov ah,al
         inc dx
         in al,dx
+        ${keyboardIRQ ? `mov cx,ax
+        mov ah,1${KEYBOARD}
+        mov ax,cx
+        jz finish
+        or ah,1` : ''}
         jmp finish
 
     transmit:
@@ -94,22 +107,26 @@ export function assembleWiredSerialInit(com1Base) {
         mov cx,${SERIAL_POLL_LIMIT}
         mov dx,${com1Base + 5}
     wait_rx:
-        in al,dx
+        ${keyboardIRQ ? `mov ah,1${KEYBOARD}
+        jnz read_byte` : `in al,dx
         test al,1
-        jnz read_byte
+        jnz read_byte`}
         loop wait_rx
+        ${keyboardIRQ ? 'in al,dx' : ''}
     timeout:
         or al,80h
         mov ah,al
         xor al,al
         jmp finish
     read_byte:
-        mov ah,al
+        ${keyboardIRQ ? `xor ah,ah${KEYBOARD}
+        mov ah,61h
+        jmp finish` : `mov ah,al
         mov dx,${com1Base}
         in al,dx
-        jmp finish
+        jmp finish`}
 
     divisors:
         dw ${BAUD_DIVISORS.join(', ')}
-    `, WIRED_SERIAL_INIT_ENTRY);
+    `, WIRED_SERIAL_INIT_ENTRY, {longJumps: keyboardIRQ});
 }
