@@ -84,6 +84,92 @@ for (const backend of ['reference', 'compiled']) {
     });
 }
 
+// Phases between two POST writes around the wait. The PIT has a clock in every eight phases.
+function waitClocks(netBackend, setup, microseconds) {
+    const media = createI80386DXFloppyBootImage();
+    media.floppyImage.set(assembleRaw(`
+        ${setup}
+        mov si,1234h
+        mov bx,5678h
+        mov cx,${microseconds >>> 16}
+        mov dx,${microseconds & 0xffff}
+        mov al,1
+        out 80h,al
+        mov ax,8600h
+        stc
+        int 15h
+        jc failed
+        cmp ax,8600h
+        jne failed
+        cmp cx,${microseconds >>> 16}
+        jne failed
+        cmp dx,${microseconds & 0xffff}
+        jne failed
+        cmp si,1234h
+        jne failed
+        cmp bx,5678h
+        jne failed
+        mov al,2
+        jmp report
+    failed:
+        mov al,0ffh
+    report:
+        out 80h,al
+        hlt
+        jmp report`, 0x7c00));
+    const board = createI80386DXMemoryBoard({
+        enabled: true, cpuPackage: 'pga132', netBackend, atDMA: true, floppy: true,
+        floppyBIOS: true, pic: true, interrupts: true, pit: true, systemServices: true, ...media
+    });
+    board.stepPhase({reset: true});
+    const until = value => {
+        let phases = 0;
+        while (board.snapshot().postByte !== value) {
+            assert.notEqual(board.snapshot().postByte, 0xff);
+            assert.ok(phases < 4000000, `no POST ${value}`);
+            board.runPhases(64);
+            phases += 64;
+        }
+        return phases;
+    };
+    until(1);
+    return until(2) / 8;
+}
+
+const timerModes = {
+    'as the BIOS sets it': '',
+    'in mode 2 with a short divisor': 'mov al,34h\nout 43h,al\nmov al,0\nout 40h,al\nmov al,8\nout 40h,al',
+    'in mode 3 with a short divisor': 'mov al,36h\nout 43h,al\nmov al,0\nout 40h,al\nmov al,8\nout 40h,al'
+};
+for (const [name, setup] of Object.entries(timerModes)) {
+    test(`compiled: INT 15h AH=86h waits at least the time asked with counter 0 ${name}`, () => {
+        for (const microseconds of [0, 1000, 70000]) {
+            const clocks = waitClocks('compiled', setup, microseconds);
+            const asked = microseconds * 1.193182;
+            assert.ok(clocks >= asked && clocks < asked * 1.1 + 1000, `${microseconds} us took ${clocks} clocks`);
+        }
+    });
+}
+
+test('reference: INT 15h AH=86h waits as on the compiled board', () => {
+    assert.equal(waitClocks('reference', '', 200), waitClocks('compiled', '', 200));
+});
+
+test('compiled: INT 15h AH=86h refuses a wait which overflows the timer count', () => {
+    const result = run('compiled', `
+        mov ax,8600h
+        mov cx,0ffffh
+        clc
+        int 15h
+        mov al,5ah
+        jc report
+        mov al,0ffh
+    report:
+        out 80h,al
+        hlt`, {pit: true});
+    assert.equal(result.postByte, 0x5a);
+});
+
 test('compiled: text functions with arguments the screen cannot show still fault', () => {
     for (const setup of ['mov ax,0b00h', 'mov ax,1104h\nmov bl,1', 'mov ax,1300h\nmov bh,1']) {
         assert.throws(() => run('compiled', `${setup}\nint 10h\nhlt`, {com1: true}), {code: 'UNSUPPORTED_BOOT_OPCODE'});
