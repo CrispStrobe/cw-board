@@ -121,23 +121,28 @@ export const createFetchedInstructions = () => new Array(FETCHED_ENTRIES).fill(n
 
 /** Fetch the instruction at `address` from the store; false if it does not end within `available` bytes. */
 function fetchWhole(entry, store, address, available, default32) {
-    const {bytes} = entry;
+    const {bytes} = entry, known = entry.default32 === default32 ? entry.length : 0;
     entry.address = -1;
-    let count = 0, length = 1;
+    entry.length = 0;
+    // A write next to the instruction leaves its bytes and what follows from them.
+    let count = 0, length = 1, same = true;
     while (count < length) {
         if (length > available) return false;
         while (count < length) {
             const byte = store.read(address + count, 1);
             if (byte < 0) return false;
+            if (bytes[count] !== byte) same = false;
             bytes[count++] = byte;
         }
-        length = i80386InstructionLength(bytes, count, default32);
+        length = same && known ? known : i80386InstructionLength(bytes, count, default32);
     }
     entry.default32 = default32;
     entry.length = length;
-    entry.locks = locksBus(bytes, length);
-    entry.whole = !needsPath(bytes, length);
-    entry.plan = entry.whole ? planFlat(bytes, length, default32) : null;
+    if (!same || !known) {
+        entry.locks = locksBus(bytes, length);
+        entry.whole = !needsPath(bytes, length);
+        entry.plan = entry.whole ? planFlat(bytes, length, default32) : null;
+    }
     entry.firstStamp = store.stamps[stampOf(address)];
     entry.lastStamp = store.stamps[stampOf(address + length - 1)];
     entry.address = address;
