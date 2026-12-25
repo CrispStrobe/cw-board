@@ -2251,7 +2251,8 @@ export function createI80386DXMemoryBoard({
                 if (isROM(address)) return gather(romCells, address & 3, (address & 0xffff) >>> 2, width);
                 if (isText(address)) return gather(textCells, address & 3, (address & 0xffff) >>> 2, width);
                 if (isExtended(address)) return gather(extendedCells, address & 3, extendedOffset(address), width);
-                return -1;
+                // No bank is selected, and the recovered map has every resistor in place.
+                return openBus ? 2 ** (width * 8) - 1 : -1;
             },
             // Four code bytes from one region, or -1 where they are not that simple.
             peekCode(address) {

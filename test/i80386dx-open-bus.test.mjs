@@ -5,6 +5,7 @@ import {CompiledDigitalCircuit} from '../src/experimental/compiled-digital-circu
 import {DigitalCircuit} from '../src/experimental/digital-circuit.js';
 import {createI80386DXCircuitBoard} from '../src/experimental/i80386dx-circuit.js';
 import {createI80386DXFloppyBootImage, createI80386DXMemoryBoard} from '../src/experimental/i80386dx-memory-board.js';
+import {I80386DXPGA} from '../src/experimental/i80386dx-pga.js';
 import {draw386Board} from './helpers/draw-i80386dx.mjs';
 
 const PASS = 0x5a;
@@ -57,6 +58,22 @@ report:
     out 80h,al
     hlt
 `;
+
+// Reads of empty memory which direct batches carried out.
+let direct = 0;
+const counted = new WeakSet();
+const {runMemoryCycles} = I80386DXPGA.prototype;
+I80386DXPGA.prototype.runMemoryCycles = function(limit, interruptLevel, store) {
+    if (!counted.has(store)) {
+        counted.add(store);
+        const {read} = store;
+        store.read = function(address, width) {
+            if (address >= 0xd0000 && address < 0xe0000) direct++;
+            return read.call(this, address, width);
+        };
+    }
+    return runMemoryCycles.call(this, limit, interruptLevel, store);
+};
 
 function software(source) {
     const media = createI80386DXFloppyBootImage();
@@ -123,6 +140,7 @@ for (const [hardware, options] of [['plain', {}], ['full', FULL], ['pipelined', 
 }
 
 test('direct batches and checkpoints keep every phase', () => {
+    direct = 0;
     const stepped = start(PROBE, FULL), batched = start(PROBE, FULL), saved = [];
     let state = batched.snapshot();
     for (let turn = 0; state.postByte === null || state.cpu.status !== 'halted'; turn++) {
@@ -135,6 +153,7 @@ test('direct batches and checkpoints keep every phase', () => {
         assert.deepEqual(state, stepped.snapshot());
     }
     assert.equal(state.postByte, PASS);
+    assert.ok(direct > 4, String(direct));
     assert.ok(saved.length > 5);
     for (const checkpoint of saved.slice(-10)) {
         assert.deepEqual(start(PROBE, {...FULL, checkpoint}).runPhases(120000), state);
@@ -165,4 +184,61 @@ test('a board without the option still faults', () => {
     assert.throws(() => run('mov dx,5658h\nout dx,al\nhlt'), {code: 'UNMAPPED_CYCLE'});
     assert.throws(() => start(PROBE, {openBus: 1}), TypeError);
     assert.throws(() => start(PROBE, {nativeBusModule: {}}), RangeError);
+});
+
+// Read-modify-write, code fetches and addresses above the last bank.
+test('batches leave the same state behind an empty address', () => {
+    const source = `
+        cli
+        xor ax,ax
+        mov ds,ax
+        mov al,2
+        out 92h,al
+        mov word ptr [5f0h],15
+        mov word ptr [5f2h],600h
+        mov word ptr [5f4h],0
+        mov word ptr [608h],0ffffh
+        mov word ptr [60ah],0
+        mov word ptr [60ch],9200h
+        mov word ptr [60eh],0cfh
+        db 0fh, 01h, 16h, 0f0h, 05h     ; lgdt [5f0h]
+        db 0fh, 20h, 0c0h               ; mov eax,cr0
+        or al,1
+        db 0fh, 22h, 0c0h
+        jmp short flush
+    flush:
+        mov bx,8
+        mov es,bx
+        and al,0feh
+        db 0fh, 22h, 0c0h
+        mov cx,40
+        db 66h, 0bfh
+        dd 2ffff9h                      ; mov edi,2ffff9h
+    scan:
+        db 26h, 67h, 66h, 8bh, 07h      ; mov eax,es:[edi]
+        db 66h, 01h, 0c5h               ; add ebp,eax
+        db 26h, 67h, 0feh, 07h          ; inc byte ptr es:[edi]
+        db 26h, 67h, 0f7h, 17h          ; not word ptr es:[edi]
+        db 66h, 47h                     ; inc edi
+        loop scan
+        mov ax,0d000h
+        mov ds,ax
+        xor si,si
+        mov cx,20
+    copy:
+        lodsw
+        add dx,ax
+        loop copy
+        mov al,5ah
+        out 80h,al
+        hlt
+    `;
+    const [stepped, batched] = [0, 1].map(() => start(source, FULL));
+    const state = batched.runPhases(60000);
+    while (stepped.snapshot().phases < state.phases) stepped.stepPhase();
+    assert.equal(state.postByte, PASS);
+    assert.deepEqual(state, stepped.snapshot());
+    // The last byte of memory, 2FFFFFh. The writes past it went nowhere.
+    assert.equal(batched.inspectMemory('xram3').bytes[0x3ffff], 0xff);
+    for (let lane = 0; lane < 4; lane++) assert.deepEqual(batched.inspectMemory(`xram${lane}`), stepped.inspectMemory(`xram${lane}`));
 });

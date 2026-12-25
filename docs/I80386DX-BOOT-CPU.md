@@ -1592,6 +1592,13 @@ needs the JavaScript bus and is `--open-bus` on the command line.
 With `openBus` and `extendedMemory`, JEMM386 5.86 loads after HimemX 3.39. It
 runs FreeDOS in virtual 8086 mode with paging, and `MEM /C` reports 192 KiB of
 upper memory and 2,032 KiB of expanded memory, both mapped from the 2 MiB.
+Direct batches read empty memory too. JEMM386 scans 192 KiB of it a byte at a
+time, and the start to the prompt fell from 11.4 to 7.0 s of host CPU for the
+same 86,356,678 phases (two runs each on a shared host, all within 0.1 s).
+
+Programs with 32-bit DOS extenders run on this board: CWSDPMI, HDPMI32 and
+PMODE/W. An LZOP archive made here passes LZOP's own test and MD5SUM matches the
+host, both with JEMM386 and without. LPQ1 stops for lack of memory.
 
 `keyboardIRQ` moves the console's input from polling to IRQ4. Each byte from
 COM1 goes into the BIOS keyboard queue as it arrives, so typing ahead during
