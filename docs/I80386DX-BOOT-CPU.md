@@ -1546,10 +1546,17 @@ With `systemServices`, INT 19h and a jump to the reset address also restart
 a running system, as `FDAPM WARMBOOT` does. The ROM resets the floppy
 controller and takes drive A back to track 0 before the usual bootstrap,
 which on its own expects a machine that has just been powered on. FreeDOS
-restarts to its prompt this way. `FDAPM COLDBOOT` writes to the keyboard
-controller at port 64h, which the board lacks, and faults. INT 17h reports a
-time-out, an I/O error and no paper, because there is no printer. DOS then
-shows its usual error for `PRN`.
+restarts to its prompt this way. INT 17h reports a time-out, an
+I/O error and no paper, because there is no printer. DOS then shows its usual error for `PRN`.
+
+`resetPort` adds the part of an AT keyboard controller which programs use to
+restart the machine. Command FEh at port 64h raises RESET of the CPU and its
+387 for 64 phases. The other devices keep their state, so the ROM needs
+`systemServices` to boot again. `FDAPM COLDBOOT` then returns to the prompt.
+A read of port 64h shows both buffers empty, any other command faults, and
+there is no keyboard behind it. The option needs the JavaScript bus.
+`--system-services` includes it on that bus. The pulse length is this board's
+choice, not a figure from a datasheet.
 
 Setup also uses indexed 16-bit displacements and absolute addresses
 that precede an immediate value. The adapter computes these addresses

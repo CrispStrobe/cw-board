@@ -131,6 +131,9 @@ test('raw floppy CLI adds the INT 15h services on request', context => {
         mov ax,8800h
         int 15h
         jc failed
+        in al,64h
+        test al,3
+        jnz failed
         mov al,5ah
         jmp report
     failed:
