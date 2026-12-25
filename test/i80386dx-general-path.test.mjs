@@ -299,9 +299,10 @@ const bareRegisters = cpu => registersOf(structuredClone({
     gdtr: cpu.gdtr, idtr: cpu.idtr, shutdown: cpu.shutdown
 }));
 
+const TASK_JUMP = [0xea, 0, 0x90, 0, 0, SELECTORS.tss2, 0];
 const DEBUG_CODE = [[0xf1], [0x0f, 0x23, 0xf8], [0x0f, 0x23, 0xc0], [0x0f, 0x21, 0xf0], [0x0f, 0x21, 0xe8], [0xf3, 0xa4], [0xf3, 0xab],
     [0xa5], [0x8e, 0xd0], [0x50], [0x58], [0x90], [0xcf],
-    [0xea, 0, 0x90, 0, 0, SELECTORS.tss2, 0], [0xcd, 9]];
+    TASK_JUMP, [0xcd, 9]];
 
 /** Breakpoints around the code, the operands and the stack, and a task which traps when it starts. */
 function addBreakpoints(state, image, code, next) {
@@ -322,6 +323,11 @@ function addBreakpoints(state, image, code, next) {
     for (let count = next(4); count > 0; count--) {
         const piece = DEBUG_CODE[next(DEBUG_CODE.length)];
         code.splice(next(16), piece.length, ...piece);
+    }
+    // Some runs start with a jump to the task which traps.
+    if (!next(12)) {
+        image[SECOND_TSS + 0x64] = 1;
+        code.splice(0, TASK_JUMP.length, ...TASK_JUMP);
     }
 }
 
