@@ -59,17 +59,22 @@ report:
     hlt
 `;
 
-// Reads of empty memory which direct batches carried out.
-let direct = 0;
+// Reads of empty memory and of absent ports which direct batches carried out.
+let direct = 0, directPorts = 0;
 const counted = new WeakSet();
 const {runMemoryCycles} = I80386DXPGA.prototype;
 I80386DXPGA.prototype.runMemoryCycles = function(limit, interruptLevel, store) {
     if (!counted.has(store)) {
         counted.add(store);
-        const {read} = store;
+        const {read, pollPort} = store;
         store.read = function(address, width) {
             if (address >= 0xd0000 && address < 0xe0000) direct++;
             return read.call(this, address, width);
+        };
+        store.pollPort = function(address, width) {
+            const value = pollPort.call(this, address, width);
+            if (value >= 0 && address >= 0x160 && address < 0x1f0) directPorts++;
+            return value;
         };
     }
     return runMemoryCycles.call(this, limit, interruptLevel, store);
@@ -241,4 +246,54 @@ test('batches leave the same state behind an empty address', () => {
     // The last byte of memory, 2FFFFFh. The writes past it went nowhere.
     assert.equal(batched.inspectMemory('xram3').bytes[0x3ffff], 0xff);
     for (let lane = 0; lane < 4; lane++) assert.deepEqual(batched.inspectMemory(`xram${lane}`), stepped.inspectMemory(`xram${lane}`));
+});
+
+test('batches read absent ports in real and protected mode', () => {
+    const scan = count => `
+        mov cx,${count}
+    scan${count}:
+        mov dx,177h
+        in al,dx
+        add bl,al
+        mov dx,1efh
+        in al,dx
+        adc bh,al
+        mov dx,3fdh
+        in al,dx
+        mov dx,16fh
+        mov di,700h
+        db 6ch                          ; insb
+        in ax,dx
+        add bp,ax
+        in al,21h
+        out 21h,al
+        loop scan${count}
+    `;
+    const source = `
+        cli
+        xor ax,ax
+        mov ds,ax
+        mov es,ax
+        cld
+        ${scan(30)}
+        db 0fh, 20h, 0c0h               ; mov eax,cr0
+        or al,1
+        db 0fh, 22h, 0c0h
+        ${scan(31)}
+        mov al,5ah
+        out 80h,al
+        hlt
+    `;
+    directPorts = 0;
+    const [stepped, batched] = [0, 1].map(() => start(source, FULL));
+    let state = batched.snapshot();
+    for (let turn = 0; state.postByte === null || state.cpu.status !== 'halted'; turn++) {
+        assert.ok(state.phases < 120000);
+        state = batched.runPhases(BUDGETS[turn % BUDGETS.length]);
+        while (stepped.snapshot().phases < state.phases) stepped.stepPhase();
+        assert.deepEqual(state, stepped.snapshot());
+    }
+    assert.equal(state.postByte, PASS);
+    assert.equal(state.cpu.eax & 0xff, PASS);
+    assert.ok(directPorts > 100, String(directPorts));
 });

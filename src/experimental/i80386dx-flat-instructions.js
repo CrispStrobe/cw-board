@@ -12,18 +12,18 @@ const LOAD = 0, STORE = 1, STORE_IMMEDIATE = 2, ADDRESS = 3, TO_MEMORY = 4, TO_R
     PUSH_IMMEDIATE = 15, POP = 16, SHIFT = 17, EXTEND = 18, MULTIPLY = 19, JUMP_TO = 20, CALL_TO = 21, SET_IF = 22,
     NOT = 23, NEGATE = 24, LEAVE = 25, EXCHANGE = 26, WIDEN = 27, SIGN = 28, STRING = 29,
     FLAGS = 30, LOOP = 31, TRANSLATE = 32, ENTER = 33, FROM_SEGMENT = 34, TO_SEGMENT = 35, PUSH_SEGMENT = 36,
-    POP_SEGMENT = 37, FAR_POINTER = 38;
+    POP_SEGMENT = 37, FAR_POINTER = 38, INPUT = 39, OUTPUT = 40, INPUT_STRING = 41, OUTPUT_STRING = 42;
 
 const ES = 0, CS = 1, SS = 2, DS = 3, FS = 4, GS = 5;
 const SEGMENTS = new Map([[0x26, 0], [0x2e, 1], [0x36, 2], [0x3e, 3], [0x64, 4], [0x65, 5]]);
 const COMPARE = 0x38;
 const CARRY = 0x01, ZERO = 0x40, DIRECTION = 0x400, OVERFLOW = 0x800;
-const COUNT_IN_CL = -1;
+const COUNT_IN_CL = -1, PORT_IN_DX = -1;
 // The base and index registers of 16-bit addresses.
 const BASES = [3, 3, 5, 5, 6, 7, 5, 3], INDEXES = [6, 7, 6, 7, -1, -1, -1, -1];
 
-/** The most bus cycles which a plan takes after its code bytes. */
-export const FLAT_CYCLES = 4;
+/** The most bus cycles which a plan takes after its code bytes: a port permission, the port and a memory operand. */
+export const FLAT_CYCLES = 7;
 
 const signed8 = value => (value << 24) >> 24;
 const signed16 = value => (value << 16) >> 16;
@@ -96,6 +96,10 @@ export function planFlat(bytes, length, default32 = true) {
         return form(STRING, {
             width: byteForm ? 8 : width, segment: override >= 0 ? override : DS, operation: opcode & 0xfe
         });
+    }
+    if (opcode >= 0x6c && opcode < 0x70) {
+        if (byteForm) plan.width = 8;
+        return plan.width === 32 ? null : form(opcode < 0x6e ? INPUT_STRING : OUTPUT_STRING, {segment: override >= 0 ? override : DS});
     }
     if (repeat) return null;
     if (opcode < 0x40) {
@@ -188,6 +192,9 @@ export function planFlat(bytes, length, default32 = true) {
     case 0xd7: return form(TRANSLATE, {segment: override >= 0 ? override : DS});
     case 0xe0: case 0xe1: case 0xe2: case 0xe3:
         return nearBranch ? form(LOOP, {operation: opcode & 3, immediate: immediate(1)}) : null;
+    case 0xe4: case 0xe5: case 0xe6: case 0xe7: case 0xec: case 0xed: case 0xee: case 0xef:
+        if (byteForm) plan.width = 8;
+        return plan.width === 32 ? null : form(opcode & 2 ? OUTPUT : INPUT, {operand: opcode & 8 ? PORT_IN_DX : bytes[index]});
     case 0xe8: return nearBranch ? form(CALL, {immediate: immediate(operandBytes())}) : null;
     case 0xe9: return nearBranch ? form(JUMP, {immediate: immediate(operandBytes())}) : null;
     case 0xeb: return nearBranch ? form(JUMP, {immediate: immediate(1)}) : null;
@@ -283,6 +290,16 @@ function stacked(cpu, memory, index, bytes) {
 /** Leave ESP `bytes` above register `index`. */
 function release(cpu, index, bytes) { cpu._setReg(4, stackWidth(cpu), cpu._reg(index, 32) + bytes); }
 
+/** Whether the current task may use a port. If not, the core repeats the check and faults. */
+function permits(cpu, port, width) {
+    try {
+        cpu._checkIo(port, width);
+        return true;
+    } catch {
+        return false;
+    }
+}
+
 const enters = (cpu, target) => target <= cpu.segmentCaches[CS].limit;
 
 /** One transfer. A repetition keeps the core's record of the flags before it. */
@@ -333,9 +350,35 @@ function runString(plan, cpu, memory) {
     return true;
 }
 
+/** One transfer between a port and memory. This repetition leaves no record of the flags. */
+function runPortString(plan, cpu, memory) {
+    const {width, native, repeat} = plan, bytes = width >>> 3, input = plan.kind === INPUT_STRING;
+    const next = (cpu.eip + plan.length) >>> 0, count = repeat ? cpu._reg(1, native) : 1;
+    if (count !== 0) {
+        const port = cpu.edx & 0xffff, pointer = input ? 7 : 6;
+        if (!permits(cpu, port, width)) return false;
+        const linear = linearOf(cpu, input ? ES : plan.segment, cpu._reg(pointer, native), bytes, input);
+        if (linear < 0) return false;
+        if (input) {
+            const value = memory.reserveFlat(linear, bytes) ? memory.readPort(port, bytes) : -1;
+            if (value < 0) return false;
+            memory.writeFlat(value);
+        } else {
+            const value = memory.readFlat(linear, bytes);
+            if (value < 0 || !memory.writePort(port, bytes, value)) return false;
+        }
+        cpu._setReg(pointer, native, cpu._reg(pointer, native) + (cpu.eflags & DIRECTION ? -bytes : bytes));
+        if (repeat) cpu._setReg(1, native, count - 1);
+        if (count > 1) return true;
+    }
+    cpu.eip = next;
+    return true;
+}
+
 /**
  * Execute a plan at CS:EIP. `memory` reads linear addresses, answering -1 where
- * it cannot, and reserves the place of a write before `writeFlat` fills it.
+ * it cannot, and reserves the place of a write before `writeFlat` fills it. Its
+ * ports answer or take a value at once, or refuse it and stay as they were.
  */
 export function runFlat(plan, cpu, memory) {
     const {kind, width} = plan;
@@ -544,6 +587,20 @@ export function runFlat(plan, cpu, memory) {
         cpu._setReg(plan.register, width, value);
         break;
     }
+    case INPUT: case OUTPUT: {
+        const port = plan.operand === PORT_IN_DX ? cpu.edx & 0xffff : plan.operand;
+        if (!permits(cpu, port, width)) return false;
+        if (kind === OUTPUT) {
+            if (!memory.writePort(port, width >>> 3, register(cpu, 0, width))) return false;
+            break;
+        }
+        const value = memory.readPort(port, width >>> 3);
+        if (value < 0) return false;
+        setRegister(cpu, 0, width, value);
+        break;
+    }
+    case INPUT_STRING: case OUTPUT_STRING:
+        return runPortString(plan, cpu, memory);
     default:
         return runString(plan, cpu, memory);
     }

@@ -4,7 +4,7 @@ import {ExperimentalI80386} from '../src/experimental/i80386.js';
 import {planFlat, runFlat} from '../src/experimental/i80386dx-flat-instructions.js';
 import {i80386InstructionLength} from '../src/experimental/i80386dx-general-path.js';
 
-const CODE = 0x1000, OPERANDS = 0x4000, STACK = 0x6000, MEMORY_BYTES = 0x10000;
+const CODE = 0x1000, TASK = 0x2000, OPERANDS = 0x4000, STACK = 0x6000, MEMORY_BYTES = 0x10000;
 const RUNS = Number(process.env.I80386DX_FLAT_RUNS ?? 60);
 
 function random(seed) {
@@ -32,9 +32,14 @@ function machine(bytes, mode) {
             bytes[address] = value;
         },
         fetch: address => bytes[address] ?? 0,
-        inPort: () => 0, outPort: () => {}
+        inPort: (port, width) => {
+            accesses.push(`i${port}/${width}`);
+            return inputAt(port, width);
+        },
+        outPort: (port, value, width) => accesses.push(`o${port}/${width}=${value}`)
     }, {cpuProfile: 'strict386'});
     cpu.cr0 = 1;
+    cpu.tr = {...cpu.tr, base: TASK, limit: 0x67 + 0x2001, type: 11, present: true};
     for (let id = 0; id < 6; id++) {
         cpu.segmentCaches[id] = {
             base: id === 4 ? 0x100 : 0, limit: MEMORY_BYTES - 1, default32: mode === 'protected32', present: true, code: id === 1, expandDown: false,
@@ -66,10 +71,23 @@ function machine(bytes, mode) {
                 accesses.push(`w${place + i}=${byte}`);
                 bytes[place + i] = byte;
             }
+        },
+        // Every seventh port only answers the core.
+        readPort: (port, count) => {
+            if (port % 7 === 0) return -1;
+            accesses.push(`i${port}/${8 * count}`);
+            return inputAt(port, 8 * count);
+        },
+        writePort: (port, count, value) => {
+            if (port % 7 === 0) return false;
+            accesses.push(`o${port}/${8 * count}=${value}`);
+            return true;
         }
     };
     return {cpu, bytes, memory, accesses};
 }
+
+const inputAt = (port, width) => (port * 37 + 11) & (2 ** width - 1);
 
 const REGISTERS = ['eax', 'ecx', 'edx', 'ebx', 'esp', 'ebp', 'esi', 'edi'];
 const VALUES = [0, 1, 2, 0x7f, 0x80, 0xff, 0x7fff, 0x8000, 0xffff, 0x7fffffff, 0x80000000, 0xffffffff];
@@ -79,6 +97,10 @@ function compare(code, next, mode = 'protected32') {
     const image = new Uint8Array(MEMORY_BYTES);
     for (let address = OPERANDS - 0x200; address < STACK + 0x200; address++) image[address] = next(4) ? next(256) : 0;
     image.set(code, CODE);
+    // Half of the runs in virtual-8086 mode may use every port.
+    const permissions = next(2) ? 0 : 0x55;
+    image.set([0x68, 0], TASK + 0x66);
+    image.fill(permissions, TASK + 0x68, TASK + 0x68 + 0x2000);
     const core = machine(image.slice(), mode), planned = machine(image.slice(), mode);
     const registers = REGISTERS.map(name => name === 'esp' ? STACK + next(64) : name === 'ecx' && next(2) ? next(40) :
         next(3) ? OPERANDS + next(256) : next(2) ? VALUES[next(VALUES.length)] : next(0x100000000));
@@ -118,9 +140,9 @@ function compare(code, next, mode = 'protected32') {
 }
 
 const COMMON = [0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x11, 0x1b, 0x39, 0x3b, 0x40, 0x4f, 0x50, 0x58, 0x5c, 0x68, 0x69,
-    0x6a, 0x6b, 0x74, 0x7f, 0x80, 0x81, 0x83, 0x84, 0x85, 0x86, 0x87, 0x88, 0x89, 0x8a, 0x8b, 0x8c, 0x8d, 0x90, 0x97, 0x98,
+    0x6a, 0x6b, 0x6c, 0x6d, 0x6e, 0x6f, 0x74, 0x7f, 0x80, 0x81, 0x83, 0x84, 0x85, 0x86, 0x87, 0x88, 0x89, 0x8a, 0x8b, 0x8c, 0x8d, 0x90, 0x97, 0x98,
     0x99, 0xa1, 0xa3, 0xa4, 0xa5, 0xa6, 0xa7, 0xa9, 0xaa, 0xab, 0xac, 0xad, 0xae, 0xaf, 0xb0, 0xb8, 0xc1, 0xc6, 0xc7, 0xd1,
-    0xd3, 0xd7, 0xe0, 0xe1, 0xe2, 0xe3, 0xeb, 0xf5, 0xf6, 0xf7, 0xf8, 0xf9, 0xfc, 0xfd, 0xfe, 0xff, 0x184, 0x195, 0x1af,
+    0xd3, 0xd7, 0xe0, 0xe1, 0xe2, 0xe3, 0xeb, 0xe4, 0xe5, 0xe6, 0xe7, 0xec, 0xed, 0xee, 0xef, 0xf5, 0xf6, 0xf7, 0xf8, 0xf9, 0xfc, 0xfd, 0xfe, 0xff, 0x184, 0x195, 0x1af,
     0x1b6, 0x1b7, 0x1be, 0x1bf];
 const PUSH_SEGMENTS = [0x06, 0x0e, 0x16, 0x1e, 0x1a0, 0x1a8];
 const LOAD_SEGMENTS = [0x07, 0x1f, 0x8e, 0xc4, 0xc5, 0x1a1, 0x1a9, 0x1b4, 0x1b5];
@@ -134,7 +156,7 @@ for (const [mode, expected, never] of [
         const code = [];
         if (!next(4)) code.push(0x66);
         if (!next(12)) code.push([0x26, 0x2e, 0x36, 0x3e, 0x64, 0x65][next(6)]);
-        if (opcode >= 0xa4 && opcode < 0xb0 && next(2)) code.push(next(2) ? 0xf3 : 0xf2);
+        if (((opcode >= 0xa4 && opcode < 0xb0) || (opcode >= 0x6c && opcode < 0x70)) && next(2)) code.push(next(2) ? 0xf3 : 0xf2);
         if (opcode > 0xff) code.push(0x0f);
         code.push(opcode & 0xff);
         // Small displacements keep most operands in memory.

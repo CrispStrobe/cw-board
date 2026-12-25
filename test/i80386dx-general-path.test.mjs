@@ -381,9 +381,14 @@ function loopCode(next, wide, user) {
     const register = () => pick([0, 1, 2, 5, 6, 7]);
     const operand = reg => next(3) ? [(reg << 3) | (wide ? 3 : 7)] : [0x40 | (reg << 3) | (wide ? 3 : 7), next(16)];
     const near = opcode => [opcode, ...Array(wide ? 4 : 2).fill(0)];
+    // Every task may use the first ports. A repetition is up to four transfers.
+    const ports = () => [0xb2, next(0xf0), 0xb6, 0, ...pick([
+        [pick([0xec, 0xed, 0xee, 0xef])], [pick([0x6c, 0x6d, 0x6e, 0x6f])],
+        [...(wide ? [0xb9, next(5), 0, 0, 0] : [0xb9, next(5), 0]), pick([0xf2, 0xf3]), pick([0x6c, 0x6d, 0x6e, 0x6f])]
+    ])];
     while (code.length < 80) {
         const reg = register();
-        if (!next(16)) code.push(0xf0, ...pick([[0xff, ...operand(0)], [0x01, ...operand(reg)], [0x0f, 0xab, ...operand(reg)]]));
+        if (!next(10)) code.push(0xf0, ...pick([[0xff, ...operand(0)], [0x01, ...operand(reg)], [0x0f, 0xab, ...operand(reg)]]));
         else if (!user && !next(12)) code.push(0x0f, 0x20, 0xd8, 0x0f, 0x22, 0xd8);
         else {
             if (!next(4)) code.push(0x66);
@@ -391,7 +396,8 @@ function loopCode(next, wide, user) {
                 [pick([0x00, 0x01, 0x03, 0x11, 0x23, 0x29, 0x33, 0x39, 0x88, 0x89, 0x8b]), ...operand(reg)],
                 [0x87, ...operand(reg)], [0xff, ...operand(next(2))], [0x0f, 0xb6, ...operand(reg)], [0xff, ...operand(6)],
                 [0x83, ...operand(next(8)), next(256)], [0xd1, ...operand(4)], [0x0f, 0xaf, ...operand(reg)], [0x50 + reg],
-                [0x58 + reg], [0xa5], [0xab], [0xad], [user ? 0x98 : 0x9c], [user ? 0x99 : 0xfb], [0xeb, 0], [0x74, 1, 0x90], [0xc8, 4, 0, 0], [0x90]
+                [0x58 + reg], [0xa5], [0xab], [0xad], [user ? 0x98 : 0x9c], [user ? 0x99 : 0xfb], [0xeb, 0], [0x74, 1, 0x90], [0xc8, 4, 0, 0], [0x90],
+                [pick([0xe4, 0xe5, 0xe6, 0xe7]), next(0xf0)], ports()
             ]));
             if (!next(8)) code.push(...near(0xe8), 0x58 + reg);
         }
@@ -652,4 +658,36 @@ test('a handler in a conforming segment keeps the privilege level', () => {
 test('the test registers are refused by name', () => {
     const {wired} = pair('protected32', [0x0f, 0x24, 0xf0]);
     assert.throws(() => wired.step(), {code: 'UNSUPPORTED_CPU_STATE'});
+});
+
+test('batches run port instructions from their plans', () => {
+    // in al,dx / out dx,al / in al,21h / out 21h,al / insb / outsb / dec cx / jnz
+    const code = [0xec, 0xee, 0xe4, 0x21, 0xe6, 0x21, 0x6c, 0x6e, 0x49, 0x75, 0xf5, 0xf4];
+    const {step} = ExperimentalI80386.prototype;
+    for (const mode of ['protected16', 'protected32', 'paged', 'user', 'virtual']) {
+        const {bare, wired, equal} = pair(mode, code, {direct: () => true, change: state => {
+            Object.assign(state.instruction, {ecx: 20, edx: 0x61, esi: 0x800, edi: 0x900});
+            state.instruction.eflags &= ~0x3400;
+        }});
+        const {cpu, store} = wired;
+        for (let count = 0; count < 60; count++) wired.step();
+        let steps = 0;
+        ExperimentalI80386.prototype.step = function(...rest) {
+            steps++;
+            return step.apply(this, rest);
+        };
+        try {
+            store.begin();
+            cpu.runMemoryCycles(200, 0, store);
+        } finally {
+            ExperimentalI80386.prototype.step = step;
+        }
+        // The last instructions may lack the room for a plan.
+        assert.ok(steps < 8, `${mode}: ${steps} steps`);
+        assert.ok(store.completed > 190, `${mode}: ${store.completed} cycles`);
+        wired.step();
+        while (bare.cpu.cycles < cpu.saveState().cycles) bare.cpu.step();
+        assert.deepEqual(wired.ports, bare.ports, mode);
+        equal();
+    }
 });
