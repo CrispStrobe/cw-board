@@ -1541,19 +1541,22 @@ export class I80386DXBootCPU {
      * a fault leaves the failing cycle as its last one. This returns before
      * any request that needs the board's phase scheduler: LOCK#, an unmapped
      * address, a failing code fetch, an interrupt whose frame may not fit or
-     * any I/O which the store cannot answer.
+     * any I/O which the store cannot answer. A port access can lower the
+     * store's limit.
      */
     runMemoryCycles(limit, interruptLevel, store) {
         if (!this.#bus.canSubmit || this.#bus.locked || this.#nmiPending) return;
         const cpu = this.#cpu;
         const last = store.last;
         try {
-            this.#general.runOn(store, limit);
+            store.limit = limit;
+            this.#general.runOn(store);
             while (store.completed < limit && !store.paused) {
                 if (this.#general.busy) {
                     const {completed} = store;
                     if (this.#general.advance()) this.#retireGeneral();
                     else if (store.completed === completed) return;
+                    limit = store.limit;
                     continue;
                 }
                 const frame = this.#frame;
@@ -1607,6 +1610,7 @@ export class I80386DXBootCPU {
                         }
                         this.#startGeneral({type: 'step'});
                         if (store.completed === completed) return;
+                        limit = store.limit;
                         continue;
                     }
                     let index = this.#byteCount;
@@ -1674,7 +1678,7 @@ export class I80386DXBootCPU {
             this.#status = 'faulted';
             throw error;
         } finally {
-            this.#general.runOn(null, 0);
+            this.#general.runOn(null);
         }
     }
 
@@ -1684,6 +1688,12 @@ export class I80386DXBootCPU {
         if (this.#status === 'shutdown') return this.#bus.quiescent;
         return this.#status === 'halted' && this.#bus.quiescent && !this.#frame && !this.#general.busy && !this.nmiPending &&
             !(this.#interrupts && interruptLevel === 1 && (this.#cpu.eflags & 0x200));
+    }
+
+    /** Whether the CPU keeps an already released bus idle until these levels of the coprocessor change. */
+    awaitsCoprocessor(interruptLevel, levels) {
+        return this.#status === 'running' && this.#general.busy && this.#bus.quiescent && !this.nmiPending &&
+            !(this.#interrupts && interruptLevel === 1 && (this.#cpu.eflags & 0x200)) && this.#general.waitsAt(levels);
     }
 
     closeCompletedCycle(request, vector, locked) { return this.#bus.closeCompletedCycle(request, vector, locked); }

@@ -40,6 +40,9 @@ export class Wired386DXNPXPort {
 
     get resetIdle() { return !this.#resetRequested && this.#resetLevel === 0; }
 
+    /** The status lines pass through unchanged as long as ERROR# stays high. */
+    get transparent() { return this.#initialized && !this.#latched && this.resetIdle; }
+
     // Nothing drives the lines during a read.
     peek() { return 0xff; }
     read() {}

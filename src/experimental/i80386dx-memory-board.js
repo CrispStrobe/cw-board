@@ -44,6 +44,7 @@ import {
     WIRED_SYSTEM_KEYBOARD_ENTRY, WIRED_SYSTEM_VIDEO_ENTRY
 } from './i80386dx-system-rom.js';
 import {NPX_DATA_PORT, NPX_OPCODE_PORT, Wired386DXNPX} from './i80386dx-npx.js';
+import {NPX_BUSY_N, NPX_ERROR_N, NPX_PEREQ} from './i80386dx-npx-cpu.js';
 import {NPX_PORT_BASE, NPX_PORT_IRQ, Wired386DXNPXPort} from './i80386dx-npx-port.js';
 import {RESET_PORT_BASE, Wired386DXResetPort} from './i80386dx-reset-port.js';
 import {RTC_BASE, Wired386DXRTC} from './i80386dx-rtc.js';
@@ -1395,17 +1396,22 @@ export function createI80386DXMemoryBoard({
         onSpeaker?.(level, phases + 1);
     }
 
+    const coprocessorLevels = () => (coprocessor.busy ? 0 : NPX_BUSY_N) | (coprocessor.error ? 0 : NPX_ERROR_N) |
+        (coprocessor.requesting ? NPX_PEREQ : 0);
+
+    function driveCoprocessor(levels) {
+        const {drive} = coprocessorPins;
+        let changed = drive.busy_n(Number((levels & NPX_BUSY_N) !== 0));
+        changed = drive.error_n(Number((levels & NPX_ERROR_N) !== 0)) || changed;
+        return drive.pereq(Number((levels & NPX_PEREQ) !== 0)) || changed;
+    }
+
     function drivePeripheralOutputs(reset) {
         let changed = false;
         if (floppyIRQ) changed = driveFloppyIRQ(Number(diskette.irq));
         if (uartIRQ) changed = driveUARTInterrupt() || changed;
         if (clockIRQ) changed = driveClockIRQ(dateClock.interruptLevel) || changed;
-        if (npx) {
-            const {drive} = coprocessorPins;
-            changed = drive.busy_n(Number(!coprocessor.busy)) || changed;
-            changed = drive.error_n(Number(!coprocessor.error)) || changed;
-            changed = drive.pereq(Number(coprocessor.requesting)) || changed;
-        }
+        if (npx) changed = driveCoprocessor(coprocessorLevels()) || changed;
         if (portB) {
             changed = driveToneGate(portB.latch & 1) || changed;
             changed = driveSpeakerData((portB.latch >> 1) & 1) || changed;
@@ -2115,8 +2121,8 @@ export function createI80386DXMemoryBoard({
     // On the board's own nets the decoder, controller and memory banks give an
     // unwaited memory cycle a fixed result: four phases, one word, no device
     // access except those which move no interrupt or DMA request: COM1 line-status
-    // polls and sent bytes, floppy command and result bytes, DMA channel setup
-    // and a lone EOI. An interrupt acknowledge is as regular. Batches carry out
+    // polls and sent bytes, floppy command and result bytes, DMA channel setup,
+    // 387 transfers without an error and a lone EOI. An interrupt acknowledge is as regular. Batches carry out
     // such cycles directly and publish the closing levels of the last one.
     // Authored wires may form those nets in any order, permute a memory chip's
     // address or data lines, or move a PIC request. Any other change keeps
@@ -2201,6 +2207,12 @@ export function createI80386DXMemoryBoard({
             fetched: createFetchedInstructions(),
             stamps,
             completed: 0,
+            // The batch began in this phase and ends at this count.
+            startedAt: 0,
+            limit: 0,
+            // The count after the last access to the 387, and the levels which it found.
+            numericAt: 0,
+            numericLevels: 0,
             // The count at which the last locked sequence ended.
             lockedAt: 0,
             wrote: false,
@@ -2210,7 +2222,8 @@ export function createI80386DXMemoryBoard({
             memoryOnly: false,
             last: {kind: null, address: 0, width: 0, value: 0},
             begin() {
-                this.completed = this.lockedAt = 0;
+                this.completed = this.lockedAt = this.numericAt = 0;
+                this.startedAt = phases;
                 this.wrote = false;
                 this.paused = false;
                 let writes = 0, replaced = false;
@@ -2291,9 +2304,30 @@ export function createI80386DXMemoryBoard({
             // A vector from the secondary PIC moves the cascade lines and IR2.
             get interruptCascaded() { return secondary !== null && controller._serviceable() === SECONDARY_PIC_LEVEL; },
             get interruptLevel() { return Number(controller.intActive); },
+            // The levels at the start of the next cycle, or -1.
+            sampleCoprocessor() {
+                if (this.memoryOnly || !coprocessorQuiet()) return -1;
+                coprocessor.sync(this.startedAt + this.completed * MEMORY_CYCLE_PHASES);
+                return coprocessorLevels();
+            },
+            // The phase which ends the next cycle, with the 387 as this cycle finds it.
+            startNumericAccess() {
+                const phase = this.startedAt + (this.completed + 1) * MEMORY_CYCLE_PHASES - 1;
+                coprocessor.sync(phase);
+                this.numericLevels = coprocessorLevels();
+                this.numericAt = this.completed + 1;
+                return phase;
+            },
             // Polling COM1's line status changes nothing without an overrun.
             pollPort(address) {
                 if (this.memoryOnly) return -1;
+                if (npx && address === NPX_DATA_PORT) {
+                    if (!coprocessorQuiet() || !coprocessor.offers(address)) return -1;
+                    this.startNumericAccess();
+                    const value = coprocessor.peek(address);
+                    coprocessor.read(address);
+                    return value;
+                }
                 if (diskette && (address & ~7) === FDC_PORT_BASE) {
                     return diskette.readsQuietly(address & 7) ? diskette.read(address & 7) : -1;
                 }
@@ -2302,6 +2336,17 @@ export function createI80386DXMemoryBoard({
             // Nor does a byte sent by COM1 raise an interrupt while that source is off.
             sendPort(address, value) {
                 if (this.memoryOnly) return false;
+                if (npx && address >= NPX_OPCODE_PORT) {
+                    if (!coprocessorQuiet() || !coprocessor.accepts(address, value)) return false;
+                    const phase = this.startNumericAccess();
+                    coprocessor.write(address, value, phase);
+                    // An error at the end of this operation belongs to its exact phase.
+                    if (!coprocessor.errorFree) {
+                        this.limit = Math.min(this.limit,
+                            Math.floor((coprocessor.wakeAt - this.startedAt) / MEMORY_CYCLE_PHASES));
+                    }
+                    return true;
+                }
                 if (diskette && address === FDC_PORT_BASE + 5) {
                     if (!diskette.extendsCommand(value)) return false;
                     diskette.write(5, value);
@@ -2465,10 +2510,59 @@ export function createI80386DXMemoryBoard({
     // Stop short of the tick that moves OUT0 or OUT2.
     const ticksToTimerEdge = () => speaker ? Math.min(timer.counters[0].ticksToEdge(), tone.ticksToEdge()) :
         timer.counters[0].ticksToEdge();
-    const phasesBeforeTimerEdge = () => Math.min(
+    const phasesBeforeClockEdge = () => Math.min(
         timer ? ticksToTimerEdge() * 2 * PIT_CLOCK_HALF_PERIOD - 1 - timerPhases : Infinity,
-        clockIRQ ? dateClock.wakeAt - phases : Infinity,
-        npx ? coprocessor.wakeAt - phases : Infinity);
+        clockIRQ ? dateClock.wakeAt - phases : Infinity);
+    const phasesBeforeTimerEdge = () => Math.min(phasesBeforeClockEdge(), npx ? coprocessor.wakeAt - phases : Infinity);
+
+    // Without an error only the CPU sees the levels of the 387, and it looks
+    // at them where a cycle could start. The recovered map has its stock wires.
+    const coprocessorQuiet = () => npx && coprocessor.errorFree && (!npxPort || coprocessorPort.transparent);
+
+    /** Put these levels of the 387 on its nets. */
+    function publishCoprocessor(levels) {
+        if (driveCoprocessor(levels)) circuit.settle();
+        if (npxPort) settleCoprocessorPort();
+    }
+
+    /** End an operation of the 387 whose time was over by the last completed phase. */
+    function followCoprocessor() {
+        if (coprocessor.wakeAt >= phases) return;
+        coprocessor.sync(phases - 1);
+        publishCoprocessor(coprocessorLevels());
+    }
+
+    /** An access shows on the lines of the 387 one phase after its cycle. */
+    function closeCoprocessorAccess(elapsed) {
+        if (directMemory.numericAt === directMemory.completed) {
+            publishCoprocessor(directMemory.numericLevels);
+            peripheralOutputsDirty = true;
+        } else if (directMemory.numericAt || coprocessor.wakeAt < phases + elapsed) {
+            coprocessor.sync(phases + elapsed - 1);
+            publishCoprocessor(coprocessorLevels());
+        }
+    }
+
+    // The next phase starts with these levels, whether a batch follows or not.
+    function startCoprocessorPhase() {
+        if (fault || drivenReset !== false || !coprocessorQuiet()) return;
+        if (coprocessor.wakeAt <= phases) {
+            coprocessor.sync(phases);
+            peripheralOutputsDirty = true;
+        }
+        if (!peripheralOutputsDirty) return;
+        if (drivePeripheralOutputs(false)) circuit.settle();
+        if (npxPort) settleCoprocessorPort();
+    }
+
+    /**
+     * Phases which the CPU goes on waiting for the 387. The end of the
+     * operation can lie inside, as the CPU looks only at every other phase.
+     */
+    function coprocessorWait(limit) {
+        const elapsed = Math.min(limit, coprocessor.wakeAt - phases + 1);
+        return elapsed - elapsed % 2;
+    }
 
     /**
      * Each single-mode floppy byte takes the same phases: yield, HOLD, one
@@ -2538,16 +2632,21 @@ export function createI80386DXMemoryBoard({
 
     /** Complete idle clocks or whole memory cycles within the budget; returns their phases. */
     function runQuietPhases(budget) {
-        if (budget < MEMORY_CYCLE_PHASES || !memoryCyclesOnly()) return 0;
-        const quiet = Math.min(budget, phasesBeforeTimerEdge());
+        if (budget < MEMORY_CYCLE_PHASES) return 0;
+        if (npx) startCoprocessorPhase();
+        if (!memoryCyclesOnly()) return 0;
+        const followed = coprocessorQuiet();
+        const quiet = Math.min(budget, followed ? phasesBeforeClockEdge() : phasesBeforeTimerEdge());
         const interruptLevel = readCPUInterrupt ? readCPUInterrupt() : 0;
-        if (cpu.haltedAt(interruptLevel)) {
+        const awaited = followed && cpu.awaitsCoprocessor(interruptLevel, coprocessorLevels());
+        if (awaited || cpu.haltedAt(interruptLevel)) {
             if (!cpuOutputsIdle()) return 0;
-            const elapsed = quiet - quiet % 2;
+            const elapsed = awaited ? coprocessorWait(quiet) : quiet - quiet % 2;
             if (elapsed <= 0) return 0;
             advanceTimer(elapsed);
             settleMemory();
             phases += elapsed;
+            if (followed) followCoprocessor();
             return elapsed;
         }
         const {last} = directMemory;
@@ -2604,10 +2703,11 @@ export function createI80386DXMemoryBoard({
         releaseReady = true;
         settleMemory();
         if (last.kind === 'io-read') {
-            const id = (last.address & ~7) === FDC_PORT_BASE ? 'fdc' : 'com1';
+            const id = last.address === NPX_DATA_PORT ? 'npx' : (last.address & ~7) === FDC_PORT_BASE ? 'fdc' : 'com1';
             driveDeviceWord(id, (last.value * 256 ** (last.address & 3)) >>> 0);
             circuit.settle();
         }
+        if (npx) closeCoprocessorAccess(elapsed);
         posting = false;
         writingRam = last.kind === 'memory-write';
         // A receipt the CPU rejects leaves its closing phase uncounted.

@@ -1955,8 +1955,14 @@ These differ from a PC AT:
   Software has to repeat it.
 - With CR0.ET clear, the 80287's 16-bit protocol, ESC raises an error on the host.
 
-Instructions for the 387 run on the nets, not in memory batches. The option needs
-the JavaScript bus. Without it the board, its ROM and its checkpoints are
+On the stock wires direct batches carry the 387's cycles too, and they skip the
+phases in which the CPU only waits for BUSY#. Phases, checkpoints and the levels
+on every net match single steps. An error, pending or about to appear, still
+goes through the nets. A Lua 5 script with 5,000 tables under HDPMI32 takes
+201,083,949 phases either way: 26.7 to 27.1 s of CPU time before and 17.5 to
+18.2 s with this, in three interleaved pairs on one shared host.
+
+The option needs the JavaScript bus. Without it the board, its ROM and its checkpoints are
 unchanged. FreeDOS boots with it:
 
 ```sh
