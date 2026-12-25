@@ -547,8 +547,9 @@ function validateTimerAccess(register, write, value, speaker, native) {
         throw new CircuitFault('UNSUPPORTED_PIT_PORT',
             `wired PIT supports counter 0${speaker ? ', counter 2' : ''} and ${speaker ? 'their control words' : 'its control word'}`);
     }
-    if (register === 3 && (value & 0x30) && ((value & 1) || !(native ? [0, 2, 3] : [0, 2, 3, 4]).includes((value >> 1) & 7))) {
-        throw new CircuitFault('UNSUPPORTED_PIT_MODE', `wired PIT supports binary modes 0, 2${native ? ' and 3' : ', 3 and 4'}`);
+    const mode = (value >> 1) & 7;
+    if (register === 3 && (value & 0x30) && (native ? (value & 1) || ![0, 2, 3].includes(mode) : mode > 5)) {
+        throw new CircuitFault('UNSUPPORTED_PIT_MODE', `wired PIT supports ${native ? 'binary modes 0, 2 and 3' : 'modes 0 to 5'}`);
     }
 }
 
