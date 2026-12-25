@@ -27,7 +27,7 @@ they keep working with an engine which does not have it.
 | --- | --- | --- |
 | 386DX in PGA-132 | `i80386dx_pga` | One per drawing. Terminals are package positions such as `H12`. |
 | SRAM | `62256` | `params.role`, an id such as `ram0`, or the decoder select line it is wired to |
-| SRAM above 1 MiB | `as6c4008` | `params.role`, an id such as `xram0`, or the decoder select line it is wired to |
+| SRAM above 1 MiB | `as6c4008` or `as6c8008` | `params.role`, an id such as `xram0`, or the decoder select line it is wired to |
 | ROM | `28c256` | `params.role`, an id such as `rom0`, or the CPU byte lane it is wired to |
 | Everything else | `i80386dx_fixture` | `params.role`, its id, or a pin which only that part has |
 | Supply symbol | `vcc`, `gnd` | Joined to the supply of the inputs part. `params.volts` must be 5. |
@@ -56,6 +56,7 @@ terminal is the [387](I80386DX-BOOT-CPU.md#numeric-coprocessor), and one with an
 IRQ13 terminal the logic for its errors. The role `reset_port` adds the
 [reset port](I80386DX-BOOT-CPU.md#kernel-vector-setup-and-startup-output). The role `a20_port` adds
 2 MiB from 1 MiB up, which also takes the `a20_gate` and four `as6c4008` chips.
+Four `as6c8008` chips make it 4 MiB. The two kinds cannot be mixed.
 The role `data_pullups` is a resistor pack on the data lines, for an
 [open bus](I80386DX-BOOT-CPU.md#kernel-vector-setup-and-startup-output).
 An address latch turns on

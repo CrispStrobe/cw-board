@@ -280,6 +280,13 @@ const DIP32 = [
 /** A 512Kx8 SRAM for boards which bring their own model. It is not in the device catalogue. */
 export const createSRAM512K = () => parallelMemory('csb', DIP32, 0x00, false, 19);
 
+/**
+ * A 1Mx8 SRAM, also outside the catalogue. The chip has 44 pins: its second
+ * chip enable, doubled supply and unconnected pins are left out, so the
+ * terminals are not in package order.
+ */
+export const createSRAM1M = () => parallelMemory('csb', [...DIP32, 'a19'], 0x00, false, 20);
+
 export function registerBusMemory() {
     // SRAM: volatile, powers up indeterminate — we choose 0x00.
     registerDevice('62256', parallelMemory('csb', DIP28('csb'), 0x00, false));

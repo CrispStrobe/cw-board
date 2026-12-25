@@ -146,15 +146,21 @@ test('raw floppy CLI adds the INT 15h services on request', context => {
     assert.equal(extended.report.outcome, 'guest-halt');
     assert.deepEqual(extended.report.textScreen, Array(25).fill(''));
     assert.equal(extended.report.postByte, 0x5a);
-    const large = runImage(context, raw => raw.set(assembleRaw(`
-        mov ah,88h
-        int 15h
-        mov al,ah
-        out 80h,al
-        hlt
-    `, 0x7c00)), '--system-services', '--extended-memory');
-    assert.equal(large.report.outcome, 'guest-halt');
-    assert.equal(large.report.postByte, 2048 >>> 8);
+    for (const [option, kib] of [['--extended-memory', 2048], ['--extended-memory=4096', 4096]]) {
+        const large = runImage(context, raw => raw.set(assembleRaw(`
+            mov ah,88h
+            int 15h
+            mov al,ah
+            out 80h,al
+            hlt
+        `, 0x7c00)), '--system-services', option);
+        assert.equal(large.report.outcome, 'guest-halt');
+        assert.equal(large.report.postByte, kib >>> 8);
+    }
+    const refused = spawnSync(process.execPath, [cli, '--experimental', '--pga', '--compiled',
+        '--floppy-image=boot.img', '--extended-memory=3000'], {encoding: 'utf8'});
+    assert.equal(refused.status, 1);
+    assert.match(refused.stderr, /Use one --extended-memory/);
     const open = runImage(context, raw => raw.set(assembleRaw(`
         mov dx,5658h
         out dx,al

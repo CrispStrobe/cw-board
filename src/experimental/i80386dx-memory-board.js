@@ -1,5 +1,5 @@
 import {getDevice} from '../devices.js';
-import {createSRAM512K, registerBusMemory} from '../devices/bus-memory.js';
+import {createSRAM1M, createSRAM512K, registerBusMemory} from '../devices/bus-memory.js';
 import {I8254} from '../i8254.js';
 import {I8259} from '../i8259.js';
 import {NS16C550} from '../ns16c550.js';
@@ -13,7 +13,7 @@ import {NativeI80386DXBus} from './wired-kernel/i80386dx-bus.js';
 import {create386DXMemoryDecoder} from './wired-kernel/evaluator-contract.js';
 import {createNativeMemoryCircuit} from './wired-kernel/memory-circuit.js';
 import {
-    A20_PORT_BASE, A20_PORT_REGISTER, createA20Gate, I80386DX_EXTENDED_BASE, I80386DX_EXTENDED_BYTES, Wired386DXA20Port
+    A20_PORT_BASE, A20_PORT_REGISTER, createA20Gate, extendedBytesOf, extendedOptionOf, I80386DX_EXTENDED_BASE, I80386DX_EXTENDED_CHIPS, Wired386DXA20Port
 } from './i80386dx-a20.js';
 import {Wired386DX8237, Wired386DX8237Cascade} from './i80386dx-8237.js';
 import {Wired386DXFloppy} from './i80386dx-fdc.js';
@@ -392,7 +392,7 @@ export function createI80386DXFloppyBootROM({cascade = true, int13 = false, flop
         }
         rom.set(diskBIOS, WIRED_INT13_ENTRY);
         if (systemServices) rom.set(assembleWiredSystemServices({clockEntry, clockFunctions: atPIC ? 8 : 6, pit, bootstrap}), WIRED_SYSTEM_ENTRY);
-        if (systemServices && extendedMemory) rom.set(assembleWiredExtendedServices(), WIRED_EXTENDED_ENTRY);
+        if (systemServices && extendedMemory) rom.set(assembleWiredExtendedServices(extendedBytesOf(extendedMemory)), WIRED_EXTENDED_ENTRY);
     } else {
         rom.set([0xb0, 0x20, 0xe6, 0x20, 0xcf], 0x200); // IRQ6 handler: PIC EOI and IRET
     }
@@ -733,7 +733,7 @@ export function createI80386DXMemoryBoard({
     if (resetPort && nativeBusModule !== undefined) throw new RangeError('resetPort requires the JavaScript bus');
     if (typeof openBus !== 'boolean') throw new TypeError('openBus');
     if (openBus && nativeBusModule !== undefined) throw new RangeError('openBus requires the JavaScript bus');
-    if (typeof extendedMemory !== 'boolean') throw new TypeError('extendedMemory');
+    const extendedBytes = extendedBytesOf(extendedMemory);
     if (extendedMemory && sramBytes !== 0xa0000) throw new RangeError('extendedMemory requires 640 KiB of SRAM');
     if (extendedMemory && nativeBusModule !== undefined) throw new RangeError('extendedMemory requires the JavaScript bus');
     if (typeof isa8237 !== 'boolean' || typeof atDMA !== 'boolean') throw new TypeError('isa8237 and atDMA must be boolean');
@@ -805,7 +805,7 @@ export function createI80386DXMemoryBoard({
     const tone = speaker ? timer.counters[2] : null;
     const portB = speaker ? new Wired386DXPortB() : null;
     const dateClock = !rtc ? null : new Wired386DXRTC({
-        seconds: rtcSeconds, interrupts: atPIC, memoryKiB: sramBytes >>> 10, extendedKiB: extendedMemory ? I80386DX_EXTENDED_BYTES >>> 10 : 0,
+        seconds: rtcSeconds, interrupts: atPIC, memoryKiB: sramBytes >>> 10, extendedKiB: extendedBytes >>> 10,
         disketteType: floppyBIOS ? wiredDisketteParameters(diskette.geometry).type : 0,
         equipment: (diskette ? 0x01 : 0) | (npx ? 0x02 : 0)
     });
@@ -1010,8 +1010,9 @@ export function createI80386DXMemoryBoard({
     const textChipOffset = (WIRED_TEXT_BASE & 0xffff) / ENABLE.length;
     const memoryBanks = [['ram', '62256', ramChips], ['rom', '28c256', ENABLE.length]];
     if (serialTeletype) memoryBanks.push(['text', '62256', ENABLE.length]);
-    if (extendedMemory) memoryBanks.push(['xram', 'as6c4008', ENABLE.length]);
-    const extendedModel = extendedMemory ? createSRAM512K() : null;
+    if (extendedMemory) memoryBanks.push(['xram', I80386DX_EXTENDED_CHIPS.get(extendedBytes), ENABLE.length]);
+    const extendedAddressBits = Math.log2(extendedBytes / ENABLE.length);
+    const extendedModel = extendedMemory ? extendedAddressBits === 20 ? createSRAM1M() : createSRAM512K() : null;
     for (const [prefix, kind, count] of memoryBanks) {
         const isROM = prefix === 'rom';
         const isText = prefix === 'text';
@@ -1035,6 +1036,7 @@ export function createI80386DXMemoryBoard({
             if (isExtended) {
                 for (let pin = 14; pin < 18; pin++) wires.push(wire('cpu', ADDRESS[pin], id, `a${pin}`));
                 wires.push(wire('a20_gate', 'a20_gated', id, 'a18'));
+                if (extendedAddressBits === 20) wires.push(wire('cpu', 'a21', id, 'a19'));
             } else wires.push(isROM || isText || sramBytes === 0x10000 ?
                 wire('inputs', 'gnd', id, 'a14') : wire('cpu', 'a16', id, 'a14'));
             for (const [i, pin] of CHIP_ADDRESS.entries()) wires.push(wire('cpu', ADDRESS[i], id, pin));
@@ -2131,11 +2133,12 @@ export function createI80386DXMemoryBoard({
                 {bank: 'rom', readOnly: true, count: ENABLE.length, addressBits: 14, selects: ['decode.rom_cs_n']},
                 ...(serialTeletype ? [{bank: 'text', readOnly: false, count: ENABLE.length, addressBits: 14,
                     selects: ENABLE.map((_, lane) => `decode.${textSelect(lane)}`)}] : []),
-                ...(extendedMemory ? [{bank: 'xram', readOnly: false, count: ENABLE.length, addressBits: 19,
+                ...(extendedMemory ? [{bank: 'xram', readOnly: false, count: ENABLE.length, addressBits: extendedAddressBits,
                     selects: ENABLE.map((_, lane) => `decode.${extendedSelect(lane)}`)}] : [])
             ],
             address: [...ADDRESS.slice(0, extendedMemory ? 18 : 15).map(pin => `cpu.${cpuTerminal(pin).toLowerCase()}`),
-                ...(extendedMemory ? ['a20_gate.a20_gated'] : [])],
+                ...(extendedMemory ? ['a20_gate.a20_gated'] : []),
+                ...(extendedAddressBits === 20 ? [`cpu.${cpuTerminal('a21').toLowerCase()}`] : [])],
             data: DATA.map(pin => `cpu.${cpuTerminal(pin).toLowerCase()}`),
             requests: [...(controller ? ['pic'] : []), ...(secondary ? ['pic_secondary'] : [])].flatMap(id =>
                 PIC_IRQ.map(pin => `${id}.${pin}`)),
@@ -2171,8 +2174,8 @@ export function createI80386DXMemoryBoard({
         const isText = address => text !== null && address >= WIRED_TEXT_BASE &&
             address < WIRED_TEXT_BASE + WIRED_TEXT_PAGE_BYTES;
         const isExtended = address => extended !== null && address >= I80386DX_EXTENDED_BASE &&
-            address < I80386DX_EXTENDED_BASE + I80386DX_EXTENDED_BYTES;
-        const extendedOffset = address => (address & (I80386DX_EXTENDED_BYTES - 1)) >>> 2;
+            address < I80386DX_EXTENDED_BASE + extendedBytes;
+        const extendedOffset = address => (address & (extendedBytes - 1)) >>> 2;
         // Only an access from outside the batches moves the gate. A closed one hides A20 from all memory.
         let gateClosed = false;
         const isGated = address => gateClosed && (address & A20) !== 0;
@@ -2681,7 +2684,7 @@ export function createI80386DXMemoryBoard({
         ...(npx ? {npx} : {}),
         ...(npxPort ? {npxPort} : {}),
         ...(resetPort ? {resetPort} : {}),
-        ...(extendedMemory ? {extendedMemory} : {}),
+        ...(extendedMemory ? {extendedMemory: extendedOptionOf(extendedBytes)} : {}),
         ...(openBus ? {openBus} : {}),
         wires: editedWires
     });

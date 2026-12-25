@@ -1,6 +1,6 @@
 /** Private admission certificates for owned, pure evaluator implementations. */
 import {bitPins,readBits} from '../digital-circuit.js';
-import {I80386DX_EXTENDED_BASE, I80386DX_EXTENDED_BYTES} from '../i80386dx-a20.js';
+import {I80386DX_EXTENDED_BASE, extendedBytesOf} from '../i80386dx-a20.js';
 import {WIRED_TEXT_BASE, WIRED_TEXT_PAGE_BYTES} from '../i80386dx-video-rom.js';
 const admitted=new WeakSet();
 function certifyKernelEvaluator(part,operation) {
@@ -55,9 +55,10 @@ export function createHarrisBusOwner({id='bus_owner',dmaTransfer=false}={}) {
 export function create386DXMemoryDecoder({romLowAlias, sramBytes, textMemory, extendedMemory = false}) {
     if (![0x10000, 0x20000, 0x40000, 0xa0000].includes(sramBytes) ||
         typeof romLowAlias !== 'boolean' || typeof textMemory !== 'boolean' ||
-        typeof extendedMemory !== 'boolean' || (extendedMemory && sramBytes !== 0xa0000)) {
+        (extendedMemory && sramBytes !== 0xa0000)) {
         throw new RangeError('386DX decoder configuration');
     }
+    const extendedEnd = I80386DX_EXTENDED_BASE + extendedBytesOf(extendedMemory);
     const ramChips = Math.ceil(sramBytes / 0x20000) * 4;
     const ramSelect = lane => `ram${lane}_cs_n`;
     const textSelect = lane => `text${lane}_cs_n`;
@@ -78,7 +79,7 @@ export function create386DXMemoryDecoder({romLowAlias, sramBytes, textMemory, ex
         const ram = memory && address >= 0 && address < sramBytes;
         const text = textMemory && memory && address >= WIRED_TEXT_BASE && address < WIRED_TEXT_BASE + WIRED_TEXT_PAGE_BYTES;
         const extended = extendedMemory && memory && address >= I80386DX_EXTENDED_BASE &&
-            address < I80386DX_EXTENDED_BASE + I80386DX_EXTENDED_BYTES;
+            address < extendedEnd;
         const sram = ram || text || extended;
         const rom = memory && !write && (address >= 0xffff0000 ||
             (romLowAlias && address >= 0xf0000 && address < 0x100000));
