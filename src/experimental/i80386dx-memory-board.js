@@ -34,6 +34,7 @@ import {
 } from './i80386dx-video-rom.js';
 import {I80386DXPGA, I80386DX_PGA132, I80386DX_PGA_IDLE_INPUTS, i80386DXPackagePin} from './i80386dx-pga.js';
 import {assembleWiredPICSetup, WIRED_PIC_SETUP_ENTRY} from './i80386dx-pic-rom.js';
+import {assembleWiredSystemServices, WIRED_SYSTEM_ENTRY} from './i80386dx-system-rom.js';
 import {NPX_DATA_PORT, NPX_OPCODE_PORT, Wired386DXNPX} from './i80386dx-npx.js';
 import {NPX_PORT_BASE, NPX_PORT_IRQ, Wired386DXNPXPort} from './i80386dx-npx-port.js';
 import {RTC_BASE, Wired386DXRTC} from './i80386dx-rtc.js';
@@ -281,7 +282,7 @@ function biosDataWordInterrupt(address) {
     ];
 }
 
-export function createI80386DXFloppyBootROM({cascade = true, int13 = false, floppyGeometry, serialTeletype = false, sramBytes = 0x10000, pit = false, rtc = false, atPIC = false, npx = false, npxPort = npx && atPIC} = {}) {
+export function createI80386DXFloppyBootROM({cascade = true, int13 = false, floppyGeometry, serialTeletype = false, sramBytes = 0x10000, pit = false, rtc = false, atPIC = false, npx = false, npxPort = npx && atPIC, systemServices = false} = {}) {
     if (!I80386DX_SRAM_BYTES.includes(sramBytes)) throw new RangeError('SRAM must be 64, 128, 256 or 640 KiB');
     const rom = createI80386DXBootROM();
     const diskette = int13 ? wiredDisketteParameters(floppyGeometry) : null;
@@ -324,6 +325,10 @@ export function createI80386DXFloppyBootROM({cascade = true, int13 = false, flop
             0xa3, BIOS_CONVENTIONAL_MEMORY_KIB & 0xff, BIOS_CONVENTIONAL_MEMORY_KIB >>> 8,
             0x66, 0xb8, WIRED_INT13_ENTRY & 0xff, WIRED_INT13_ENTRY >>> 8, 0x00, 0xf0,
             0x66, 0xa3, 0x4c, 0x00,                          // Vector 13h points to the disk service
+            ...(systemServices ? [
+                0x66, 0xb8, WIRED_SYSTEM_ENTRY & 0xff, WIRED_SYSTEM_ENTRY >>> 8, 0x00, 0xf0,
+                0x66, 0xa3, 0x54, 0x00                     // INT 15h system services
+            ] : []),
             0x66, 0xb8, clockEntry & 0xff, clockEntry >>> 8, 0x00, 0xf0,
             0x66, 0xa3, 0x68, 0x00,                          // INT 1Ah BIOS clock services
             0x66, 0xb8, WIRED_TIMER_HOOK_ENTRY & 0xff, WIRED_TIMER_HOOK_ENTRY >>> 8, 0x00, 0xf0,
@@ -360,6 +365,7 @@ export function createI80386DXFloppyBootROM({cascade = true, int13 = false, flop
             throw new RangeError('disk BIOS overlaps the floppy bootstrap');
         }
         rom.set(diskBIOS, WIRED_INT13_ENTRY);
+        if (systemServices) rom.set(assembleWiredSystemServices(), WIRED_SYSTEM_ENTRY);
     } else {
         rom.set([0xb0, 0x20, 0xe6, 0x20, 0xcf], 0x200); // IRQ6 handler: PIC EOI and IRET
     }
@@ -666,6 +672,7 @@ export function createI80386DXMemoryBoard({
     haltCycle = false,
     npx = false,
     npxPort = npx && atPIC,
+    systemServices = false,
     editWires = wires => wires,
     checkpoint,
     nativeBusModule,
@@ -702,6 +709,8 @@ export function createI80386DXMemoryBoard({
     if (floppyBIOS && (!floppy || floppyImage === undefined || !pic || !interrupts || !romLowAlias)) {
         throw new RangeError('floppyBIOS requires mounted media, the wired PIC and interrupts, and the low ROM alias');
     }
+    if (typeof systemServices !== 'boolean') throw new TypeError('systemServices');
+    if (systemServices && !floppyBIOS) throw new RangeError('systemServices requires floppyBIOS');
     if (floppyBIOS && rom !== undefined) throw new RangeError('floppyBIOS supplies the ROM');
     if (typeof rtc !== 'boolean') throw new TypeError('rtc');
     if (!rtc && rtcSeconds !== undefined) throw new RangeError('rtcSeconds requires the wired clock');
@@ -709,7 +718,7 @@ export function createI80386DXMemoryBoard({
     const diskette = floppy ? new Wired386DXFloppy(floppyImage, floppyGeometry, floppyWritable) : null;
     if (rom === undefined) {
         rom = floppyBIOS
-            ? createI80386DXFloppyBootROM({cascade: atDMA, int13: true, floppyGeometry: diskette.geometry, serialTeletype, sramBytes, pit, rtc, atPIC, npx, npxPort})
+            ? createI80386DXFloppyBootROM({cascade: atDMA, int13: true, floppyGeometry: diskette.geometry, serialTeletype, sramBytes, pit, rtc, atPIC, npx, npxPort, systemServices})
             : createI80386DXBootROM();
     }
     const cpuOptions = {enabled, interrupts, nmi, hold, serialTeletype, floppyBIOS, atPIC, pipelining, haltCycle, npx, npxPort, nativeBusModule};

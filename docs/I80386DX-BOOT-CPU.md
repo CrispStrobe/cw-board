@@ -1526,6 +1526,12 @@ function that the ROM lacks, even when the guest has hooked the vector.
 The ROM handlers do not check for unknown functions, so a hook that
 passed such a call on would run a different one.
 
+The board option `systemServices` adds an INT 15h handler to the floppy
+BIOS. AH=88h reports 0 KiB above 1 MiB. Every other function, including
+the AH=86h wait, returns with carry set and AH=86h, the answer for a
+function the BIOS lacks. The option is off by default, so the stock ROM
+keeps its bytes and a call without a guest handler still faults.
+
 Setup also uses indexed 16-bit displacements and absolute addresses
 that precede an immediate value. The adapter computes these addresses
 before requesting a memory transfer and honors segment overrides.
