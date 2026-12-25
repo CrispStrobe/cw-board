@@ -27,13 +27,15 @@ they keep working with an engine which does not have it.
 | --- | --- | --- |
 | 386DX in PGA-132 | `i80386dx_pga` | One per drawing. Terminals are package positions such as `H12`. |
 | SRAM | `62256` | `params.role`, an id such as `ram0`, or the decoder select line it is wired to |
+| SRAM above 1 MiB | `as6c4008` | `params.role`, an id such as `xram0`, or the decoder select line it is wired to |
 | ROM | `28c256` | `params.role`, an id such as `rom0`, or the CPU byte lane it is wired to |
 | Everything else | `i80386dx_fixture` | `params.role`, its id, or a pin which only that part has |
 | Supply symbol | `vcc`, `gnd` | Joined to the supply of the inputs part. `params.volts` must be 5. |
 | Breadboard | `breadboard` | `params.size` is `full`, `half` or `mini`, and `params.splitRails` cuts the rails in the middle |
 
 The fixtures are the decoder, bus controller, inputs, POST latch, UART,
-PIT, PIC, port 61h, speaker, real-time clock, DMA controllers and floppy controller of the memory board. They are
+PIT, PIC, port 61h, speaker, real-time clock, DMA controllers, floppy controller,
+reset port, A20 port, A20 gate and data bus resistors of the memory board. They are
 ideal parts with the pins listed by `describeTopology()`, not single chips
 from a catalogue.
 
@@ -51,7 +53,12 @@ INTA# turns on CPU interrupts. A speaker turns on timer counter 2 and
 [real-time clock](I80386DX-BOOT-CPU.md#real-time-clock), and one with the role
 `pic_secondary` the [second PIC](I80386DX-BOOT-CPU.md#second-pic). A part with a PEREQ
 terminal is the [387](I80386DX-BOOT-CPU.md#numeric-coprocessor), and one with an
-IRQ13 terminal the logic for its errors. An address latch turns on
+IRQ13 terminal the logic for its errors. The role `reset_port` adds the
+[reset port](I80386DX-BOOT-CPU.md#kernel-vector-setup-and-startup-output). The role `a20_port` adds
+2 MiB from 1 MiB up, which also takes the `a20_gate` and four `as6c4008` chips.
+The role `data_pullups` is a resistor pack on the data lines, for an
+[open bus](I80386DX-BOOT-CPU.md#kernel-vector-setup-and-startup-output).
+An address latch turns on
 [pipelining](I80386DX-BUS.md#address-pipelining).
 
 A drawing which cannot be this board is refused before it runs, with the code

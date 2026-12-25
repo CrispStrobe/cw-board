@@ -1562,6 +1562,44 @@ there is no keyboard behind it. The option needs the JavaScript bus.
 `--system-services` includes it on that bus. The pulse length is this board's
 choice, not a figure from a datasheet.
 
+`extendedMemory` adds 2 MiB of SRAM from 1 MiB up, as four 512 KiB chips with
+one select line for each byte lane. It needs 640 KiB below and the JavaScript
+bus. A20 of the CPU then reaches the memory through an AND gate which bit 1 of
+port 92h opens. The gate is open after a reset, because the first fetch from
+FFFFFFF0h needs it, and the bootstrap closes it. An address in an odd megabyte
+then wraps to the one below, as real-mode programs expect. Any other bit
+written to port 92h faults, so the fast reset is left out.
+
+With `systemServices`, INT 15h reports the size in AH=88h and AX=E801h, moves
+blocks with AH=87h and serves the gate in AX=2400h to 2403h. The move runs in protected
+mode with interrupts off and puts the gate back as it was. A table whose
+limits are too small for the move is refused with AH=02h and carry. With
+`rtc`, the setup bytes hold the size too. With HimemX 3.39 or
+FDXMS 0.94 and `DOS=HIGH`, the FreeDOS kernel moves into the first 64 KiB above
+1 MiB, and `MEM` reports the rest as XMS. FDXMS needs its `PS` argument, which
+selects port 92h. By default it opens the gate through a keyboard controller,
+and its command D1h faults here. The command line has the option as
+`--extended-memory`.
+
+`openBus` lets software probe for hardware which is not there. A resistor pack
+on the 32 data lines, with its common pin at VCC, holds them high while nothing
+drives them, so an absent port or empty memory reads as ones. A write which no
+part takes is dropped. Without the option both fault, which is how a wiring
+mistake shows, so the stock board stays strict. Two parts driving against each
+other fault either way, and DMA still needs SRAM at its address. The option
+needs the JavaScript bus and is `--open-bus` on the command line.
+
+With `openBus` and `extendedMemory`, JEMM386 5.86 loads after HimemX 3.39. It
+runs FreeDOS in virtual 8086 mode with paging, and `MEM /C` reports 192 KiB of
+upper memory and 2,032 KiB of expanded memory, both mapped from the 2 MiB.
+Direct batches read empty memory too. JEMM386 scans 192 KiB of it a byte at a
+time, and the start to the prompt fell from 11.4 to 7.0 s of host CPU for the
+same 86,356,678 phases (two runs each on a shared host, all within 0.1 s).
+
+Programs with 32-bit DOS extenders run on this board: CWSDPMI, HDPMI32 and
+PMODE/W. An LZOP archive made here passes LZOP's own test and MD5SUM matches the
+host, both with JEMM386 and without. LPQ1 stops for lack of memory.
+
 `keyboardIRQ` moves the console's input from polling to IRQ4. Each byte from
 COM1 goes into the BIOS keyboard queue as it arrives, so typing ahead during
 disk work is kept. The queue holds 15 keys. When it is full, the next byte

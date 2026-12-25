@@ -262,6 +262,8 @@ export function assembleWiredKeyboardIRQ() {
         je sequence
     alt_key:
         call translate
+        cmp ah,39h                  ; Alt and the space bar still give a space.
+        je translated
         mov al,0
         cmp ah,2
         jb translated

@@ -13,7 +13,8 @@ export class CircuitFault extends Error {
 /**
  * Immutable topology in Circuit Editor's {parts,wires} shape. Each part declares
  * pins and outputs; optional evaluate(read) is a PURE combinational function.
- * All functions see one resolved snapshot per delta. Stateful commits belong
+ * A part may list `pullups`, pins which hold their net high while nothing
+ * drives it. All functions see one resolved snapshot per delta. Stateful commits belong
  * outside settle(), which may invoke evaluate more than once.
  */
 export class DigitalCircuit {
@@ -24,6 +25,7 @@ export class DigitalCircuit {
     #evalDirty = new Set();
     #evaluators;
     #topologyReady=false;
+    #pulledUp=new Set();
     #terminals = new Map();
     constructor({enabled = false, parts, wires = [], maxDeltas = 32}) {
         if (enabled !== true) throw new CircuitFault('EXPERIMENT_DISABLED', 'explicit enabled:true required');
@@ -51,6 +53,9 @@ export class DigitalCircuit {
                 this.outputs.add(key);
             }
         }
+        for (const {id, pullups = []} of this.parts.values()) {
+            for (const pin of pullups) this.root(endpoint(id, pin));
+        }
         for (const wire of wires) {
             const a = this.root(endpoint(wire.from, wire.fromTerminal));
             const b = this.root(endpoint(wire.to, wire.toTerminal));
@@ -66,6 +71,9 @@ export class DigitalCircuit {
             if (!nets.has(root)) nets.set(root, []);
         }
         for (const key of this.outputs) nets.get(this.root(key)).push(key);
+        for (const {id, pullups = []} of this.parts.values()) {
+            for (const pin of pullups) this.#pulledUp.add(this.root(endpoint(id, pin)));
+        }
         this.#netLayout = [...nets].map(([root, pins]) =>
             [root, pins.sort((a, b) => a.localeCompare(b))]);
         this.#netLayout = new Map(this.#netLayout);
@@ -130,7 +138,7 @@ export class DigitalCircuit {
                 levels |= value === 0 ? 1 : value === 1 ? 2 : 4;
             }
             const conflict = (levels & 3) === 3;
-            const value = !levels ? 'Z' : conflict || (levels & 4) ? 'X' : drivers[0].value;
+            const value = !levels ? (this.#pulledUp.has(root) ? 1 : 'Z') : conflict || (levels & 4) ? 'X' : drivers[0].value;
             if(this.#resolved.get(root)?.value!==value)this.#evalDirty.add(root);
             this.#resolved.set(root, {value, conflict, drivers});
             this.#snapshotDirty.add(root);

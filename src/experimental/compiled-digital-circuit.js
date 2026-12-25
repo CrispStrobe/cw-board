@@ -39,7 +39,7 @@ export class CompiledDigitalCircuit {
     #roots; #rootIndices; #bindings=new Map(); #bound=new Map();
     #driverNames; #driverNets; #netDriverOffsets; #netDriverIds;
     #drivers; #previousDrivers; #driverEpoch; #publishEpoch=1;
-    #netCounts; #scanNet;
+    #netCounts; #scanNet; #idleCodes;
     #netCodes; #publishedCodes;
     // Pending bits admit each net or evaluator once, so fixed queues cannot
     // overflow. Clearing an array would drop its storage on every settle.
@@ -96,6 +96,9 @@ export class CompiledDigitalCircuit {
             this.#netDriverIds.set(drivers,offset);
             this.#netDriverOffsets[n+1]=offset+drivers.length;
         }
+        this.#idleCodes=new Uint8Array(this.#roots.length).fill(3);
+        for(const {id,pullups=[]} of this.parts.values())
+            for(const pin of pullups)this.#idleCodes[this.#rootIndices.get(this.parent.get(keyOf(id,pin)))]=1;
         this.#netCodes=new Uint8Array(this.#roots.length);
         for(let n=0;n<this.#roots.length;n++) {
             const state=reference.snapshot.get(this.#roots[n]);
@@ -253,7 +256,7 @@ export class CompiledDigitalCircuit {
             low=counts&MAX_PACKED_COUNT;high=counts&HIGH_COUNT_MASK;unknown=counts&UNKNOWN_COUNT_MASK;
         }
         if(low&&high)return 2|CONTENTION;
-        return unknown?2:low?0:high?1:3;
+        return unknown?2:low?0:high?1:this.#idleCodes[n];
     }
     #resolveDirty() {
         const dirty=this.#dirty,count=this.#dirtyCount;

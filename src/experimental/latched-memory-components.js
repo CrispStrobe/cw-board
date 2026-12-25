@@ -2,7 +2,12 @@
 import {CircuitFault, bitPins} from './digital-circuit.js';
 import {decode286Status} from './harris-80c286-contract.js';
 
-const MEMORY_ADDRESS_PINS = Object.freeze(bitPins('a', 15));
+// Address pins and select of each registered model, and of the 512K x 8 SRAM.
+const MEMORY_KINDS = new Map([
+    ['62256', {addressPins: Object.freeze(bitPins('a', 15)), select: 'csb'}],
+    ['28c256', {addressPins: Object.freeze(bitPins('a', 15)), select: 'ceb'}],
+    ['as6c4008', {addressPins: Object.freeze(bitPins('a', 19)), select: 'csb'}]
+]);
 const MEMORY_DATA_PINS = Object.freeze(bitPins('d', 8));
 const MEMORY_CONTROL_PINS = Object.freeze(['vcc', 'gnd', 'oeb', 'web']);
 const IDLE_MEMORY_PREVIEW = Object.freeze({changed:false,drives:null,commit:()=>{}});
@@ -114,12 +119,14 @@ export class MemoryPhaseController {
 export class DigitalBusMemoryAdapter {
     constructor({enabled = false, id, kind, model, contents = new Uint8Array(), readOnly = false, writeJournal = false}) {
         gate(enabled);
-        if (!['62256', '28c256'].includes(kind) || !model?.init || !model?.update) throw new TypeError('registered bus-memory model required');
-        if (!(contents instanceof Uint8Array) || contents.length > 32768) throw new RangeError('contents');
+        const {addressPins, select} = MEMORY_KINDS.get(kind) ?? {};
+        if (!addressPins || !model?.init || !model?.update) throw new TypeError('registered bus-memory model required');
+        if (!(contents instanceof Uint8Array) || contents.length > 2 ** addressPins.length) throw new RangeError('contents');
         if(typeof writeJournal!=='boolean')throw new TypeError('writeJournal');
         this.writeJournal=writeJournal;
         this.id = id; this.kind = kind; this.model = model;
-        this.select = kind === '62256' ? 'csb' : 'ceb';
+        this.select = select;
+        this.addressPins = addressPins;
         this.device = {id, kind, params: {contents: contents.slice(), readOnly}};
         this.state = model.init(this.device); this.writes = 0;
     }
@@ -138,7 +145,7 @@ export class DigitalBusMemoryAdapter {
         const readControlWord = binding.tryVectorReader?.(controlPins);
         const packed = this.writeJournal && this.model.transactionalUpdate === this.model.update &&
             typeof this.model.previewDigital === 'function';
-        const readAddress = packed ? binding.vectorReader?.(MEMORY_ADDRESS_PINS) : undefined;
+        const readAddress = packed ? binding.vectorReader?.(this.addressPins) : undefined;
         const readData = packed ? binding.vectorReader?.(MEMORY_DATA_PINS) : undefined;
         const drivePins = packed ? binding.vectorDriver?.(MEMORY_DATA_PINS) : undefined;
         let drivenByte;
@@ -214,7 +221,7 @@ export class DigitalBusMemoryAdapter {
             byte = active && we === 0 ? binding.readData() : 0;
         } else {
             values = {vcc: 5, gnd: 0, oeb: oe * 5, web: we * 5, [this.select]: sel * 5};
-            for (const p of MEMORY_ADDRESS_PINS) values[p] = active ? requireLevel(read, p) * 5 : 0;
+            for (const p of this.addressPins) values[p] = active ? requireLevel(read, p) * 5 : 0;
             for (const p of MEMORY_DATA_PINS) values[p] = active && we === 0 ? requireLevel(read, p) * 5 : 0;
         }
         const leavingWrite = this.state._cycle === 'write' && cycle !== 'write';
@@ -286,12 +293,12 @@ export function createMaskedBusMemorySettlement(circuit, memories, {exclusiveDat
     for (const [i, bank] of memories.entries()) {
         const binding = bindings[i], checkedRead = binding.readAddress;
         if (!checkedRead) continue;
-        const key = JSON.stringify(MEMORY_ADDRESS_PINS.map(pin => circuit.root(`${bank.id}.${pin}`)));
+        const key = JSON.stringify(bank.addressPins.map(pin => circuit.root(`${bank.id}.${pin}`)));
         let group = addressGroups.get(key);
         if (!group) {
             group = {
-                read: binding.tryVectorReader(MEMORY_ADDRESS_PINS),
-                changed: binding.watch(MEMORY_ADDRESS_PINS),
+                read: binding.tryVectorReader(bank.addressPins),
+                changed: binding.watch(bank.addressPins),
                 value: null
             };
             addressGroups.set(key, group);
@@ -301,7 +308,6 @@ export function createMaskedBusMemorySettlement(circuit, memories, {exclusiveDat
             return group.value ?? checkedRead();
         };
     }
-    const pinGroups = pins => memories.map(bank => pins.map(pin => [bank.id, pin]));
     // A group of banks often shares power and command signals. Validate
     // those pins once and narrow the idle-bank checks using the current
     // resolved physical selects. A bad or unresolved input still goes through
@@ -324,8 +330,9 @@ export function createMaskedBusMemorySettlement(circuit, memories, {exclusiveDat
     const sharedSelects = sharedControlMask ?
         circuit.watchPinGroups(bankControls, {highPins: memories.map(({id, select}) => [id, select])}) : null;
     const controlChanges = sharedSelects?.changed ?? circuit.watchPinGroups(bankControls);
-    const addressChanges = circuit.watchPinGroups(pinGroups(MEMORY_ADDRESS_PINS));
-    const dataChanges = circuit.watchPinGroups(pinGroups(MEMORY_DATA_PINS));
+    const addressChanges = circuit.watchPinGroups(
+        memories.map(({id, addressPins}) => addressPins.map(pin => [id, pin])));
+    const dataChanges = circuit.watchPinGroups(memories.map(({id}) => MEMORY_DATA_PINS.map(pin => [id, pin])));
     const models = new Map();
     for (const [i, bank] of memories.entries()) {
         models.set(bank.model, (models.get(bank.model) ?? 0) | (1 << i));
@@ -334,7 +341,7 @@ export function createMaskedBusMemorySettlement(circuit, memories, {exclusiveDat
     const previews = new Array(memories.length).fill(null);
     // Inputs sampled for banks which can commit without a copied state.
     const cycles = new Array(memories.length).fill('idle');
-    const addresses = new Uint16Array(memories.length);
+    const addresses = new Uint32Array(memories.length);
     const bytes = new Uint8Array(memories.length);
     const all = (2 ** memories.length - 1) | 0;
     let active = 0, idle = 0, writing = 0, again = all;
