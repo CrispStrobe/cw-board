@@ -92,9 +92,12 @@ Bytes written to the diskette now move whole as well (`0a143511`). Copying a
 with the same phases and diskette. See the
 [floppy write receipt](docs/receipts/2026-12-24-wired-floppy-writes.json).
 
-**Next.** Most of the time in protected code is now the shared core's own
-execution, so planned 32-bit forms would have to replace that. Code which uses
-address pipelining still runs on the nets, at about 4,000 instructions a
+Common 32-bit instructions now run from a decoded form instead of the shared
+core. A self-unpacking DOS program fell from about 37 s to 19 s of host CPU, and
+a Lua script which also uses the 387 from about 18 s to 12 s, with the same
+phases. See `docs/I80386DX-BOOT-CPU.md`.
+
+**Next.** Code which uses address pipelining still runs on the nets, at about 4,000 instructions a
 second for the pipelined test program. For real mode, whole instructions now
 take most of a stock boot's CPU time. The phases which still settle the nets one
 at a time, about 81,000 of 388 million, take roughly a twentieth. They are

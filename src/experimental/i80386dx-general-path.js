@@ -1,5 +1,6 @@
 import {CircuitFault} from './digital-circuit.js';
 import {stampOf} from './i80386dx-direct-instructions.js';
+import {FLAT_CYCLES, planFlat, runFlat} from './i80386dx-flat-instructions.js';
 import {NPX_BUSY_N, NPX_ERROR_N, NPX_PEREQ} from './i80386dx-npx-cpu.js';
 import {ExperimentalI80386, I80386Fault, UnsupportedI80386} from './i80386.js';
 
@@ -27,7 +28,7 @@ const PAGE_PRESENT = 1, PAGE_WRITABLE = 2, PAGE_USER = 4, PAGE_ACCESSED = 0x20, 
 const BLOCKED = Object.freeze({name: 'blocked'});
 
 const BREAKPOINT_ENABLES = 0xff;
-const TRACE_FLAG = 0x100, INTERRUPT_FLAG = 0x200;
+const TRACE_FLAG = 0x100, INTERRUPT_FLAG = 0x200, RESUME_OR_VIRTUAL = 0x30000;
 const WHOLE_STEP = Object.freeze({type: 'step'});
 
 const OPERAND_SIZE = 0x66, ADDRESS_SIZE = 0x67, LOCK = 0xf0;
@@ -112,7 +113,7 @@ function needsPath(bytes, count) {
 const FETCHED_ENTRIES = 16384;
 const unfetched = () => ({
     address: -1, default32: false, firstStamp: 0, lastStamp: 0, length: 0, locks: false, whole: false,
-    bytes: new Uint8Array(MAX_INSTRUCTION_BYTES)
+    plan: null, bytes: new Uint8Array(MAX_INSTRUCTION_BYTES)
 });
 
 /** Instruction bytes by physical address, valid while the stamps of their first and last line stay. */
@@ -136,6 +137,7 @@ function fetchWhole(entry, store, address, available, default32) {
     entry.length = length;
     entry.locks = locksBus(bytes, length);
     entry.whole = !needsPath(bytes, length);
+    entry.plan = default32 && entry.whole ? planFlat(bytes, length) : null;
     entry.firstStamp = store.stamps[stampOf(address)];
     entry.lastStamp = store.stamps[stampOf(address + length - 1)];
     entry.address = address;
@@ -174,6 +176,9 @@ export class I80386DXGeneralPath {
     #lastWritten = false;
     #lastAddress = 0;
     #lastWidth = 0;
+    // Where `writeFlat` puts its value.
+    #flatAddress = 0;
+    #flatBytes = 0;
     #store = null;
     #transfer = {kind: null, address: 0, width: 0, value: 0, locked: false};
     // Pages by address-space generation, so that a replay before a CR3 load
@@ -468,6 +473,8 @@ export class I80386DXGeneralPath {
         this.#store = store;
         this.active = this.#whole = true;
         let retired = false, blocked = false, length = 0, codeAddress = 0;
+        // The page of the last fetch, which stays while decoded instructions run.
+        let codePage = -1, codeBase = 0;
         // What the core's own record of an instruction leaves out.
         let {cr0, cr3, gdtr, idtr, cycles} = cpu;
         try {
@@ -478,7 +485,11 @@ export class I80386DXGeneralPath {
                 const code = cpu.segmentCaches[1], {eip} = cpu;
                 if (!code.present || code.null || code.expandDown || eip > code.limit) break;
                 const linear = (code.base + eip) >>> 0;
-                const address = cpu._translate(linear);
+                if (linear >>> 12 !== codePage) {
+                    codeBase = (cpu._translate(linear) & 0xfffff000) >>> 0;
+                    codePage = linear >>> 12;
+                }
+                const address = codeBase + (linear & 0xfff);
                 let entry = fetched[address & (FETCHED_ENTRIES - 1)];
                 if (entry === null || entry.address !== address || entry.default32 !== code.default32 ||
                     entry.firstStamp !== stamps[stampOf(address)] ||
@@ -489,6 +500,22 @@ export class I80386DXGeneralPath {
                 }
                 if (!entry.whole || entry.length - 1 > code.limit - eip ||
                     entry.length > 0x1000 - (address & 0xfff)) break;
+                if (entry.plan !== null && store.completed + entry.length + FLAT_CYCLES <= limit &&
+                    !(cpu.eflags & RESUME_OR_VIRTUAL) && !cpu._interruptShadow && !cpu._nmiShadow && !cpu._debugShadow &&
+                    !cpu._debugArmed && !cpu._debugEvents) {
+                    this.#cycles = 0;
+                    if (runFlat(entry.plan, cpu, this)) {
+                        cpu.cycles++;
+                        cpu._instructionBytes = entry.length;
+                        blocked = false;
+                        retired = true;
+                        length = this.#cycles ? 0 : entry.length;
+                        codeAddress = address;
+                        store.completed += entry.length + this.#cycles;
+                        continue;
+                    }
+                }
+                codePage = -1;
                 staged.bytes = entry.bytes;
                 staged.count = entry.length;
                 this.#locking = entry.locks;
@@ -536,6 +563,63 @@ export class I80386DXGeneralPath {
         }
         // Without progress the caller has to go on in another way.
         return blocked || !retired;
+    }
+
+    /** The physical address of an operand inside one page which the TLB holds, or -1. */
+    #flatTranslation(linear, bytes, write) {
+        const cpu = this.#cpu;
+        // The core reads and writes across a page in single bytes.
+        if ((linear & 0xfff) + bytes > 0x1000) return -1;
+        if (!(cpu.cr0 & 0x80000000)) return linear;
+        const page = this.#tlb.get(this.#generation * 0x100000 + (linear >>> 12));
+        if (page === undefined || (write && !page.dirty) ||
+            (cpu.currentPrivilegeLevel === 3 && !(page.user && (!write || page.writable)))) return -1;
+        return (page.base | (linear & 0xfff)) >>> 0;
+    }
+
+    /** The operand of a decoded instruction, or -1. */
+    readFlat(linear, bytes) {
+        const address = this.#flatTranslation(linear, bytes, false);
+        if (address < 0) return -1;
+        const store = this.#store, first = laneWidth(address, bytes);
+        let value = store.read(address, first);
+        if (value < 0) return -1;
+        this.#lastAddress = address;
+        this.#lastWidth = first;
+        if (first !== bytes) {
+            const rest = store.read(address + first, bytes - first);
+            if (rest < 0) return -1;
+            value += rest * 2 ** (8 * first);
+            this.#lastAddress = address + first;
+            this.#lastWidth = bytes - first;
+            this.#cycles++;
+        }
+        this.#cycles++;
+        this.#lastWritten = false;
+        return value;
+    }
+
+    /** Whether `writeFlat` can put its value here. */
+    reserveFlat(linear, bytes) {
+        const address = this.#flatTranslation(linear, bytes, true);
+        if (address < 0 || !this.#store.canWrite(address) || !this.#store.canWrite(address + bytes - 1)) return false;
+        this.#flatAddress = address;
+        this.#flatBytes = bytes;
+        return true;
+    }
+
+    writeFlat(value) {
+        const address = this.#flatAddress, bytes = this.#flatBytes, first = laneWidth(address, bytes);
+        this.#writeLane(address, first, value);
+        if (first !== bytes) this.#writeLane(address + first, bytes - first, value >>> (8 * first));
+    }
+
+    #writeLane(address, width, value) {
+        this.#store.write(address, width, width === 4 ? value >>> 0 : value & ((1 << (8 * width)) - 1));
+        this.#cycles++;
+        this.#lastWritten = true;
+        this.#lastAddress = address;
+        this.#lastWidth = width;
     }
 
     #wholeRead(address, width) {
