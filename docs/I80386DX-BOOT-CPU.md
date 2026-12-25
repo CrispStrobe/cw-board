@@ -1562,6 +1562,22 @@ there is no keyboard behind it. The option needs the JavaScript bus.
 `--system-services` includes it on that bus. The pulse length is this board's
 choice, not a figure from a datasheet.
 
+`extendedMemory` adds 2 MiB of SRAM from 1 MiB up, as four 512 KiB chips with
+one select line for each byte lane. It needs 640 KiB below and the JavaScript
+bus. A20 of the CPU then reaches the memory through an AND gate which bit 1 of
+port 92h opens. The gate is open after a reset, because the first fetch from
+FFFFFFF0h needs it, and the bootstrap closes it. An address in an odd megabyte
+then wraps to the one below, as real-mode programs expect. Any other bit
+written to port 92h faults, so the fast reset is left out.
+
+With `systemServices`, INT 15h reports the size in AH=88h, moves blocks with
+AH=87h and serves the gate in AX=2400h to 2403h. The move runs in protected
+mode with interrupts off and puts the gate back as it was. A table whose
+limits are too small for the move is refused with AH=02h and carry. With
+`rtc`, the setup bytes hold the size too. FreeDOS starts to its prompt on this
+board. No extended-memory driver has been tried on it. The command line has
+the option as `--extended-memory`.
+
 `keyboardIRQ` moves the console's input from polling to IRQ4. Each byte from
 COM1 goes into the BIOS keyboard queue as it arrives, so typing ahead during
 disk work is kept. The queue holds 15 keys. When it is full, the next byte
