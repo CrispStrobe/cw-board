@@ -306,11 +306,72 @@ test('BCD: terminal count arrives after the DECIMAL count, not the hex one', () 
     assert.equal(t.counters[0].out, 1, 'terminal count at exactly 20 ticks');
 });
 
-test('BCD: a reload of 0 is ten thousand, not sixty-five thousand', () => {
+test('BCD: a reload of 0 is ten thousand ticks, not sixty-five thousand, and reads as 0', () => {
     const t = pit({});
     t.write(3, 0x31);
     t.write(0, 0); t.write(0, 0);
-    assert.equal(t.counters[0]._fullCount(), 10000, 'four decades, not sixteen bits');
+    t.write(3, 0x00);
+    assert.deepEqual([t.read(0), t.read(0)], [0, 0]);
+    t.advance(1);
+    assert.equal(t.counters[0].ce, 0x9999);
+    t.advance(9998);
+    assert.equal(t.counters[0].out, 0);
+    t.advance(1);
+    assert.equal(t.counters[0].out, 1);
+});
+
+for (const bcd of [0, 1]) test(`mode 3: an odd ${bcd ? 'BCD' : 'binary'} count stays high one tick longer`, () => {
+    for (const count of [2, 3, 4, 5, 6, 7, 9, 0]) {
+        const period = count || (bcd ? 10000 : 65536);
+        const edges = [];
+        let now = 0;
+        const t = pit({ onOutput: (channel, level) => { if (channel === 0) edges.push([now, level]); } });
+        t.write(3, 0x36 | bcd);
+        t.write(0, count); t.write(0, 0);
+        edges.length = 0;
+        const wake = t.nextWake();
+        for (now = 1; now <= 2 * period; now++) t.advance(1);
+        const high = Math.ceil(period / 2);
+        assert.equal(wake, high);
+        assert.deepEqual(edges, [[high, 0], [period, 1], [period + high, 0], [2 * period, 1]], `count ${count}`);
+    }
+});
+
+test('mode 2: a count written during a held low pulse does not lengthen it', () => {
+    const t = pit({ holdMode2Low: true });
+    t.write(3, 0x34);
+    t.write(0, 5); t.write(0, 0);
+    t.advance(4);
+    assert.equal(t.counters[0].out, 0);
+    t.write(0, 9); t.write(0, 0);
+    assert.equal(t.nextWake(), 1);
+    t.advance(1);
+    assert.equal(t.counters[0].out, 1);
+    assert.equal(t.nextWake(), 8);
+});
+
+test('a two-byte count loads on its second byte, and the first stops mode 0', () => {
+    const t = pit({});
+    t.write(3, 0x34);               // mode 2
+    t.write(0, 0x34); t.write(0, 0x12);
+    t.advance(4);
+    t.write(0, 0x05);
+    t.advance(1);
+    assert.equal(t.counters[0].ce, 0x122f, 'the old count goes on');
+    t.write(0, 0x00);
+    assert.equal(t.counters[0].ce, 5);
+
+    t.write(3, 0x30);               // mode 0
+    t.write(0, 3); t.write(0, 0);
+    t.advance(3);
+    assert.equal(t.counters[0].out, 1);
+    t.write(0, 4);
+    assert.equal(t.counters[0].out, 0);
+    t.advance(10);
+    assert.equal(t.counters[0].out, 0);
+    t.write(0, 0);
+    t.advance(4);
+    assert.equal(t.counters[0].out, 1);
 });
 
 test('gate: a LOW level suspends mode 0, and mode 2 is forced OUT high', () => {

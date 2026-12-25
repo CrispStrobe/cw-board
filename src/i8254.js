@@ -205,6 +205,12 @@ class Counter {
             if (this.rwPhase === 0) {
                 this.reload = (this.reload & 0xff00) | val;
                 this.rwPhase = 1;
+                // Half a count loads nothing, but it stops mode 0.
+                if (this.mode === 0) {
+                    this.nullCount = true;
+                    this._setOut(0);
+                }
+                return;
             } else {
                 this.reload = (this.reload & 0x00ff) | (val << 8);
                 this.rwPhase = 0;
@@ -217,18 +223,24 @@ class Counter {
 
     /**
      * The reload value as a COUNT. 0 means the maximum, which differs by base:
-     * 65536 in binary, 10000 in BCD -- the 8254 counts four decades, so a full
+     * 65536 in binary, 10000 in BCD (0x10000 in decades) -- the 8254 counts four decades, so a full
      * cycle is ten thousand, not sixty-five thousand.
      */
     _fullCount() {
-        if (this.reload === 0) return this.bcd ? 10000 : 0x10000;
-        return this.reload;
+        // Both bases hold it as a one above the four digits, which read as 0.
+        return this.reload || 0x10000;
     }
+
+    /**
+     * Mode 3 counts by two. An odd count makes the high half one clock longer
+     * than the low half, so the low half starts from the even count below it.
+     */
+    _halfCount() { return this.out ? this._fullCount() : this._fullCount() & ~1; }
 
     /** BCD nibbles to an integer, for scheduling arithmetic. */
     _bcdToInt(v) {
         let n = 0, mul = 1;
-        for (let d = 0; d < 4; d++) { n += ((v >> (d * 4)) & 0xf) * mul; mul *= 10; }
+        for (let d = 0; d < 5; d++) { n += ((v >> (d * 4)) & 0xf) * mul; mul *= 10; }
         return n;
     }
 
@@ -248,7 +260,7 @@ class Counter {
     }
 
     /** True when the counting element has reached terminal count. */
-    _atZero() { return this.bcd ? (this.ce & 0xffff) === 0 : this.ce <= 0; }
+    _atZero() { return this.ce <= 0; }
 
     /**
      * GATE input. The level alone is not the whole story: modes 1 and 5 are
@@ -282,8 +294,7 @@ class Counter {
     }
 
     _loadOnArm() {
-        const count = this._fullCount();
-        this.ce = count;
+        this.ce = this.mode === 3 ? this._halfCount() : this._fullCount();
         this.nullCount = false;
         this.phase = 'hi';
 
@@ -336,8 +347,8 @@ class Counter {
         }
     }
 
-    /** Whether a held mode 4 strobe is low. It ends on the next clock at any gate level. */
-    _strobing() { return !!this.hooks.holdMode2Low && this.mode === 4 && !this.out; }
+    /** Whether a held mode 2 or 4 pulse is low. It ends on the next clock at any gate level. */
+    _strobing() { return !!this.hooks.holdMode2Low && (this.mode === 2 || this.mode === 4) && !this.out; }
 
     advance(ticks) {
         if (this.nullCount) return;
@@ -384,7 +395,7 @@ class Counter {
             }
         } else if (m === 2) {
             // Rate generator: OUT high for (N-1), low for 1, reload.
-            if (this.hooks.holdMode2Low && !this.out) {
+            if (this._strobing()) {
                 this.ce = this._fullCount();
                 this._setOut(1);
                 return;
@@ -401,10 +412,10 @@ class Counter {
             }
         } else if (m === 3) {
             // Square wave: toggle every (N/2) ticks.
-            this.ce = this._dec(this.ce, 2);
-            if (this.bcd ? this._bcdToInt(this.ce) <= 1 : this.ce <= 0) {
-                this.ce = this._fullCount();
+            if (this.ce > 2) this.ce = this._dec(this.ce, 2);
+            else {
                 this.out ^= 1;
+                this.ce = this._halfCount();
                 if (this.hooks.onOutput) this.hooks.onOutput(this.channel, this.out);
             }
         } else if (m === 4) {
@@ -438,7 +449,7 @@ class Counter {
         if (this.nullCount || (!this.gate && this.mode !== 1 && this.mode !== 5)) return Infinity;
         const remaining = this.bcd ? this._bcdToInt(this.ce) : this.ce;
         if (this.mode === 2) return Math.max(1, remaining - 1);
-        if (this.mode === 3) return Math.max(1, Math.ceil((remaining - (this.bcd ? 1 : 0)) / 2));
+        if (this.mode === 3) return Math.max(1, Math.ceil(remaining / 2));
         if (this.mode === 0 || this.mode === 1 || this.mode === 4 || this.mode === 5) {
             return this._atZero() ? Infinity : remaining;
         }

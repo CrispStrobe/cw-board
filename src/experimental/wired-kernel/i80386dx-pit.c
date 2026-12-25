@@ -20,6 +20,11 @@ static uint32_t full_count(void) {
     return counter[RELOAD]?counter[RELOAD]:65536;
 }
 
+/* In mode 3 an odd count makes the high half one clock longer. */
+static uint32_t half_count(void) {
+    return counter[OUT]?full_count():full_count()&~1u;
+}
+
 void dx_pit_gate(uint32_t level) {
     if(level==counter[GATE])return;
     counter[GATE]=level;
@@ -44,8 +49,8 @@ void dx_pit_tick(void) {
     case 3:
         if(counter[CURRENT]>2)counter[CURRENT]-=2;
         else {
-            counter[CURRENT]=full_count();
             counter[OUT]^=1;
+            counter[CURRENT]=half_count();
         }
         break;
     }
@@ -87,11 +92,20 @@ void dx_pit_write(uint32_t reg,uint32_t value) {
         if(counter[RW_PHASE]) {
             counter[RELOAD]=(counter[RELOAD]&255)|(value<<8);
             counter[ARMED]=1;
-        }else counter[RELOAD]=(counter[RELOAD]&65280)|value;
-        counter[RW_PHASE]^=1;
+            counter[RW_PHASE]=0;
+        }else{
+            counter[RELOAD]=(counter[RELOAD]&65280)|value;
+            counter[RW_PHASE]=1;
+            /* Half a count loads nothing, but it stops mode 0. */
+            if(!counter[MODE]){
+                counter[NULL_COUNT]=1;
+                counter[OUT]=0;
+            }
+            return;
+        }
     }
     if(counter[ARMED]){
-        counter[CURRENT]=full_count();
+        counter[CURRENT]=counter[MODE]==3?half_count():full_count();
         counter[NULL_COUNT]=0;
         if(!counter[MODE])counter[OUT]=0;
     }

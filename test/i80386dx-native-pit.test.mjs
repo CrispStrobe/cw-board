@@ -51,6 +51,16 @@ pitTest('Wasm PIT matches gated binary modes, port previews, latched counts and 
         native.setState(reference.getState());
         compare();
     }
+    // A count written while OUT is low.
+    for (const mode of [2, 3]) {
+        write(3, 0x30 | (mode << 1));
+        write(0, 5);
+        write(0, 0);
+        while (reference.counters[0].out) ticks(1);
+        write(0, 7);
+        write(0, 0);
+        ticks(20);
+    }
 });
 
 pitTest('Wasm PIT drives wired IRQ0 through waits and can resume in the JS timer', () => {
