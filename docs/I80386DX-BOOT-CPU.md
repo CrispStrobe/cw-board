@@ -554,8 +554,14 @@ poll result `0x86` at `0x0518`. The CLI verifies the whole sector and
 POST `0x5A`. Controller setup, READ ID and DMA READ DATA are supported.
 READ ID names the sectors of a track in turn, and an opcode the uPD765
 does not have returns the status 80h without an interrupt. READ TRACK, the
-deleted data and scan commands, PIO sector transfers and drive timing
-remain separate work.
+deleted data and scan commands and drive timing remain separate work.
+
+When SPECIFY turns DMA off, the program moves each byte of a sector through
+port 3F5h while bit 5 of port 3F4h is set. No terminal count reaches the
+controller then, so it ends after the last sector of the command with the
+end-of-cylinder status. The next byte is always ready at once. The interrupt
+which the uPD765 raises for each byte in this mode is not modelled, so programs
+have to poll.
 
 ## Boot an authored diskette sector
 

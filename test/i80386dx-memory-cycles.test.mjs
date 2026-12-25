@@ -784,6 +784,40 @@ test('READ ID names each sector in turn, and an invalid command returns 80h', ()
     }
 });
 
+test('a program moves sectors itself when SPECIFY turns DMA off', () => {
+    const geometry = {cylinders: 1, heads: 1, sectors: 2, bytesPerSector: 512};
+    const floppyImage = Uint8Array.from({length: 1024}, (_, i) => (i * 7 + (i >>> 8)) & 0xff);
+    const base = {floppy: true, atDMA: true, pic: true, pit: true, floppyImage, floppyGeometry: geometry, floppyWritable: true};
+    let label = 0;
+    // Wait for RQM, and leave once the controller has no more bytes to move.
+    const poll = move => {
+        const n = label++;
+        return `poll${n}:\nmov dx,03f4h\nin al,dx\ntest al,80h\njz poll${n}\ntest al,20h\njz done${n}\n` +
+            `inc dx\n${move}jmp poll${n}\ndone${n}:\n`;
+    };
+    const results = at => 'mov dx,03f5h\n' + Array.from({length: 7}, (_, i) => `in al,dx\nmov [${at + i}],al\n`).join('');
+    const source = [
+        'xor ax,ax\nmov ds,ax\n', out(0x20, 0x13), out(0x21, 8, 1, 0xff), out(0x3f2, 0x0c),
+        ...Array.from({length: 4}, () => out(0x3f5, 8) + seen(0x3f5) + seen(0x3f5)),
+        out(0x3f5, 3, 0xdf, 3),
+        // Sector 1 to 800h, then the same bytes to sector 2.
+        out(0x3f5, 0x46, 0, 0, 0, 1, 2, 1, 0x1b, 0xff), 'mov bx,800h\n', poll('in al,dx\nmov [bx],al\ninc bx\n'), results(0x600),
+        out(0x3f5, 0x45, 0, 0, 0, 2, 2, 2, 0x1b, 0xff), 'mov bx,800h\n', poll('mov al,[bx]\ninc bx\nout dx,al\n'), results(0x610),
+        'cli\nhlt'
+    ].join('');
+    for (const [stepped, budgets] of [['compiled', [5, 7, 13, 90]], ['reference', [4096]]]) {
+        const {state, batched} = compare({...base, rom: program(source)}, {limit: 100000, stepped, budgets});
+        assert.equal(state.fault, null);
+        assert.equal(state.cpu.status, 'halted');
+        assert.equal(state.isa8237.transferred, 0);
+        assert.deepEqual(sram(batched, 0x800, 512), floppyImage.slice(0, 512));
+        // Without a terminal count both commands run past their last sector.
+        for (const at of [0x600, 0x610]) assert.deepEqual([...sram(batched, at, 7)], [0x40, 0x80, 0, 1, 0, 1, 2]);
+        const image = batched.exportFloppyImage();
+        for (const at of [0, 512]) assert.deepEqual(image.slice(at, at + 512), floppyImage.slice(0, 512));
+    }
+});
+
 test('an EOI with another interrupt waiting raises INTR on the same phase', () => {
     // COM1's handler polls until the timer has also asked, then ends its own service.
     const source = `
@@ -929,7 +963,7 @@ test('a rejected controller write faults on the same phase', () => {
     for (const [code, source] of [
         ['FDC_HELD_RESET', out(0x3f5, 3)],
         ['UNSUPPORTED_FDC_COMMAND', leave + out(0x3f5, 0x42)],
-        ['UNSUPPORTED_FDC_PIO', leave + out(0x3f5, 3, 0xdf, 3) + out(0x3f5, 0x46)],
+        ['FDC_FIFO_DIRECTION', leave + out(0x3f5, 3, 0xdf, 3) + out(0x3f5, 0x46, 0, 0, 0, 1, 2, 1, 0x1b, 0xff, 0)],
         ['FDC_FIFO_DIRECTION', leave + out(0x3f5, 4, 0, 3)],
         ['FDC_FIFO_DIRECTION', leave + seen(0x3f5)],
         ['UNSUPPORTED_DMA_MODE', out(0x0b, 0x66)],
