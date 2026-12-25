@@ -200,12 +200,11 @@ for (const backend of ['reference', 'compiled']) {
     });
 }
 
-test('compiled: text functions with arguments the screen cannot show still fault', () => {
-    for (const setup of ['mov ax,0b00h', 'mov ax,1104h\nmov bl,1', 'mov ax,1300h\nmov bh,1']) {
-        assert.throws(() => run('compiled', `${setup}\nint 10h\nhlt`, {com1: true}), {code: 'UNSUPPORTED_BOOT_OPCODE'});
+test('compiled: without the system services, text functions the screen cannot show fault', () => {
+    for (const setup of ['mov ax,0b00h', 'mov ax,1104h\nmov bl,1', 'mov ax,1300h\nmov bh,1', 'mov ax,1a00h']) {
+        assert.throws(() => run('compiled', `${setup}\nint 10h\nhlt`, {com1: true, systemServices: false}),
+            {code: 'UNSUPPORTED_BOOT_OPCODE'});
     }
-    assert.throws(() => run('compiled', 'mov ax,1a00h\nint 10h\nhlt', {com1: true, systemServices: false}),
-        {code: 'UNSUPPORTED_BOOT_OPCODE'});
 });
 
 test('the system services change only the entry jump and vectors and add their handlers to the ROM', () => {
@@ -214,7 +213,7 @@ test('the system services change only the entry jump and vectors and add their h
     const extended = createI80386DXFloppyBootROM({...options, systemServices: true});
     const changed = [...stock.keys()].filter(index => stock[index] !== extended[index]);
     assert.ok(changed.length > 0);
-    assert.ok(changed.every(index => (index >= 0x100 && index < 0x103) || (index >= 0x800 && index < 0xa00) || (index >= 0x1b00 && index < 0x1c80)));
+    assert.ok(changed.every(index => (index >= 0x100 && index < 0x103) || (index >= 0x800 && index < 0xa00) || (index >= 0x1b00 && index < 0x1c80) || (index >= 0x1d80 && index < 0x1e20)));
     assert.throws(() => run('compiled', 'int 15h\nhlt', {systemServices: false}), {code: 'UNINITIALIZED_BOOT_VECTOR'});
     assert.throws(() => createI80386DXMemoryBoard({enabled: true, systemServices: true}), /systemServices requires/);
 });
@@ -325,3 +324,84 @@ test('compiled: the text screen shows what a program draws without the BIOS', ()
     assert.equal(createI80386DXMemoryBoard({...options, netBackend: 'compiled'}).readTextScreen(), null);
     assert.equal(createI80386DXMemoryBoard({...options, netBackend: 'reference', com1: true}).readTextScreen(), null);
 });
+
+// Calls outside a text screen with one page, which would clear or scroll it in the plain handler.
+const foreign = [
+    [0x0013], [0x0093], [0x0001], [0x0007], [0x0501], [0x0b00], [0x0c07], [0x0d00], [0x1302, 0x0107],
+    [0x1304, 0x0007], [0x1301, 0x0007, 1, 0x1900], [0x1104, 0x0001], [0x0200, 0x0100, 0, 0x0101],
+    [0x0300, 0x0100], [0x0800, 0x0100], [0x0941, 0x0107, 5], [0x0a41, 0x0100, 5], [0x0600, 0x0700, 0x1900, 0x1a00],
+    [0x0701, 0x0700, 0x0050, 0x0060], [0x0600, 0x0700, 0x0500, 0x0400], [0x0600, 0x0700, 0x0005, 0x0104]
+].map(([ax, bx = 0, cx = 0x1111, dx = 0x1818]) => `
+    mov ax,${ax}
+    mov bx,${bx}
+    mov cx,${cx}
+    mov dx,${dx}
+    int 10h
+    cmp ax,${ax}
+    jne failed
+    cmp bx,${bx}
+    jne failed
+    cmp cx,${cx}
+    jne failed
+    cmp dx,${dx}
+    jne failed`).join('');
+
+for (const backend of ['reference', 'compiled']) {
+    test(`${backend}: INT 10h leaves the screen alone for a page, mode or window it lacks`, () => {
+        const floppyGeometry = {cylinders: 2, heads: 1, sectors: 5, bytesPerSector: 512};
+        const floppyImage = new Uint8Array(2 * 5 * 512);
+        const program = assembleRaw(`
+            mov ax,0e58h
+            int 10h
+            jmp start
+        failed:
+            mov al,0ffh
+            jmp report
+        start:
+            ${foreign}
+            mov ax,0400h
+            int 10h
+            cmp ax,0
+            jne failed
+            mov ax,0002h
+            int 10h
+            mov ax,0e59h
+            int 10h
+            mov ah,2
+            mov bh,0
+            mov dx,1950h
+            int 10h
+            cmp dx,1950h
+            jne failed
+            mov ah,3
+            int 10h
+            cmp dx,1900h
+            jne failed
+            mov al,5ah
+        report:
+            out 80h,al
+            hlt`, 0x8000, {longJumps: true});
+        // The program is longer than the boot sector, so sectors 2 to 5 hold it.
+        floppyImage.set(createI80386DXFloppyBootImage().floppyImage);
+        floppyImage.set(assembleRaw(`
+            mov ax,0204h
+            mov bx,8000h
+            mov cx,2
+            mov dx,0
+            int 13h
+            db 0eah
+            dw 8000h, 0`, 0x7c00));
+        assert.ok(program.length <= 2048);
+        floppyImage.set(program, 512);
+        const board = createI80386DXMemoryBoard({
+            enabled: true, cpuPackage: 'pga132', netBackend: backend, atDMA: true, floppy: true, floppyBIOS: true,
+            pic: true, interrupts: true, com1: true, systemServices: true, floppyImage, floppyGeometry
+        });
+        board.stepPhase({reset: true});
+        const result = board.runPhases(120000);
+        assert.equal(result.cpu.status, 'halted');
+        assert.equal(result.postByte, 0x5a);
+        const output = Buffer.from(board.drainSerial()).toString('latin1');
+        assert.equal(output.slice(output.indexOf('X')), 'X\x1b[0;37;40m\x1b[2J\x1b[01;01H\x1b[?25hY\x1b[26;01H');
+    });
+}

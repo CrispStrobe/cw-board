@@ -2168,20 +2168,12 @@ export class I80386DXBootCPU {
     /**
      * Whether the ROM owns this service but not the function in AH. Its
      * handlers do not check for that, so a guest hook which passed the call
-     * on would get another function.
+     * on would get another function. The system services do check.
      */
     #lacksBIOSFunction(vector) {
         const service = vector === 0x1a ? this.#floppyBIOS :
             this.#serialTeletype && (vector === 0x10 || vector === 0x14 || vector === 0x16);
-        return service && !this.#admitsSoftwareInterrupt(vector) && !this.#answersUnknownFunction(vector);
-    }
-
-    // The system services of the ROM return from these without running another function.
-    #answersUnknownFunction(vector) {
-        if (!this.#systemServices) return false;
-        const {ax} = this.#cpu;
-        const functionNumber = ax >>> 8;
-        return vector !== 0x10 || (functionNumber >= 0x10 && functionNumber !== 0x13 && ax !== 0x1104);
+        return service && !this.#systemServices && !this.#admitsSoftwareInterrupt(vector);
     }
 
     #needsGuestHandler(vector) {

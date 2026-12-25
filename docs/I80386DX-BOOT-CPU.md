@@ -1534,10 +1534,14 @@ sets. The wait can run a little long, and one of more than about an hour
 returns with carry set. Every other function returns with carry set and
 AH=86h, the answer for a function the BIOS lacks; so does the wait on a
 board without `pit`. The other services then also answer functions
-they lack: INT 10h from AH=10h, which programs use to look for a newer
-adapter, and INT 16h return with the registers unchanged, INT 14h returns
-AX=8000h, and INT 1Ah sets carry. A lower INT 10h function or an argument
-that the text screen cannot show still faults. The option is off by default,
+they lack: INT 16h returns with the registers unchanged, INT 14h returns
+AX=8000h, and INT 1Ah sets carry.
+
+INT 10h serves one page of color text. A call for another page, a graphics or
+40-column mode, a palette, a pixel, or a newer adapter returns with the screen
+and the registers unchanged, and AH=04h reports no light pen. A cursor
+position off the screen, which programs use to hide the cursor, becomes the
+start of the line below it. The option is off by default,
 so the stock ROM keeps its bytes and faults on all of these. The command
 line has it as `--system-services`. The native timer lacks the read-back
 command, so the wait faults there.

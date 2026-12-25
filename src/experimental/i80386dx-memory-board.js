@@ -37,7 +37,7 @@ import {
 import {I80386DXPGA, I80386DX_PGA132, I80386DX_PGA_IDLE_INPUTS, i80386DXPackagePin} from './i80386dx-pga.js';
 import {assembleWiredPICSetup, WIRED_PIC_SETUP_ENTRY} from './i80386dx-pic-rom.js';
 import {
-    assembleWiredSystemServices, WIRED_RESTART_ENTRY, WIRED_SYSTEM_CLOCK_ENTRY, WIRED_SYSTEM_ENTRY,
+    assembleWiredSystemServices, assembleWiredSystemVideo, WIRED_RESTART_ENTRY, WIRED_SYSTEM_CLOCK_ENTRY, WIRED_SYSTEM_ENTRY,
     WIRED_SYSTEM_KEYBOARD_ENTRY, WIRED_SYSTEM_VIDEO_ENTRY
 } from './i80386dx-system-rom.js';
 import {NPX_DATA_PORT, NPX_OPCODE_PORT, Wired386DXNPX} from './i80386dx-npx.js';
@@ -391,6 +391,7 @@ export function createI80386DXFloppyBootROM({cascade = true, int13 = false, flop
     if (atPIC) rom.set(assembleWiredPICSetup({rtc, npx: npxPort}), WIRED_PIC_SETUP_ENTRY);
     if (serialTeletype) {
         rom.set(assembleWiredVideo(COM1_BASE), WIRED_VIDEO_ENTRY);
+        if (systemServices) rom.set(assembleWiredSystemVideo(), WIRED_SYSTEM_VIDEO_ENTRY);
         rom.set(assembleWiredKeyboard({irq: keyboardIRQ}), WIRED_KEYBOARD_ENTRY);
         rom.set(assembleWiredSerialInit(COM1_BASE, {keyboardIRQ}), WIRED_SERIAL_INIT_ENTRY);
         if (keyboardIRQ) rom.set(assembleWiredKeyboardIRQ(), WIRED_KEYBOARD_IRQ_ENTRY);
