@@ -263,6 +263,22 @@ const save = (store, address, width, value) => {
     }
 };
 
+// Real-mode segment load. The core puts a new cache object in place each time.
+// One made in this batch, by the bits of `fresh`, is not known elsewhere yet
+// and can change instead. Returns the new `fresh`.
+const loadSegment = (cpu, id, selector, fresh) => {
+    if (fresh & (1 << id)) {
+        const cache = cpu.segmentCaches[id];
+        cpu._setSegValue(id, selector);
+        cache.base = selector << 4;
+        cache.present = true;
+        cache.null = false;
+        return fresh;
+    }
+    cpu._loadSeg(id, selector);
+    return fresh | (1 << id);
+};
+
 const multiply = (cpu, signed, width, operand) => {
     const unused = 32 - 8 * width;
     const accumulator = register(cpu, 0, width);
@@ -448,7 +464,7 @@ export function runDirectInstructions(cpu, store, limit, interruptPending, planF
     const {last, ramBytes, decoded, stamps} = store;
     // Kept here between instructions: storing it in the CPU allocates a number.
     let eip = cpu.eip | 0;
-    let completed = store.completed, retired = 0;
+    let completed = store.completed, retired = 0, fresh = 0;
     // The instruction count at which the next instruction is in a shadow.
     let interruptShadowAt = cpu._interruptShadow ? 0 : -1, nmiShadowAt = cpu._nmiShadow ? 0 : -1;
     // The closing transfer of the last instruction. Width 0 is a code byte.
@@ -580,11 +596,11 @@ export function runDirectInstructions(cpu, store, limit, interruptPending, planF
             case MOVE_IMMEDIATE: result = immediate; break;
             case MOVE_FROM_SEGMENT: result = cpu._segValue(plan.detail); break;
             case MOVE_TO_SEGMENT:
-                cpu._loadSeg(plan.detail, value);
+                fresh = loadSegment(cpu, plan.detail, value, fresh);
                 if (plan.detail === SEG_SS) interruptShadowAt = nmiShadowAt = retired + 1;
                 break;
             case LOAD_POINTER:
-                cpu._loadSeg(plan.detail, value >>> 16);
+                fresh = loadSegment(cpu, plan.detail, value >>> 16, fresh);
                 cpu._setReg(plan.reg, 16, value);
                 break;
             case LOAD_ADDRESS: cpu._setReg(plan.reg, 16, offset); break;
@@ -628,7 +644,7 @@ export function runDirectInstructions(cpu, store, limit, interruptPending, planF
             }
             case JUMP_RM: target = value; break;
             case POP_RM: result = value; break;
-            case POP_SEGMENT: cpu._loadSeg(plan.detail, value); break;
+            case POP_SEGMENT: fresh = loadSegment(cpu, plan.detail, value, fresh); break;
             case RETURN: target = value; break;
             case RETURN_FAR: case RETURN_INTERRUPT: {
                 const stackCache = caches[SEG_SS];
@@ -691,7 +707,7 @@ export function runDirectInstructions(cpu, store, limit, interruptPending, planF
         completed += cycles;
         retired++;
         if (operation >= CALL_FAR) {
-            cpu._loadSeg(SEG_CS, selector);
+            fresh = loadSegment(cpu, SEG_CS, selector, fresh);
             code = caches[SEG_CS];
             codeBase = code.base;
             if (operation === RETURN_INTERRUPT) {

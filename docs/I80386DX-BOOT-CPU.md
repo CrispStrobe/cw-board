@@ -2836,6 +2836,10 @@ rounds fell from 29.8 s to 12.5 s, with the same board state and hard disk. A
 cold boot to the prompt takes about 0.1 s longer, 2.8 instead of 2.7 s, for
 the larger table and its rehearsal.
 
+Real-mode segment loads in a batch now change the cache object which the batch
+made for that register instead of making another. The same 600 million phases
+then fell from 13.2 s to 11.5 s, again the median of three alternating rounds.
+
 ### Batches across serial samples
 
 `runWhileSerialQuiet(budget, samplePhases)` returns at the first multiple of
