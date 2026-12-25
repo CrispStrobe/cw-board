@@ -214,11 +214,12 @@ prints its JSON receipt.
 ## Optional wired 8254 counter
 
 Pass `pit: true` to install counter 0 at I/O port `0x40` and its control
-register at `0x43`. This model admits binary modes 0, 2, 3 and 4
-and the read-back command, but the native timer has neither mode 4 nor
-read-back. The board routes byte selects, address, direction and data through
-the net solver. Register accesses commit on READY# acknowledgement. BCD
-counting, modes 1 and 5 and any counter without wires are refused. An odd count
+register at `0x43`. This model admits modes 0 to 5, binary and
+BCD counts and the read-back command. The native timer has only binary modes 0,
+2 and 3, without read-back. The board routes byte selects, address, direction and data through
+the net solver. Register accesses commit on READY# acknowledgement. Any
+counter without wires is refused. Modes 1 and 5 start on a rising gate, so
+counter 0 needs its GATE0 wire moved to a signal that changes. An odd count
 in mode 3 keeps OUT0 high one clock longer than low.
 
 The board supplies an ideal clock with a four-phase half period. Its
@@ -226,7 +227,7 @@ CLK0 wire feeds the counter, which advances on falling edges even during
 CPU wait states or when stepping phases after HLT. GATE0 is wired high
 and OUT0 goes to an explicit probe. Inspect the solved probe and clock
 levels through `snapshot().pit` and use `editWires` to change those
-connections. Modes 2 and 4 hold OUT0 low until the next falling edge. This
+connections. Modes 2, 4 and 5 hold OUT0 low until the next falling edge. This
 profile exposes the waveform for inspection. Add the wired PIC options
 below to route the waveform to an interrupt input.
 
@@ -1708,7 +1709,8 @@ Counter 1 stays refused and bit 4, its refresh toggle on a PC, reads low: this
 board's memory is SRAM. Counter 2 has the same modes as counter 0. A direct
 batch also stops before each OUT2 edge. Without the option the board has
 neither the parts nor the port, and its checkpoints are unchanged. The option
-needs the JavaScript PIT.
+needs the JavaScript PIT. In modes 1 and 5, raising port B bit 0 triggers
+counter 2.
 
 ```sh
 node --test test/i80386dx-speaker.test.mjs

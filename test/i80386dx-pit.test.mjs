@@ -57,8 +57,22 @@ for (const backend of ['reference', 'compiled']) {
         assert.equal(waveform.filter(level => level === 0).length, 1);
     });
 
-    test(`${backend}: modes 1 and 5, BCD and the read-back of another counter are refused`, () => {
-        for (const [mode, fault] of [[0x12, 'MODE'], [0x1a, 'MODE'], [0x11, 'MODE'], [0xc4, 'PORT'], [0xc8, 'PORT'], [0xc3, 'PORT']]) {
+    test(`${backend}: a BCD count runs in decades`, () => {
+        const board = createBoard(backend, programCounter(0x15, 0x12));
+        board.stepPhase({reset: true});
+        clockToTransfer(board, 'io-write', counter);
+        const lows = [];
+        for (let phase = 0; phase < 400; phase++) {
+            const {ticks} = board.snapshot().pit;
+            board.stepPhase();
+            if (board.snapshot().pit.ticks !== ticks && !board.snapshot().pit.out) lows.push(ticks);
+        }
+        assert.ok(lows.length > 2);
+        for (let i = 1; i < lows.length; i++) assert.equal(lows[i] - lows[i - 1], 12);
+    });
+
+    test(`${backend}: undefined modes and the read-back of another counter are refused`, () => {
+        for (const [mode, fault] of [[0x1c, 'MODE'], [0x1e, 'MODE'], [0xc4, 'PORT'], [0xc8, 'PORT'], [0xc3, 'PORT']]) {
             const board = createBoard(backend, write(control, mode));
             board.stepPhase({reset: true});
             assert.throws(() => board.runPhases(240), new RegExp(`UNSUPPORTED_PIT_${fault}`));

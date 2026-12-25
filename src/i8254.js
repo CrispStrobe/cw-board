@@ -278,7 +278,7 @@ class Counter {
         const falling = lv === 0 && this.gate === 1;
         this.gate = lv;
 
-        if (rising && (this.mode === 1 || this.mode === 5)) {
+        if (rising && this.armed && (this.mode === 1 || this.mode === 5)) {
             // Retrigger: reload NOW, even mid-count. That is what makes mode 1
             // "hardware RETRIGGERABLE" -- each edge restarts the full period.
             this.ce = this._fullCount();
@@ -294,6 +294,8 @@ class Counter {
     }
 
     _loadOnArm() {
+        // Modes 1 and 5 load the count on a gate edge, see setGate.
+        if (this.mode === 1 || this.mode === 5) return;
         this.ce = this.mode === 3 ? this._halfCount() : this._fullCount();
         this.nullCount = false;
         this.phase = 'hi';
@@ -347,8 +349,8 @@ class Counter {
         }
     }
 
-    /** Whether a held mode 2 or 4 pulse is low. It ends on the next clock at any gate level. */
-    _strobing() { return !!this.hooks.holdMode2Low && (this.mode === 2 || this.mode === 4) && !this.out; }
+    /** Whether a held mode 2, 4 or 5 pulse is low. It ends on the next clock at any gate level. */
+    _strobing() { return !!this.hooks.holdMode2Low && (this.mode === 2 || this.mode === 4 || this.mode === 5) && !this.out; }
 
     advance(ticks) {
         if (this.nullCount) return;
@@ -434,11 +436,12 @@ class Counter {
             // clock at terminal count. The difference from mode 1 is the SHAPE
             // of the pulse; the difference from mode 4 is that a gate edge
             // starts it rather than a count write.
+            if (this._strobing()) this._setOut(1);
             if (!this._atZero()) {
                 this.ce = this._dec(this.ce);
                 if (this._atZero()) {
                     this._setOut(0);
-                    this._setOut(1);
+                    if (!this.hooks.holdMode2Low) this._setOut(1);
                 }
             }
         }

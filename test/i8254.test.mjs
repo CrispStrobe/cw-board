@@ -287,6 +287,30 @@ test('mode 5: OUT stays HIGH through the count and strobes low for one tick', ()
     assert.ok(edges.includes(0), 'and the strobe was visible as a low edge');
 });
 
+test('modes 1 and 5 wait for a gate edge after the count, and a held strobe lasts one tick', () => {
+    for (const mode of [1, 5]) {
+        const edges = [];
+        const t = pit({ holdMode2Low: true, onOutput: (ch, lv) => { if (ch === 0) edges.push(lv); } });
+        const trigger = () => { t.counters[0].setGate(0); t.counters[0].setGate(1); };
+        t.write(3, 0x30 | mode << 1);
+        edges.length = 0;
+        trigger();                      // no count yet
+        t.write(0, 4); t.write(0, 0);
+        assert.equal(t.nextWake(), Infinity);
+        t.advance(20);
+        assert.deepEqual(edges, [], `mode ${mode} started without a trigger`);
+        trigger();
+        t.write(0, 9); t.write(0, 0);   // for the next trigger
+        assert.equal(t.nextWake(), 4);
+        t.advance(4);
+        assert.deepEqual(edges, mode === 1 ? [0, 1] : [0]);
+        t.advance(1);
+        assert.deepEqual(edges, [0, 1]);
+        trigger();
+        assert.equal(t.nextWake(), 9);
+    }
+});
+
 test('BCD: the counter counts in DECADES, so 0x20 decrements to 0x19', () => {
     const t = pit({});
     t.write(3, 0x31);               // counter 0, rw=3, mode 0, BCD

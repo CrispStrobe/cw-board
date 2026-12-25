@@ -102,6 +102,27 @@ for (const backend of ['reference', 'compiled']) {
     });
 }
 
+test('port B triggers counter 2 in modes 1 and 5', () => {
+    for (const backend of ['reference', 'compiled']) {
+        const arm = mode => [...out(0x43, mode), ...out(0x42, 60), ...out(0x61, 2)];
+        const waiting = createBoard(backend, [...arm(0x92), ...pause]);
+        run(waiting.board);
+        // The one-shot does not start without an edge on GATE2.
+        assert.deepEqual(waiting.edges.map(([level]) => level), [1]);
+
+        const shot = createBoard(backend, [...arm(0x92), ...out(0x61, 3), ...pause, ...out(0x61, 2), ...pause]);
+        run(shot.board);
+        assert.deepEqual(shot.edges.map(([level]) => level), [1, 0, 1]);
+        // The trigger lands between two clocks, so the first one is cut short.
+        assert.equal(Math.ceil((shot.edges[2][1] - shot.edges[1][1]) / PHASES_PER_TICK), 60);
+
+        const strobe = createBoard(backend, [...arm(0x9a), ...out(0x61, 3), ...pause, ...out(0x61, 2), ...out(0x61, 3), ...pause]);
+        run(strobe.board);
+        assert.deepEqual(strobe.edges.map(([level]) => level), [1, 0, 1, 0, 1]);
+        for (const i of [2, 4]) assert.equal(strobe.edges[i][1] - strobe.edges[i - 1][1], PHASES_PER_TICK);
+    }
+});
+
 test('the read-back command returns the status and count of counter 2', () => {
     for (const backend of ['reference', 'compiled']) {
         const {board} = createBoard(backend, [
