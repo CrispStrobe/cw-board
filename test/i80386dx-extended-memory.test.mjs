@@ -133,6 +133,17 @@ begin:
     jc failed
     cmp ax,2048
     jne failed
+    mov ax,0e801h
+    mov bx,sp
+    stc
+    int 15h
+    jc failed
+    cmp ax,2048
+    jne failed
+    cmp cx,ax
+    jne failed
+    or bx,dx
+    jnz failed
     ${BLOCK(0x7c41, 0x100001, 23)}
     ${BLOCK(0x100001, 0x2fffd2, 23)}
     ${BLOCK(0x2fffd2, 0x702, 23)}

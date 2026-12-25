@@ -280,8 +280,8 @@ export function assembleWiredSystemVideo() {
 }
 
 /**
- * INT 15h on a board with memory above 1 MiB: its size in AH=88h, the block move in AH=87h and
- * the A20 gate in AX=2400h to 2403h. Other functions go on to the handler above.
+ * INT 15h on a board with memory above 1 MiB: its size in AH=88h and AX=E801h, the block move
+ * in AH=87h and the A20 gate in AX=2400h to 2403h. Other functions go on to the handler above.
  *
  * AH=87h takes CX words and a table of six descriptors at ES:SI, of which the caller fills in the
  * source and the destination. The move runs in protected mode with interrupts off. It opens the
@@ -297,8 +297,14 @@ export function assembleWiredExtendedServices() {
         jb other
         cmp ax,2403h
         jbe a20_gate
+        cmp ax,0e801h
+        je memory_sizes
     other: ${jumpTo(WIRED_SYSTEM_ENTRY)}
 
+    memory_sizes:                   ; KiB below 16 MiB, then 64 KiB blocks above.
+        xor bx,bx
+        xor dx,dx
+        mov cx,${I80386DX_EXTENDED_BYTES >>> 10}
     memory_size:
         mov ax,${I80386DX_EXTENDED_BYTES >>> 10}
     succeed:

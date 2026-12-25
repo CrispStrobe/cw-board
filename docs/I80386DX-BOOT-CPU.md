@@ -1570,8 +1570,8 @@ FFFFFFF0h needs it, and the bootstrap closes it. An address in an odd megabyte
 then wraps to the one below, as real-mode programs expect. Any other bit
 written to port 92h faults, so the fast reset is left out.
 
-With `systemServices`, INT 15h reports the size in AH=88h, moves blocks with
-AH=87h and serves the gate in AX=2400h to 2403h. The move runs in protected
+With `systemServices`, INT 15h reports the size in AH=88h and AX=E801h, moves
+blocks with AH=87h and serves the gate in AX=2400h to 2403h. The move runs in protected
 mode with interrupts off and puts the gate back as it was. A table whose
 limits are too small for the move is refused with AH=02h and carry. With
 `rtc`, the setup bytes hold the size too. FreeDOS starts to its prompt on this

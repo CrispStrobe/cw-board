@@ -146,6 +146,15 @@ test('raw floppy CLI adds the INT 15h services on request', context => {
     assert.equal(extended.report.outcome, 'guest-halt');
     assert.deepEqual(extended.report.textScreen, Array(25).fill(''));
     assert.equal(extended.report.postByte, 0x5a);
+    const large = runImage(context, raw => raw.set(assembleRaw(`
+        mov ah,88h
+        int 15h
+        mov al,ah
+        out 80h,al
+        hlt
+    `, 0x7c00)), '--system-services', '--extended-memory');
+    assert.equal(large.report.outcome, 'guest-halt');
+    assert.equal(large.report.postByte, 2048 >>> 8);
     const stock = runImage(context, probe);
     assert.equal(stock.status, 1);
     assert.equal(stock.report.fault.code, 'UNINITIALIZED_BOOT_VECTOR');
