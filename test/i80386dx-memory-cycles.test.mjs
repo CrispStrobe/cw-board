@@ -743,6 +743,8 @@ test('floppy, DMA and interrupt controller setup joins a batch until it has anot
         out(0x3f5, 3, 0xdf, 2), out(0x3f5, 4, 0), seen(0x3f4), seen(0x3f5),
         out(0xd6, 0xc0), out(0xd4, 0),
         out(0x0c, 0), out(0x0b, 0x46), out(0x04, 0, 6), out(0x05, 0xff, 1), out(0x81, 0), out(0x0a, 2), seen(0x08),
+        // Channels 0, 1 and 3 have no device, so unmasking them requests nothing.
+        out(0x0b, 0x58, 0x65, 0xc3), out(0x82, 1), out(0x0a, 0, 1, 3),
         // One sector to 600h, with the channel masked until the controller requests it.
         out(0x0a, 6), out(0x3f5, 0x46, 0, 0, 0, 1, 2, 1, 0x1b, 0xff), out(0x0c, 0), out(0x0a, 2),
         'mov dx,03f4h\nbusy:\nin al,dx\ntest al,40h\njz busy\n',
@@ -761,6 +763,59 @@ test('floppy, DMA and interrupt controller setup joins a batch until it has anot
     }
     // Batches which end on a read leave the controller's data drivers to release.
     assert.ok(ended > 10, `${ended} reads`);
+});
+
+test('READ ID names each sector in turn, and an invalid command returns 80h', () => {
+    const base = {floppy: true, atDMA: true, pic: true, pit: true, com1: true, floppyImage: new Uint8Array(9 * 512),
+        floppyGeometry: {cylinders: 1, heads: 1, sectors: 9, bytesPerSector: 512}};
+    let address = 0x600;
+    const keep = count => Array.from({length: count}, () => `in al,dx\nmov [${address++}],al\n`).join('');
+    const source = [
+        'xor ax,ax\nmov ds,ax\n', out(0x20, 0x13), out(0x21, 8, 1, 0xff), out(0x3f2, 0x0c),
+        ...Array.from({length: 4}, () => out(0x3f5, 8) + seen(0x3f5) + seen(0x3f5)),
+        out(0x3f5, 0x4a, 0), keep(7), out(0x3f5, 0x4a, 0), keep(7),
+        out(0x3f5, 0x10), keep(1), 'cli\nhlt'
+    ].join('');
+    for (const [stepped, budgets] of [['reference', [1000]], ['compiled', BUDGETS], ['compiled', [4096]]]) {
+        const {state, batched} = compare({...base, rom: program(source)}, {limit: 20000, stepped, budgets});
+        assert.equal(state.fault, null);
+        assert.equal(state.cpu.status, 'halted');
+        assert.deepEqual([...sram(batched, 0x600, 15)], [0, 0, 0, 0, 0, 1, 2, 0, 0, 0, 0, 0, 2, 2, 0x80]);
+    }
+});
+
+test('a program moves sectors itself when SPECIFY turns DMA off', () => {
+    const geometry = {cylinders: 1, heads: 1, sectors: 2, bytesPerSector: 512};
+    const floppyImage = Uint8Array.from({length: 1024}, (_, i) => (i * 7 + (i >>> 8)) & 0xff);
+    const base = {floppy: true, atDMA: true, pic: true, pit: true, floppyImage, floppyGeometry: geometry, floppyWritable: true};
+    let label = 0;
+    // Wait for RQM, and leave once the controller has no more bytes to move.
+    const poll = move => {
+        const n = label++;
+        return `poll${n}:\nmov dx,03f4h\nin al,dx\ntest al,80h\njz poll${n}\ntest al,20h\njz done${n}\n` +
+            `inc dx\n${move}jmp poll${n}\ndone${n}:\n`;
+    };
+    const results = at => 'mov dx,03f5h\n' + Array.from({length: 7}, (_, i) => `in al,dx\nmov [${at + i}],al\n`).join('');
+    const source = [
+        'xor ax,ax\nmov ds,ax\n', out(0x20, 0x13), out(0x21, 8, 1, 0xff), out(0x3f2, 0x0c),
+        ...Array.from({length: 4}, () => out(0x3f5, 8) + seen(0x3f5) + seen(0x3f5)),
+        out(0x3f5, 3, 0xdf, 3),
+        // Sector 1 to 800h, then the same bytes to sector 2.
+        out(0x3f5, 0x46, 0, 0, 0, 1, 2, 1, 0x1b, 0xff), 'mov bx,800h\n', poll('in al,dx\nmov [bx],al\ninc bx\n'), results(0x600),
+        out(0x3f5, 0x45, 0, 0, 0, 2, 2, 2, 0x1b, 0xff), 'mov bx,800h\n', poll('mov al,[bx]\ninc bx\nout dx,al\n'), results(0x610),
+        'cli\nhlt'
+    ].join('');
+    for (const [stepped, budgets] of [['compiled', [5, 7, 13, 90]], ['reference', [4096]]]) {
+        const {state, batched} = compare({...base, rom: program(source)}, {limit: 100000, stepped, budgets});
+        assert.equal(state.fault, null);
+        assert.equal(state.cpu.status, 'halted');
+        assert.equal(state.isa8237.transferred, 0);
+        assert.deepEqual(sram(batched, 0x800, 512), floppyImage.slice(0, 512));
+        // Without a terminal count both commands run past their last sector.
+        for (const at of [0x600, 0x610]) assert.deepEqual([...sram(batched, at, 7)], [0x40, 0x80, 0, 1, 0, 1, 2]);
+        const image = batched.exportFloppyImage();
+        for (const at of [0, 512]) assert.deepEqual(image.slice(at, at + 512), floppyImage.slice(0, 512));
+    }
 });
 
 test('an EOI with another interrupt waiting raises INTR on the same phase', () => {
@@ -878,17 +933,42 @@ test('an interrupt without room for its frame shuts down on the same phase', () 
     }
 });
 
+test('unconnected DMA channels keep their settings', () => {
+    const report = port => `in al,${port}\nout 80h,al\n`;
+    const rom = program(`
+        ${out(0x0c, 0)}${out(0x00, 0x34, 0x12)}${out(0x01, 0x78, 0x56)}
+        ${out(0x02, 0x11, 0x22)}${out(0x07, 0x33, 0x44)}
+        ${out(0x0b, 0x58, 0x65, 0xc3, 0x46)}${out(0x82, 0x9a)}${out(0x83, 0xbc)}${out(0x81, 0)}
+        ${out(0x0f, 0x0f)}${out(0x0a, 0, 1, 3)}
+        ${out(0x0c, 0)}${report(0)}${report(0)}${report(1)}${report(1)}
+        ${report(2)}${report(2)}${report(7)}${report(7)}${report('82h')}${report('83h')}${report(8)}
+        cli
+        hlt
+    `);
+    const options = {floppy: true, atDMA: true, pic: true, pit: true, ...createI80386DXFloppyDemoImage(), rom};
+    const board = boot('reference', options);
+    const posted = [];
+    for (let i = 0, last = 0; i < 6000 && board.snapshot().cpu.status !== 'halted'; i++) {
+        board.stepPhase();
+        const {postByte, postWrites} = board.snapshot();
+        if (postWrites !== last) posted.push(postByte);
+        last = postWrites;
+    }
+    assert.deepEqual(posted, [0x34, 0x12, 0x78, 0x56, 0x11, 0x22, 0x33, 0x44, 0x9a, 0xbc, 0]);
+    for (const budgets of [BUDGETS, [4096]]) assert.equal(compare(options, {budgets}).state.cpu.status, 'halted');
+});
+
 test('a rejected controller write faults on the same phase', () => {
     const leave = out(0x3f2, 0x0c);
     for (const [code, source] of [
         ['FDC_HELD_RESET', out(0x3f5, 3)],
-        ['UNSUPPORTED_FDC_COMMAND', leave + out(0x3f5, 0x10)],
-        ['UNSUPPORTED_FDC_PIO', leave + out(0x3f5, 3, 0xdf, 3) + out(0x3f5, 0x46)],
+        ['UNSUPPORTED_FDC_COMMAND', leave + out(0x3f5, 0x42)],
+        ['FDC_FIFO_DIRECTION', leave + out(0x3f5, 3, 0xdf, 3) + out(0x3f5, 0x46, 0, 0, 0, 1, 2, 1, 0x1b, 0xff, 0)],
         ['FDC_FIFO_DIRECTION', leave + out(0x3f5, 4, 0, 3)],
         ['FDC_FIFO_DIRECTION', leave + seen(0x3f5)],
         ['UNSUPPORTED_DMA_MODE', out(0x0b, 0x66)],
-        ['UNSUPPORTED_DMA_MODE', out(0x0a, 1)],
-        ['UNSUPPORTED_DMA_CHANNEL', out(0x02, 1)],
+        ['UNSUPPORTED_DMA_MODE', out(0x08, 1)],
+        ['UNSUPPORTED_DMA_CHANNEL', out(0x09, 5)],
         ['UNSUPPORTED_DMA_PAGE', out(0x81, 1)],
         ['PIC_NOT_INITIALIZED', out(0x20, 0x20)],
         ['UNSUPPORTED_PIC_COMMAND', out(0x20, 0x13) + out(0x21, 8, 1) + out(0x20, 0x88)]

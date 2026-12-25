@@ -33,8 +33,8 @@ export class Wired386DX8237 {
         this.floppy = floppy;
         if (width === 1) {
             this.preview = new I8237();
-            this.page = pagePort(core, () => 0x81);
-            this.pagePreview = pagePort(this.preview, () => 0x81);
+            this.page = pagePort(core, register => 0x80 + register);
+            this.pagePreview = pagePort(this.preview, register => 0x80 + register);
         }
     }
 
@@ -52,21 +52,23 @@ export class Wired386DX8237 {
     }
 
     validate = (register, write, value) => {
-        if (register < 8 && register !== 4 && register !== 5) {
-            throw new CircuitFault('UNSUPPORTED_DMA_CHANNEL', 'only channel 2 is connected');
-        }
         if (!write) return;
-        const supported = {
-            8: [0, 4], 9: [2], 10: [2, 6], 14: [], 15: [0x0b, 0x0f]
-        };
-        if ((register === 11 && !wiredMode(value, 2, 2, Boolean(this.floppy))) ||
-            (Object.hasOwn(supported, register) && !supported[register].includes(value))) {
+        // No DREQ reaches channels 0, 1 and 3, so their settings have no effect.
+        // A software request would start a transfer without a device.
+        if (register === 9 && value !== 2) {
+            throw new CircuitFault('UNSUPPORTED_DMA_CHANNEL', 'a software request needs a connected device');
+        }
+        if ((register === 11 && !this.#acceptsMode(value)) || (register === 8 && value !== 0 && value !== 4)) {
             throw new CircuitFault('UNSUPPORTED_DMA_MODE', 'requires channel 2 and incrementing byte transfers');
         }
     };
 
-    validatePage = (_, write, value) => {
-        if (write && (value << 16) >= this.sramBytes) {
+    #acceptsMode(value) {
+        return (value & 3) !== 2 || wiredMode(value, 2, 2, Boolean(this.floppy));
+    }
+
+    validatePage = (register, write, value) => {
+        if (write && register === 1 && (value << 16) >= this.sramBytes) {
             throw new CircuitFault('UNSUPPORTED_DMA_PAGE', 'DMA page is outside wired SRAM');
         }
     };
@@ -76,10 +78,9 @@ export class Wired386DX8237 {
         const {core} = this;
         if (core.hrq || core.channels.some(channel => channel.dreqLevel || channel.swRequest)) return false;
         switch (register) {
-            case 4: case 5: case 12: return true;
-            case 10: return value === 2 || value === 6;
-            case 11: return wiredMode(value, 2, 2, Boolean(this.floppy));
-            default: return false;
+            case 8: case 9: case 13: return false;
+            case 11: return this.#acceptsMode(value);
+            default: return true;
         }
     }
 

@@ -119,7 +119,70 @@ const askThroughUART = `
     mov al,2
     out dx,al`;
 
+// The handler of IRQ12 waits a while for IRQ8, which has a higher priority.
+const nested = (icw4, ticks) => `
+    cli
+    ${[[0x20, 0x11], [0x21, 0x08], [0x21, 0x04], [0x21, icw4], [0x21, 0xbb]].map(([port, value]) => `
+        mov al,${value}
+        out ${port},al`).join('')}
+    ${hook(0x70, 'tick')}
+    ${hook(0x74, 'uart')}
+    mov bx,0
+    ${unmask(8)}
+    ${unmask(12)}
+    ${askThroughUART}
+    sti
+wait_uart:
+    cmp bh,1
+    jne wait_uart
+    cli
+    cmp bl,1                 ; Without nesting the clock follows the UART.
+    jne failed
+    cmp ah,${ticks}
+    jne failed
+    ${ending}
+uart:
+    mov dx,3fah
+    in al,dx
+    ${setClock(0x0a, 0x23)}
+    ${setClock(0x0b, 0x42)}
+    mov cx,400
+    sti
+wait_tick:
+    cmp bl,1
+    loopne wait_tick
+    cli
+    mov ah,bl
+    mov bh,1
+    jmp end_interrupt
+tick:
+    inc bl
+    ${setClock(0x0b, 0x02)}
+    mov al,0ch
+    out 70h,al
+    in al,71h
+end_interrupt:
+    mov al,20h
+    out 0a0h,al
+    mov al,0bh
+    out 0a0h,al
+    in al,0a0h
+    cmp al,0
+    jne leave
+    mov al,20h
+    out 20h,al
+leave:
+    iret`;
+
 for (const backend of ['reference', 'compiled']) {
+    test(`${backend}: only special full nesting lets IRQ8 interrupt the handler of IRQ12`, () => {
+        for (const [icw4, ticks] of [[0x11, 1], [0x01, 0]]) {
+            const state = run(boot(backend, nested(icw4, ticks), uartOn(12)));
+            assert.equal(state.postByte, 0xa5, `ICW4 ${icw4}`);
+            assert.deepEqual([state.picSecondary.isr, state.pic.isr], [0, 0]);
+        }
+    });
+
     test(`${backend}: IRQ8 arrives through both PICs as INT 70h`, () => {
         const state = run(boot(backend, PERIODIC));
         assert.equal(state.postByte, 0xa5);
@@ -311,4 +374,6 @@ test('the board refuses what its PICs cannot do', () => {
     assert.throws(setup(0x20, [0x13]), /UNSUPPORTED_PIC_MODE.*cascaded/);
     assert.throws(setup(0xa0, [0x11, 0x70, 0x04]), /UNSUPPORTED_PIC_MODE.*ICW3/);
     assert.throws(setup(0xa0, [0x11, 0x70, 0x02, 0x03]), /UNSUPPORTED_PIC_MODE.*secondary/);
+    assert.throws(setup(0xa0, [0x11, 0x70, 0x02, 0x11]), /UNSUPPORTED_PIC_MODE.*nesting/);
+    assert.throws(setup(0x20, [0x11, 0x08, 0x04, 0x09]), /UNSUPPORTED_PIC_MODE.*buffering/);
 });

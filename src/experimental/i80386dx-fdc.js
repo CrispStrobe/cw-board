@@ -2,6 +2,16 @@ import {DOR, imageSize, resolveGeometry} from '../upd765.js';
 import {CircuitFault} from './digital-circuit.js';
 import {PinTransferFDC} from './pin-transfer-fdc.js';
 
+// Command bytes without a data transfer: SPECIFY, SENSE DRIVE STATUS,
+// RECALIBRATE, SENSE INTERRUPT STATUS, READ ID in FM or MFM, and SEEK.
+const CONTROL_COMMANDS = [3, 4, 7, 8, 0x0a, 0x4a, 15];
+// READ TRACK, the deleted data commands and the scans, which the model lacks.
+const MISSING_OPCODES = [2, 9, 0x0c, 0x11, 0x19, 0x1d];
+
+/** Whether the uPD765 has no such command. It answers one with a status byte of 80h. */
+const isInvalidCommand = value => !MISSING_OPCODES.includes(value & 0x1f) &&
+    !CONTROL_COMMANDS.some(command => (command & 0x1f) === (value & 0x1f));
+
 /** Diskette adapter for the wired 386DX board. */
 export class Wired386DXFloppy extends PinTransferFDC {
     #mediaGeometry;
@@ -31,7 +41,7 @@ export class Wired386DXFloppy extends PinTransferFDC {
     extendsCommand(value) {
         if (this.phase !== 'command' || !(this.dor & DOR.NRESET)) return false;
         if (this.cmdBuf.length) return this.cmdBuf.length + 1 < this.cmdLen;
-        return [5, 6, 0x0d].includes(value & 0x1f) ? !this.nonDma : [3, 4, 7, 15].includes(value);
+        return [5, 6, 0x0d].includes(value & 0x1f) || (value !== 8 && CONTROL_COMMANDS.includes(value));
     }
 
     /** Whether a read leaves IRQ6 and the DMA request as they are. */
@@ -44,8 +54,13 @@ export class Wired386DXFloppy extends PinTransferFDC {
         return this.drives[0].geom;
     }
 
+    /** Whether the CPU moves the bytes of this transfer itself. */
+    get #polled() {
+        return this.phase === 'exec' && this.exec.pio;
+    }
+
     get requesting() {
-        return this.phase === 'exec' && Boolean(this.dor & DOR.DMAEN);
+        return this.phase === 'exec' && !this.exec.pio && Boolean(this.dor & DOR.DMAEN);
     }
 
     get toMemory() {
@@ -59,6 +74,7 @@ export class Wired386DXFloppy extends PinTransferFDC {
 
     peek(register) {
         if (register === 4 || register === 7) return this.read(register);
+        if (this.#polled && this.exec.toHost) return this.exec.buf[this.exec.idx];
         if (this.phase !== 'result') throw new CircuitFault('FDC_FIFO_DIRECTION', 'no floppy result to read');
         return this.resultBuf[this.resultIdx];
     }
@@ -71,12 +87,11 @@ export class Wired386DXFloppy extends PinTransferFDC {
         if (register === 4) throw new CircuitFault('FDC_READ_ONLY', 'main status register');
         if (register !== 5) return;
         if (!(this.dor & DOR.NRESET)) throw new CircuitFault('FDC_HELD_RESET', 'floppy FIFO write');
+        if (this.#polled && !this.exec.toHost) return;
         if (this.phase !== 'command') throw new CircuitFault('FDC_FIFO_DIRECTION', 'drain floppy results before writing a command');
         if (this.cmdBuf.length) return;
-        if ([5, 6, 0x0d].includes(value & 0x1f)) {
-            if (this.nonDma) throw new CircuitFault('UNSUPPORTED_FDC_PIO', 'floppy sector transfers use wired DMA');
-        } else if (![3, 4, 7, 8, 15].includes(value)) {
-            throw new CircuitFault('UNSUPPORTED_FDC_COMMAND', 'wired floppy supports READ DATA, WRITE DATA, FORMAT TRACK and controller setup');
+        if (![5, 6, 0x0d].includes(value & 0x1f) && !CONTROL_COMMANDS.includes(value) && !isInvalidCommand(value)) {
+            throw new CircuitFault('UNSUPPORTED_FDC_COMMAND', 'wired floppy supports READ DATA, WRITE DATA, READ ID, FORMAT TRACK and controller setup');
         }
     }
 

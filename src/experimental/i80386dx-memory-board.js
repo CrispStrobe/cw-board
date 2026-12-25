@@ -562,8 +562,28 @@ class Wired386DXPortB {
     read() {}
 }
 
+const PIC_SPECIAL_NESTING = 0x10;
+
 /** ICW1 also restores fixed priority with IR7 lowest, and clears special mask mode. */
 class Wired8259 extends I8259 {
+    #slaves;
+
+    constructor(hooks, slaves = 0) {
+        super(hooks);
+        this.#slaves = slaves;
+    }
+
+    // Under special full nesting a slave in service blocks lower levels, but may itself ask again.
+    _serviceable() {
+        const nested = this.icw4 & PIC_SPECIAL_NESTING ? this.isr & this.#slaves : 0;
+        if (!nested) return super._serviceable();
+        const blocked = super._serviceable();
+        this.isr &= ~nested;
+        const level = super._serviceable();
+        this.isr |= nested;
+        return level >= 0 && (nested & (1 << level)) ? level : blocked;
+    }
+
     _startInit(icw1) {
         this.lowestPriority = 7;
         this.rotateOnAutoEOI = this.pollPending = this.specialMask = false;
@@ -572,7 +592,7 @@ class Wired8259 extends I8259 {
 }
 
 function picInitialized(controller) {
-    return controller.initPhase === 0 && (controller.icw4 & ~2) === 1;
+    return controller.initPhase === 0 && (controller.icw4 & ~(2 | PIC_SPECIAL_NESTING)) === 1;
 }
 
 /** `cascade` is ICW3 of a PIC on the two-PIC board: the primary's slave inputs or the secondary's address. */
@@ -592,7 +612,12 @@ function validatePICAccess(controller, register, write, value, {cascade = null, 
     if (write && register === 1 && controller.initPhase === 3) {
         // The datasheet reserves automatic EOI for the primary.
         if (secondary && (value & 2)) throw new CircuitFault('UNSUPPORTED_PIC_MODE', 'the secondary PIC has no automatic EOI');
-        if ((value & ~2) !== 1) throw new CircuitFault('UNSUPPORTED_PIC_MODE', 'ICW4 must select 8086 mode without buffering or full nesting');
+        // Special full nesting is for a primary with a slave.
+        const optional = cascade === null || secondary ? 2 : 2 | PIC_SPECIAL_NESTING;
+        if ((value & ~optional) !== 1) {
+            throw new CircuitFault('UNSUPPORTED_PIC_MODE',
+                `ICW4 must select 8086 mode without buffering${optional === 2 ? ' or special full nesting' : ''}`);
+        }
         return;
     }
     if (!picInitialized(controller)) {
@@ -729,7 +754,8 @@ export function createI80386DXMemoryBoard({
     const coprocessor = npx ? new Wired386DXNPX() : null;
     const coprocessorPort = npxPort ? new Wired386DXNPXPort() : null;
     let picOutputDirty = true;
-    const controller = pic ? new Wired8259({onInterrupt: () => { picOutputDirty = true; }}) : null;
+    const slaves = atPIC ? 1 << SECONDARY_PIC_LEVEL : 0;
+    const controller = pic ? new Wired8259({onInterrupt: () => { picOutputDirty = true; }}, slaves) : null;
     let secondaryOutputDirty = true;
     const secondary = atPIC ? new Wired8259({onInterrupt: () => { secondaryOutputDirty = true; }}) : null;
     const clockIRQ = Boolean(dateClock && secondary);
@@ -745,7 +771,7 @@ export function createI80386DXMemoryBoard({
             dateClock.sync(phases);
             dateClock.validate(...args);
         }});
-    if (controller) byteDevices.push({id: 'pic', base: PIC_BASE, size: 2, core: controller, preview: new Wired8259(),
+    if (controller) byteDevices.push({id: 'pic', base: PIC_BASE, size: 2, core: controller, preview: new Wired8259({}, slaves),
         validate: (register, write, value) => validatePICAccess(controller, register, write, value,
             secondary ? {cascade: 1 << SECONDARY_PIC_LEVEL} : {})});
     if (secondary) byteDevices.push({id: 'pic_secondary', base: SECONDARY_PIC_BASE, size: 2, core: secondary, preview: new Wired8259(),
@@ -761,7 +787,7 @@ export function createI80386DXMemoryBoard({
         byteDevices.push({id: 'isa_dma', base: 0, size: 16, core: isaDMA.core, preview: isaDMA.preview,
             validate: isaDMA.validate});
         byteDevices.push({id: 'isa_dma_page', base: 0x80, size: 4, core: isaDMA.page,
-            preview: isaDMA.pagePreview, validate: isaDMA.validatePage, matches: register => register === 1});
+            preview: isaDMA.pagePreview, validate: isaDMA.validatePage, matches: register => register !== 0});
     }
     const cascade = atDMA ? new Wired386DX8237Cascade(sramBytes) : null;
     if (cascade) {
