@@ -208,6 +208,8 @@ export class I80386DXGeneralPath {
     get busy() { return this.#busy; }
     /** The core is executing for this path, so its accesses belong here. */
     active = false;
+    /** The I/O address of a 16-bit data port, or null. */
+    wordPort = null;
     /** INT instructions which entered their handler in the last operation or run. */
     get softwareInterrupts() { return this.#softwareInterrupts; }
     get operation() { return this.#operation; }
@@ -318,9 +320,9 @@ export class I80386DXGeneralPath {
         const updating = entry.kind === 'page-update';
         transfer.kind = updating ? (entry.reading ? 'memory-read' : 'memory-write') : entry.kind;
         const port = entry.kind === 'io-read' || entry.kind === 'io-write';
-        const byteWide = port && address < COPROCESSOR_PORTS;
+        const byteWide = port && address < COPROCESSOR_PORTS && !(address + done === this.wordPort && width - done > 1);
         transfer.address = byteWide ? (address + done) & 0xffff : (address + done) >>> 0;
-        transfer.width = byteWide ? 1 : laneWidth(transfer.address, width - done);
+        transfer.width = byteWide ? 1 : port && address < COPROCESSOR_PORTS ? 2 : laneWidth(transfer.address, width - done);
         transfer.value = 0;
         if (transfer.kind === 'memory-write' || transfer.kind === 'io-write') {
             transfer.value = transfer.width === 4 ? entry.value :
@@ -376,9 +378,9 @@ export class I80386DXGeneralPath {
             const {kind, address, width, value, locked} = this.request;
             if (locked) return false;
             let result = value;
-            if (kind === 'io-read') result = store.pollPort(address);
+            if (kind === 'io-read') result = store.pollPort(address, width);
             else if (kind === 'io-write') {
-                if (!store.sendPort(address, value)) return false;
+                if (!store.sendPort(address, value, width)) return false;
             } else if (kind === 'memory-write') {
                 if (!store.write(address, width, value)) return false;
             } else result = store.read(address, width);
@@ -720,7 +722,8 @@ export class I80386DXGeneralPath {
         return this.#input(kind, 0, 1, false);
     }
 
-    // The devices sit on an 8-bit bus: a wider port access is ordered bytes.
+    // The devices sit on an 8-bit bus: a wider port access is ordered bytes,
+    // except for the words at `wordPort`.
     inPort(address, width) {
         if (this.#whole) throw BLOCKED;
         return this.#input('io-read', address, width >>> 3);

@@ -1,0 +1,337 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {assembleRaw} from '../src/i8086-asm.js';
+import {Wired386DXATA} from '../src/experimental/i80386dx-ata.js';
+import {createI80386DXBootROM, createI80386DXMemoryBoard} from '../src/experimental/i80386dx-memory-board.js';
+
+const GEOMETRY = {cylinders: 20, heads: 4, sectors: 17};
+const SECTORS = 20 * 4 * 17;
+const lba = (cylinder, head, sector) => (cylinder * 4 + head) * 17 + sector - 1;
+const byteAt = (sector, index) => (sector * 31 + index * 7 + (index >> 8)) & 0xff;
+
+function diskImage(boot) {
+    const image = new Uint8Array(SECTORS * 512);
+    for (let i = 0; i < image.length; i++) image[i] = byteAt(i >> 9, i & 511);
+    if (boot) {
+        image.set(assembleRaw(boot, 0x7c00));
+        image.set([0x55, 0xaa], 0x1fe);
+    }
+    return image;
+}
+
+const ending = `
+    mov al,0a5h
+    out 80h,al
+    hlt
+failed:
+    mov al,0ffh
+    out 80h,al
+    hlt`;
+const HARDWARE = {
+    enabled: true, cpuPackage: 'pga132', floppy: true, atDMA: true, pic: true, interrupts: true, atPIC: true, rtc: true
+};
+
+function boot(netBackend, program, {hardDisk, signed = true, ...options} = {}) {
+    const floppyImage = new Uint8Array(512);
+    if (program) floppyImage.set(assembleRaw(program + ending, 0x7c00, {longJumps: true}));
+    if (signed) floppyImage.set([0x55, 0xaa], 0x1fe);
+    const board = createI80386DXMemoryBoard({
+        ...HARDWARE, netBackend, floppyBIOS: true, systemServices: true, floppyImage,
+        floppyGeometry: {cylinders: 1, heads: 1, sectors: 1, bytesPerSector: 512},
+        hardDisk: {image: diskImage(), ...GEOMETRY, ...hardDisk}, ...options
+    });
+    if (!options.checkpoint) board.stepPhase({reset: true});
+    return board;
+}
+
+/** Run a program at F000:0100 without the BIOS. */
+function start(netBackend, program, options) {
+    const rom = createI80386DXBootROM();
+    rom.set(assembleRaw(program, 0x100, {longJumps: true}), 0x100);
+    const board = createI80386DXMemoryBoard({
+        enabled: true, cpuPackage: 'pga132', netBackend, pic: true, interrupts: true, atPIC: true, rom,
+        hardDisk: {image: diskImage(), ...GEOMETRY}, ...options
+    });
+    if (!options?.checkpoint) board.stepPhase({reset: true});
+    return board;
+}
+
+function run(board, budget = 4099, limit = 3e7) {
+    let state = board.snapshot();
+    const end = state.phases + limit;
+    while (state.postByte === null || state.cpu.status !== 'halted') {
+        assert.ok(state.phases < end, 'the program did not end');
+        state = board.runPhases(budget);
+    }
+    return state;
+}
+
+const status = (value, carry) => `
+    ${carry ? 'jnc' : 'jc'} failed
+    cmp ah,${value}
+    jne failed`;
+const editDisk = change => wires => wires.map(link =>
+    link.to === 'ide' && change[link.toTerminal] ? change[link.toTerminal](link) : link);
+
+const services = `
+    mov ah,8
+    mov dl,80h
+    int 13h
+    ${status(0, false)}
+    cmp cx,1311h
+    jne failed
+    cmp dx,301h
+    jne failed
+
+    mov ah,15h
+    mov dl,80h
+    int 13h
+    ${status(3, false)}
+    cmp cx,0
+    jne failed
+    cmp dx,${SECTORS}
+    jne failed
+
+    mov ax,0
+    mov es,ax
+    mov ax,204h                     ; Four sectors, across the end of a track
+    mov bx,8000h
+    mov cx,310h
+    mov dx,180h
+    int 13h
+    ${status(0, false)}
+    cmp al,4
+    jne failed
+    cmp bx,8000h
+    jne failed
+    cmp cx,310h
+    jne failed
+    mov al,[8000h]
+    cmp al,${byteAt(lba(3, 1, 16), 0)}
+    jne failed
+    mov al,[87ffh]
+    cmp al,${byteAt(lba(3, 2, 2), 511)}
+    jne failed
+
+    mov ax,302h                     ; Write two of them elsewhere
+    mov bx,8200h
+    mov cx,1301h
+    mov dx,380h
+    int 13h
+    ${status(0, false)}
+    mov ax,402h
+    int 13h
+    ${status(0, false)}
+    mov ah,0ch
+    int 13h
+    ${status(0, false)}
+
+    mov ax,201h                     ; No such cylinder
+    mov cx,1401h
+    int 13h
+    ${status(4, true)}
+    mov ah,1
+    mov dl,80h
+    int 13h
+    ${status(4, true)}
+    mov ax,200h
+    int 13h
+    ${status(1, true)}
+    mov ah,41h
+    int 13h
+    ${status(1, true)}
+    mov ah,8
+    mov dl,81h
+    int 13h
+    ${status(7, true)}
+    mov ah,15h
+    int 13h
+    ${status(0, false)}
+
+    mov ax,280h                     ; 64 KiB fit only at the start of a paragraph
+    mov bx,1
+    mov cx,1
+    mov dx,80h
+    int 13h
+    ${status(9, true)}
+    ${[0, 9, 0x0d, 0x10, 0x11, 0x14].map(name => `
+    mov ah,${name}
+    mov dl,80h
+    int 13h
+    ${status(0, false)}`).join('')}
+
+    mov ax,0                        ; Diskette calls still arrive
+    mov dl,0
+    int 13h
+    ${status(0, false)}
+    mov ax,201h
+    mov bx,8000h
+    mov cx,1
+    mov dx,0
+    int 40h
+    ${status(0, false)}
+    mov ax,[81feh]
+    cmp ax,0aa55h
+    jne failed`;
+
+for (const backend of ['reference', 'compiled']) {
+    test(`${backend}: INT 13h reads, writes and describes drive 80h`, () => {
+        const board = boot(backend, services);
+        assert.equal(run(board).postByte, 0xa5);
+        const expected = diskImage();
+        expected.set(expected.slice(lba(3, 1, 17) * 512, lba(3, 2, 2) * 512), lba(19, 3, 1) * 512);
+        assert.deepEqual(board.exportHardDiskImage(), expected);
+    });
+
+    test(`${backend}: the data port takes whole words and follows its data wires`, () => {
+        const read = `
+            mov dx,1f7h
+            mov al,20h
+            out dx,al
+            mov dx,1f0h`;
+        const word = byteAt(0, 0) | byteAt(0, 1) << 8;
+        assert.equal(run(start(backend, `${read}
+            in ax,dx
+            mov al,ah
+            out 80h,al
+            hlt`)).postByte, word >>> 8);
+        // Swapped wires of the part itself, which a read and a later write both cross.
+        const swapped = editDisk({d8: link => ({...link, toTerminal: 'd9'}), d9: link => ({...link, toTerminal: 'd8'})});
+        assert.equal(run(start(backend, `${read}
+            in ax,dx
+            mov al,ah
+            out 80h,al
+            hlt`, {editWires: swapped})).postByte,
+        (word >>> 8 & ~3) | (word >>> 8 & 1) << 1 | (word >>> 9 & 1));
+        assert.throws(() => run(start(backend, `${read}
+            in al,dx
+            out 80h,al
+            hlt`)), /UNSUPPORTED_ATA_ACCESS/);
+    });
+
+    test(`${backend}: a doubleword at 1F0h is a word and two registers`, () => {
+        const board = start(backend, `
+            mov dx,1f3h
+            mov al,5
+            out dx,al
+            mov dx,1f7h
+            mov al,20h
+            out dx,al
+            mov dx,1f0h
+            db 66h
+            in ax,dx                    ; IN EAX,DX
+            out 80h,al
+            hlt`);
+        assert.equal(run(board).postByte, byteAt(4, 0));
+        assert.equal(board.snapshot().cpu.eax >>> 0,
+            (byteAt(4, 0) | byteAt(4, 1) << 8 | 1 << 16 | 5 << 24) >>> 0);
+    });
+}
+
+test('the hard disk boots with DL=80h after an unsigned diskette or by request', () => {
+    const program = `
+        cmp dl,80h
+        jne failed
+        mov ax,[475h]
+        cmp al,1
+        jne failed
+        ${ending}`;
+    for (const [signed, request] of [[false, false], [true, true]]) {
+        const board = boot('compiled', '', {signed, hardDisk: {image: diskImage(program), boot: request}});
+        assert.equal(run(board).postByte, 0xa5);
+    }
+    assert.equal(run(boot('compiled', '', {signed: false})).postByte, 0xe1);
+    assert.equal(run(boot('compiled', '', {hardDisk: {image: diskImage('int 18h'), boot: true}})).postByte, 0xe1);
+});
+
+test('without IRQ14 the BIOS finds no drive', () => {
+    const editWires = wires => wires.map(link => link.from === 'ide' && link.fromTerminal === 'irq14' ?
+        {...link, from: 'inputs', fromTerminal: 'gnd'} : link);
+    assert.equal(run(boot('compiled', `
+        cmp byte ptr [475h],0
+        jne failed
+        mov ax,201h
+        mov dx,80h
+        int 13h
+        ${status(1, true)}`, {editWires})).postByte, 0xa5);
+});
+
+const transfer = `
+    mov ax,0
+    mov es,ax
+    mov ax,208h
+    mov bx,8000h
+    mov cx,205h
+    mov dx,280h
+    int 13h
+    ${status(0, false)}
+    mov ax,308h
+    mov cx,0c05h
+    int 13h
+    ${status(0, false)}`;
+
+test('batches match single phases during transfers', () => {
+    const batched = boot('compiled', transfer), single = boot('compiled', transfer);
+    let state;
+    do {
+        state = batched.runPhases(1999);
+        for (let i = 0; i < 1999 && single.snapshot().phases < state.phases; i++) single.stepPhase();
+        assert.deepEqual(single.snapshot(), state);
+    } while (state.postByte === null || state.cpu.status !== 'halted');
+    assert.equal(state.postByte, 0xa5);
+    assert.deepEqual(single.exportHardDiskImage(), batched.exportHardDiskImage());
+});
+
+test('a checkpoint continues inside a transfer and carries the changed disk', () => {
+    const expected = boot('compiled', transfer), end = run(expected);
+    const board = boot('compiled', transfer);
+    let between = 0;
+    while (board.snapshot().phases < end.phases - 4000) {
+        board.runPhases(20011);
+        while (!board.canCheckpoint()) board.stepPhase();
+        const saved = board.saveCheckpoint();
+        if (saved.hardDisk.disk.direction === null) continue;
+        between++;
+        const later = boot('compiled', transfer, {checkpoint: saved});
+        // The programs halt at the same phase, whatever the budgets were.
+        assert.deepEqual(run(later).cpu, end.cpu);
+        assert.deepEqual(later.exportHardDiskImage(), expected.exportHardDiskImage());
+    }
+    assert.ok(between > 0);
+    assert.throws(() => boot('compiled', transfer, {checkpoint: board.saveCheckpoint(), hardDisk: {cylinders: 40, heads: 2}}),
+        /CHECKPOINT_MISMATCH/);
+});
+
+test('a new command drops INTRQ long enough for another edge', () => {
+    const disk = new Wired386DXATA({image: diskImage(), ...GEOMETRY});
+    disk.sync(100);
+    disk.write(7, 0x20);
+    assert.equal(disk.interruptLevel, 0);
+    assert.equal(disk.wakeAt, 108);
+    disk.sync(108);
+    assert.equal(disk.interruptLevel, 1);
+    disk.sync(200);
+    disk.write(7, 0x20);
+    assert.equal(disk.interruptLevel, 0);
+    disk.sync(disk.wakeAt);
+    assert.equal(disk.interruptLevel, 1);
+    assert.equal(disk.peek(7), 0x58);
+    assert.equal(disk.interruptLevel, 1);
+    disk.read(7);
+    assert.equal(disk.interruptLevel, 0);
+});
+
+test('the option refuses other geometries and boards', () => {
+    const image = diskImage();
+    const make = (hardDisk, options) => () => createI80386DXMemoryBoard({
+        ...HARDWARE, floppyImage: new Uint8Array(512), floppyGeometry: {cylinders: 1, heads: 1, sectors: 1, bytesPerSector: 512},
+        hardDisk, ...options
+    });
+    assert.throws(make({image, ...GEOMETRY, heads: 5}), /does not match/);
+    assert.throws(make({image, ...GEOMETRY, cylinders: 1025}), /cylinders/);
+    assert.throws(make({image, ...GEOMETRY, sectors: 64}), /sectors/);
+    assert.throws(make({image: [], ...GEOMETRY}), TypeError);
+    assert.throws(make({image, ...GEOMETRY}, {atPIC: false}), /atPIC/);
+    assert.throws(make({image, ...GEOMETRY, boot: true}), /floppyBIOS/);
+    assert.throws(make({image, ...GEOMETRY}, {floppyBIOS: true}), /systemServices/);
+});

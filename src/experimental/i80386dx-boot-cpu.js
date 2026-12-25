@@ -1312,7 +1312,7 @@ export class I80386DXBootCPU {
     #nativePending = false;
     #nativePhases = 0;
 
-    constructor({enabled = false, interrupts = false, nmi = false, hold = false, serialTeletype = false, floppyBIOS = false, atPIC = false, pipelining = false, haltCycle = false, npx = false, npxPort = false, systemServices = false, nativeBusModule} = {}) {
+    constructor({enabled = false, interrupts = false, nmi = false, hold = false, serialTeletype = false, floppyBIOS = false, atPIC = false, pipelining = false, haltCycle = false, npx = false, npxPort = false, systemServices = false, wordPort = null, nativeBusModule} = {}) {
         this.#haltCycle = haltCycle;
         this.#interrupts = interrupts;
         this.#serialTeletype = serialTeletype;
@@ -1329,6 +1329,7 @@ export class I80386DXBootCPU {
             throw new CircuitFault('UNSUPPORTED_CPU_ACCESS', 'boot subset does not support this I/O operation');
         };
         const general = this.#general;
+        general.wordPort = wordPort;
         const read = address => {
             if (general.active) return general.read(address, 1);
             if (this.#frame) return this.#readFrameByte(address);

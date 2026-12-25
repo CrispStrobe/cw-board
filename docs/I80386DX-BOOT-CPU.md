@@ -1664,6 +1664,37 @@ At the FreeDOS prompt the arrow keys recall and edit a command line.
 They also move the bar in `VCHOICE`, which draws the FreeDOS installer menus.
 `--system-services` includes `keyboardIRQ` on the JavaScript bus.
 
+`hardDisk` adds an IDE hard disk as drive 80h, with ports 1F0h to 1F7h and 3F6h
+and its interrupt on IRQ14. It takes a raw image with its geometry, as in
+`{image, cylinders, heads, sectors}`, up to 1,024 cylinders of 16 heads and 63
+sectors. It needs `atPIC` and the JavaScript bus, and with the floppy BIOS also
+`systemServices`. The data port is 16 bits wide on D0 to D15 and the other
+registers use one byte lane. A byte access to the data port faults.
+
+The bootstrap resets the drive and waits for its interrupt. Without the IRQ14
+wire it finds no drive. INT 13h then has the functions 00h to 04h, 08h, 09h,
+0Ch, 0Dh, 10h, 11h, 14h and 15h, all with cylinder, head and sector. The calls
+with sector numbers (41h and up) end with status 01h, as on an older BIOS, and
+so does any call for a second disk. With `rtc`, the setup bytes hold drive type
+47 and its geometry. A diskette still starts first. If it has no boot
+signature, or with `boot: true`, the hard disk does. Seeks take no time, and
+the pause between sectors is the disk model's, so its speed says nothing about
+a real drive. How this board splits a doubleword at 1F0h, the width signal and
+some register details have not been checked against the ATA standard. The
+drawn circuit in the editor has no such part yet.
+
+The command line has `--hard-disk=PATH`. The image counts as 16 heads and 63
+sectors unless `--hard-disk-chs=C,H,S` gives another geometry. The file stays
+unchanged. `--save-hard-disk=PATH` writes the changed disk to a new file under
+the same conditions as `--save-floppy`, and `--boot-hard-disk` skips the
+diskette. A checkpoint holds the disk.
+
+With a blank 2.7 MiB image, FreeDOS 1.4's `FDISK /AUTO`, `FORMAT` and `SYS` make a
+disk from which the board starts to `C:\>`. The installer of the same diskette
+partitions a blank 20 MiB disk, restarts the board, formats the disk and
+transfers the system. The installation then needs further diskettes, which this
+board cannot change while it runs.
+
 Setup also uses indexed 16-bit displacements and absolute addresses
 that precede an immediate value. The adapter computes these addresses
 before requesting a memory transfer and honors segment overrides.

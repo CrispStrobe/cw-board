@@ -6,6 +6,9 @@ import {NS16C550} from '../ns16c550.js';
 import {NativeI80386DXPIT} from './wired-kernel/i80386dx-pit.js';
 import {NativeI80386DXUART} from './wired-kernel/i80386dx-uart.js';
 import {FDC_PORT_BASE, chsToLba, imageSize} from '../upd765.js';
+import {
+    ATA_CONTROL_REGISTER, ATA_IRQ, ATA_PORT_BASE, ATA_PORT_SPAN, hardDiskGeometry, Wired386DXATA
+} from './i80386dx-ata.js';
 import {CompiledDigitalCircuit} from './compiled-digital-circuit.js';
 import {CircuitFault, DigitalCircuit, bitDrives, bitPins, readBits} from './digital-circuit.js';
 import {decodeI80386DXHalt, decodeI80386DXInterruptAcknowledge, I80386DXBus, I80386DX_CONTROL_PINS, I80386DX_IDLE_CONTROL} from './i80386dx-bus.js';
@@ -21,6 +24,7 @@ import {
     assembleInt13BootSector, assembleInt13WriteBootSector, assembleWiredFloppyIRQ, assembleWiredInt13, wiredDisketteParameters,
     WIRED_DISKETTE_PARAMETERS, WIRED_INT13_ENTRY
 } from './i80386dx-int13-rom.js';
+import {assembleWiredDisk, WIRED_DISK_BOOT_ENTRY, WIRED_DISK_SETUP_ENTRY} from './i80386dx-disk-rom.js';
 import {I80386DXBootCPU} from './i80386dx-boot-cpu.js';
 import {createDecodedInstructions, STAMP_LINES, stampOf} from './i80386dx-direct-instructions.js';
 import {createFetchedInstructions} from './i80386dx-general-path.js';
@@ -95,6 +99,7 @@ const LATCHED = [...ADDRESS, ...ENABLE, 'w_r', 'm_io', 'd_c'];
 const IO_SELECT_PINS = [...ADDRESS, ...ENABLE, 'm_io'];
 const BYTE_IO_PINS = [...IO_SELECT_PINS, 'w_r', ...DATA];
 const BYTE_ENABLE_LANES = [0b1110, 0b1101, 0b1011, 0b0111];
+const LOW_WORD_ENABLE = 0b1100;
 const INTA_INPUTS = [...ADDRESS, ...ENABLE, 'm_io', 'd_c', 'lock_n'];
 const NPX_STATUS = ['busy_n', 'error_n', 'pereq'];
 const NPX_PORT_INPUTS = NPX_STATUS.map(pin => `npx_${pin}`);
@@ -252,7 +257,7 @@ function floppyTransferProgram({
     ];
 }
 
-function floppyBootHandoff(destination) {
+function floppyBootHandoff(destination, unsigned = [0xb0, 0xe1, 0xe6, 0x80, 0xf4]) {
     const signature = destination + 0x1fe;
     return [
         0xe4, 0x08, 0xa8, 0x04, 0x75, 0x05,                      // Require DMA terminal count
@@ -261,7 +266,7 @@ function floppyBootHandoff(destination) {
         0x3d, 0x55, 0xaa, 0x75, 0x08,                            // Require the 55h AAh signature
         0xba, 0x00, 0x00,                                        // Drive A in DL
         0xea, destination & 0xff, destination >>> 8, 0x00, 0x00, // Far jump to the loaded sector
-        0xb0, 0xe1, 0xe6, 0x80, 0xf4                             // Report an invalid boot signature
+        ...unsigned                                              // Report an invalid boot signature
     ];
 }
 
@@ -295,7 +300,7 @@ function biosDataWordInterrupt(address) {
     ];
 }
 
-export function createI80386DXFloppyBootROM({cascade = true, int13 = false, floppyGeometry, serialTeletype = false, sramBytes = 0x10000, pit = false, rtc = false, atPIC = false, npx = false, npxPort = npx && atPIC, systemServices = false, keyboardIRQ = false, extendedMemory = false} = {}) {
+export function createI80386DXFloppyBootROM({cascade = true, int13 = false, floppyGeometry, serialTeletype = false, sramBytes = 0x10000, pit = false, rtc = false, atPIC = false, npx = false, npxPort = npx && atPIC, systemServices = false, keyboardIRQ = false, extendedMemory = false, hardDisk = null} = {}) {
     if (!I80386DX_SRAM_BYTES.includes(sramBytes)) throw new RangeError('SRAM must be 64, 128, 256 or 640 KiB');
     const rom = createI80386DXBootROM();
     const diskette = int13 ? wiredDisketteParameters(floppyGeometry) : null;
@@ -309,6 +314,7 @@ export function createI80386DXFloppyBootROM({cascade = true, int13 = false, flop
     const clockVector = systemServices ? WIRED_SYSTEM_CLOCK_ENTRY : clockEntry;
     const systemVector = extendedMemory ? WIRED_EXTENDED_ENTRY : WIRED_SYSTEM_ENTRY;
     const bootstrap = int13 || serialTeletype ? 0x800 : 0x100;
+    const startHardDisk = [0xea, WIRED_DISK_BOOT_ENTRY & 0xff, WIRED_DISK_BOOT_ENTRY >>> 8, 0x00, 0xf0];
     if (bootstrap !== 0x100) {
         const displacement = (systemServices ? WIRED_RESTART_ENTRY : bootstrap) - 0x103;
         rom.set([0xe9, displacement & 0xff, displacement >>> 8], 0x100);
@@ -379,7 +385,10 @@ export function createI80386DXFloppyBootROM({cascade = true, int13 = false, flop
         ...(int13 && (pit || keyboardIRQ) ? [
             0xb0, (atPIC ? 0xbb : 0xbf) & (pit ? 0xfe : 0xff) & (keyboardIRQ ? 0xef : 0xff), 0xe6, 0x21
         ] : []),
-        ...floppyBootHandoff(0x7c00)
+        ...(hardDisk ? [
+            0x9a, WIRED_DISK_SETUP_ENTRY & 0xff, WIRED_DISK_SETUP_ENTRY >>> 8, 0x00, 0xf0,
+            ...(hardDisk.boot ? startHardDisk : floppyBootHandoff(0x7c00, startHardDisk))
+        ] : floppyBootHandoff(0x7c00))
     ], bootstrap);
     if (int13) {
         rom.set(assembleWiredFloppyIRQ(0x200), 0x200);
@@ -395,6 +404,7 @@ export function createI80386DXFloppyBootROM({cascade = true, int13 = false, flop
         rom.set(diskBIOS, WIRED_INT13_ENTRY);
         if (systemServices) rom.set(assembleWiredSystemServices({clockEntry, clockFunctions: atPIC ? 8 : 6, pit, bootstrap, at: rtc && atPIC}), WIRED_SYSTEM_ENTRY);
         if (systemServices && rtc && atPIC) rom[WIRED_MODEL_ADDRESS] = WIRED_MODEL;
+        if (hardDisk) rom.set(assembleWiredDisk(hardDisk), WIRED_DISK_SETUP_ENTRY);
         if (systemServices && extendedMemory) rom.set(assembleWiredExtendedServices(extendedBytesOf(extendedMemory)), WIRED_EXTENDED_ENTRY);
     } else {
         rom.set([0xb0, 0x20, 0xe6, 0x20, 0xcf], 0x200); // IRQ6 handler: PIC EOI and IRET
@@ -571,6 +581,8 @@ export function createI80386DXTimerInterruptROM() {
     return rom;
 }
 
+const isATAPort = address => (address & ~7) === ATA_PORT_BASE || address === ATA_PORT_BASE + ATA_CONTROL_REGISTER;
+
 function byteIOAddress(read) {
     if (read('m_io') !== 0) return null;
     const address = readBits(ADDRESS, read);
@@ -709,6 +721,7 @@ export function createI80386DXMemoryBoard({
     resetPort = false,
     extendedMemory = false,
     openBus = false,
+    hardDisk = null,
     editWires = wires => wires,
     checkpoint,
     nativeBusModule,
@@ -759,14 +772,19 @@ export function createI80386DXMemoryBoard({
     if (floppyBIOS && rom !== undefined) throw new RangeError('floppyBIOS supplies the ROM');
     if (typeof rtc !== 'boolean') throw new TypeError('rtc');
     if (!rtc && rtcSeconds !== undefined) throw new RangeError('rtcSeconds requires the wired clock');
+    const diskGeometry = hardDisk === null ? null : hardDiskGeometry(hardDisk);
+    if (hardDisk && !atPIC) throw new RangeError('hardDisk requires atPIC');
+    if (hardDisk && nativeBusModule !== undefined) throw new RangeError('hardDisk requires the JavaScript bus');
+    if (hardDisk && floppyBIOS && !systemServices) throw new RangeError('hardDisk with floppyBIOS requires systemServices');
+    if (diskGeometry?.boot && !floppyBIOS) throw new RangeError('hardDisk.boot requires floppyBIOS');
     const serialTeletype = floppyBIOS && com1 === true;
     const diskette = floppy ? new Wired386DXFloppy(floppyImage, floppyGeometry, floppyWritable) : null;
     if (rom === undefined) {
         rom = floppyBIOS
-            ? createI80386DXFloppyBootROM({cascade: atDMA, int13: true, floppyGeometry: diskette.geometry, serialTeletype, sramBytes, pit, rtc, atPIC, npx, npxPort, systemServices, keyboardIRQ, extendedMemory})
+            ? createI80386DXFloppyBootROM({cascade: atDMA, int13: true, floppyGeometry: diskette.geometry, serialTeletype, sramBytes, pit, rtc, atPIC, npx, npxPort, systemServices, keyboardIRQ, extendedMemory, hardDisk: diskGeometry})
             : createI80386DXBootROM();
     }
-    const cpuOptions = {enabled, interrupts, nmi, hold, serialTeletype, floppyBIOS, atPIC, pipelining, haltCycle, npx, npxPort, systemServices, nativeBusModule};
+    const cpuOptions = {enabled, interrupts, nmi, hold, serialTeletype, floppyBIOS, atPIC, pipelining, haltCycle, npx, npxPort, systemServices, wordPort: hardDisk ? ATA_PORT_BASE : null, nativeBusModule};
     const cpu = pga ? new I80386DXPGA(cpuOptions) : new I80386DXBootCPU(cpuOptions);
     if (!(rom instanceof Uint8Array) || rom.length !== ROM_SIZE) throw new RangeError('ROM must be a 64 KiB Uint8Array');
     if (typeof com1 !== 'boolean') throw new TypeError('com1');
@@ -810,12 +828,13 @@ export function createI80386DXMemoryBoard({
     const dateClock = !rtc ? null : new Wired386DXRTC({
         seconds: rtcSeconds, interrupts: atPIC, memoryKiB: sramBytes >>> 10, extendedKiB: extendedBytes >>> 10,
         disketteType: floppyBIOS ? wiredDisketteParameters(diskette.geometry).type : 0,
-        equipment: (diskette ? 0x01 : 0) | (npx ? 0x02 : 0)
+        equipment: (diskette ? 0x01 : 0) | (npx ? 0x02 : 0), hardDisk: hardDisk !== null
     });
     const coprocessor = npx ? new Wired386DXNPX() : null;
     const coprocessorPort = npxPort ? new Wired386DXNPXPort() : null;
     const restart = resetPort ? new Wired386DXResetPort() : null;
     const a20Port = extendedMemory ? new Wired386DXA20Port() : null;
+    const ata = hardDisk ? new Wired386DXATA(hardDisk) : null;
     let picOutputDirty = true;
     const slaves = atPIC ? 1 << SECONDARY_PIC_LEVEL : 0;
     const controller = pic ? new Wired8259({onInterrupt: () => { picOutputDirty = true; }}, slaves) : null;
@@ -849,6 +868,11 @@ export function createI80386DXMemoryBoard({
     if (diskette) byteDevices.push({id: 'fdc', base: FDC_PORT_BASE, size: 8, core: diskette,
         peek: register => diskette.peek(register), validate: (...args) => diskette.validate(...args),
         matches: register => register === 2 || register === 4 || register === 5 || register === 7});
+    if (ata) byteDevices.push({id: 'ide', base: ATA_PORT_BASE, size: ATA_PORT_SPAN, core: ata, peek: register => ata.peek(register),
+        validate: (register, write, value, bytes) => {
+            if (register === 0 && bytes !== 2) throw new CircuitFault('UNSUPPORTED_ATA_ACCESS', 'port 1F0h only takes words');
+            ata.sync(phases);
+        }, matches: register => register <= 7 || register === ATA_CONTROL_REGISTER});
     const isaDMA = isa8237 ? new Wired386DX8237({sramBytes, floppy: diskette}) : null;
     if (isaDMA) {
         byteDevices.push({id: 'isa_dma', base: 0, size: 16, core: isaDMA.core, preview: isaDMA.preview,
@@ -971,15 +995,16 @@ export function createI80386DXMemoryBoard({
     const floppyIRQ = Boolean(diskette && controller);
     const secondaryOutputs = ['hold_out', 'dack4_n', 'word_grant', ...wordOutputs];
     const devicePins = {dma_secondary: ['dreq4', 'hlda', 'eop_n', ...wordInputs, ...secondaryOutputs], isa_dma: ['dreq2', 'dack2_n', 'tc', 'eop_n'], com1: uartIRQ ? ['irq'] : [], fdc: floppyIRQ ? ['irq6'] : [], pit: ['clk0', 'gate0', 'reset', 'out0', ...(speaker ? ['clk2', 'gate2', 'out2'] : [])], port_b: ['gate2', 'speaker_data', 'out2'], pic: ['reset', ...PIC_IRQ, 'int', ...(interrupts ? ['inta_n'] : []), ...(secondary ? CASCADE_ADDRESS : [])],
-        rtc: [...(clockIRQ ? ['irq'] : []), ...(nmi ? ['nmi_in', 'nmi'] : [])], npx_port: ['reset', ...NPX_PORT_INPUTS, ...NPX_PORT_OUTPUTS, 'npx_reset'], reset_port: ['reset', 'cpu_reset'], a20_port: ['reset', 'a20_open'], pic_secondary: ['reset', ...PIC_IRQ, 'int', 'inta_n', ...CASCADE_ADDRESS]};
+        rtc: [...(clockIRQ ? ['irq'] : []), ...(nmi ? ['nmi_in', 'nmi'] : [])], npx_port: ['reset', ...NPX_PORT_INPUTS, ...NPX_PORT_OUTPUTS, 'npx_reset'], reset_port: ['reset', 'cpu_reset'], a20_port: ['reset', 'a20_open'], ide: ['reset', 'irq14'], pic_secondary: ['reset', ...PIC_IRQ, 'int', 'inta_n', ...CASCADE_ADDRESS]};
     const deviceOutputs = {dma_secondary: secondaryOutputs, isa_dma: ['dack2_n', 'tc'], com1: devicePins.com1, fdc: devicePins.fdc, pit: speaker ? ['out0', 'out2'] : ['out0'], port_b: ['gate2', 'speaker_data'], pic: ['int', ...(secondary ? CASCADE_ADDRESS : [])],
-        rtc: devicePins.rtc.filter(pin => pin !== 'nmi_in'), npx_port: [...NPX_PORT_OUTPUTS, 'npx_reset'], reset_port: ['cpu_reset'], a20_port: ['a20_open'], pic_secondary: ['int']};
+        rtc: devicePins.rtc.filter(pin => pin !== 'nmi_in'), npx_port: [...NPX_PORT_OUTPUTS, 'npx_reset'], reset_port: ['cpu_reset'], a20_port: ['a20_open'], ide: ['irq14'], pic_secondary: ['int']};
     for (const {id} of byteDevices) {
         parts.push({id, pins: [...BYTE_IO_PINS, ...(devicePins[id] ?? [])],
             outputs: [...DATA, ...(deviceOutputs[id] ?? [])]});
         wires.push(...BYTE_IO_PINS.map(pin => wire('cpu', pin, id)));
     }
     if (restart) wires.push(wire('inputs', 'reset', 'reset_port'));
+    if (ata) wires.push(wire('inputs', 'reset', 'ide'));
     if (timer) {
         parts.push({id: 'pit_clock', pins: ['clk'], outputs: ['clk']}, {id: 'pit_probe', pins: ['in']});
         wires.push(wire('pit_clock', 'clk', 'pit', 'clk0'), wire('inputs', 'reset', 'pit'),
@@ -1007,6 +1032,7 @@ export function createI80386DXMemoryBoard({
                 ...CASCADE_ADDRESS.map(pin => wire('pic', pin, 'pic_secondary')),
                 ...PIC_IRQ.map(pin => pin === 'ir0' && clockIRQ ? wire('rtc', 'irq', 'pic_secondary', pin) :
                     pin === `ir${NPX_PORT_IRQ}` && npxPort ? wire('npx_port', 'irq13', 'pic_secondary', pin) :
+                    pin === `ir${ATA_IRQ - 8}` && ata ? wire('ide', 'irq14', 'pic_secondary', pin) :
                     wire('inputs', 'gnd', 'pic_secondary', pin)));
         }
     }
@@ -1150,15 +1176,18 @@ export function createI80386DXMemoryBoard({
                 return word === null ? null : word * 4;
             };
             device.readLane = () => BYTE_ENABLE_LANES.indexOf(enable());
+            device.readWordEnable = () => enable() === LOW_WORD_ENABLE;
         } else {
             const readPin = pin => circuit.read(id, pin);
             device.readAddress = () => byteIOAddress(readPin);
             device.readLane = () => BYTE_ENABLE_LANES.indexOf(readBits(ENABLE, readPin));
+            device.readWordEnable = () => readBits(ENABLE, readPin) === LOW_WORD_ENABLE;
         }
     }
     // Authored wiring can put a device's select pins on different nets.
     // Share decoding only when the physical inputs really are identical.
     const firstByteDevice = byteDevices[0];
+    const wordDevice = byteDevices.find(({core}) => core === ata);
     const shareIOSelect = compiled && byteDevices.length > 1 && byteDevices.every(({id}) =>
         IO_SELECT_PINS.every(pin => circuit.root(`${id}.${pin}`) === circuit.root(`${firstByteDevice.id}.${pin}`)));
     // Standard wiring puts every byte peripheral on the same address
@@ -1332,6 +1361,8 @@ export function createI80386DXMemoryBoard({
     const driveCPUReset = restart ? bindOutput('reset_port', 'cpu_reset') : null;
     const readA20Reset = a20Port ? bindInput('a20_port', 'reset') : null;
     const driveA20Open = a20Port ? bindOutput('a20_port', 'a20_open') : null;
+    const readATAReset = ata ? bindInput('ide', 'reset') : null;
+    const driveATAIRQ = ata ? bindOutput('ide', 'irq14') : null;
     const coprocessorPortPins = !npxPort ? null : {
         reset: bindInput('npx_port', 'reset'),
         read: Object.fromEntries(NPX_PORT_INPUTS.map(pin => [pin, bindInput('npx_port', pin)])),
@@ -1419,6 +1450,7 @@ export function createI80386DXMemoryBoard({
             changed = driveSpeakerData((portB.latch >> 1) & 1) || changed;
         }
         if (a20Port) changed = driveA20Open(Number(a20Port.open)) || changed;
+        if (ata) changed = driveATAIRQ(ata.interruptLevel) || changed;
         for (const {model, driveRequest} of dmaStreams) changed = driveRequest(Number(model.requesting)) || changed;
         for (const input of eopSwitches) {
             if (reset) input.asserted = false;
@@ -1439,6 +1471,13 @@ export function createI80386DXMemoryBoard({
         let changed = false;
         for (const pin of NPX_PORT_OUTPUTS) changed = drive[pin](outputs[pin]) || changed;
         if (changed) circuit.settle();
+    }
+
+    /** The data port, which takes D0 to D15 at once. */
+    function selectWordDevice() {
+        if (wordDevice.readAddress() !== wordDevice.base || !wordDevice.readWordEnable()) return null;
+        if (posting || writingRam) throw new CircuitFault('IO_SELECT_OVERLAP', `${wordDevice.id} and another bus target both selected`);
+        return {register: 0, lane: 0, bytes: 2, device: wordDevice};
     }
 
     function selectByteDevice() {
@@ -1761,6 +1800,10 @@ export function createI80386DXMemoryBoard({
                 coprocessor.sync(phases);
                 peripheralOutputsDirty = true;
             }
+            if (ata && ata.wakeAt <= phases) {
+                ata.sync(phases);
+                peripheralOutputsDirty = true;
+            }
             if (dataDriversToRelease.size) {
                 for (const id of dataDriversToRelease) {
                     if (deviceDataOutputs) deviceDataOutputs.get(id)(0, 0xffffffff);
@@ -1781,6 +1824,10 @@ export function createI80386DXMemoryBoard({
             if (a20Port && readA20Reset() === 1) {
                 a20Port.reset();
                 if (driveA20Open(1)) circuit.settle();
+            }
+            if (ata && readATAReset() === 1) {
+                ata.reset(phases);
+                if (driveATAIRQ(0)) circuit.settle();
             }
             // A CPU in reset has dropped its bus cycle.
             const cpuInReset = restart ? readCPUReset() === 1 : reset;
@@ -1997,7 +2044,7 @@ export function createI80386DXMemoryBoard({
                 if (size !== 1) {
                     throw new CircuitFault('UNSUPPORTED_INPUT', 'this memory board only has 32-bit banks');
                 }
-                deviceAccess = selectByteDevice();
+                deviceAccess = (wordDevice && selectWordDevice()) || selectByteDevice();
                 numericPort = npx ? selectCoprocessor() : null;
                 if (numericPort !== null) {
                     if (deviceAccess || posting || writingRam) {
@@ -2014,13 +2061,13 @@ export function createI80386DXMemoryBoard({
                         circuit.settle();
                     }
                 } else if (deviceAccess) {
-                    const {register, lane, device: {id, core, peek, preview, validate}} = deviceAccess;
+                    const {register, lane, bytes = 1, device: {id, core, peek, preview, validate}} = deviceAccess;
                     if (circuit.require(id, 'w_r') !== Number(write)) {
                         throw new CircuitFault(`${id.toUpperCase()}_DIRECTION_MISMATCH`, `${id} and CPU disagree on W/R#`);
                     }
-                    if (write) deviceByte = readBits(DATA.slice(lane * 8, lane * 8 + 8),
+                    if (write) deviceByte = readBits(DATA.slice(lane * 8, (lane + bytes) * 8),
                         pin => circuit.require(id, pin));
-                    validate?.(register, write, deviceByte);
+                    validate?.(register, write, deviceByte, bytes);
                     if (!write) {
                         if (!peek) preview.setState(core.getState());
                         const value = peek ? peek(register) : preview.read(register);
@@ -2078,7 +2125,7 @@ export function createI80386DXMemoryBoard({
                     if (core === controller) picOutputDirty = true;
                     if (polled) dropSecondaryInterrupt();
                 }
-                if (core === diskette || (a20Port && core === a20Port) || (portB && core === portB) || (clockIRQ && core === dateClock)) peripheralOutputsDirty = true;
+                if (core === diskette || (ata && core === ata) || (a20Port && core === a20Port) || (portB && core === portB) || (clockIRQ && core === dateClock)) peripheralOutputsDirty = true;
                 if (npxPort && core === coprocessorPort) resampleCoprocessorPort = true;
             }
             if (numericPort !== null) {
@@ -2153,7 +2200,7 @@ export function createI80386DXMemoryBoard({
             requestSources: ['inputs.gnd', 'inputs.vcc', ...(timer ? ['pit.out0'] : []),
                 ...(uartIRQ ? ['com1.irq'] : []), ...(floppyIRQ ? ['fdc.irq6'] : []),
                 ...(secondary ? ['pic_secondary.int'] : []), ...(clockIRQ ? ['rtc.irq'] : []),
-                ...(npxPort ? ['npx_port.irq13'] : [])],
+                ...(npxPort ? ['npx_port.irq13'] : []), ...(ata ? ['ide.irq14'] : [])],
             powerHigh: 'inputs.vcc', powerLow: 'inputs.gnd',
             outputEnable: 'decode.ram_oe_n', writeEnable: 'control.ram_we_n'
         }) : null;
@@ -2338,7 +2385,7 @@ export function createI80386DXMemoryBoard({
                 return phase;
             },
             // Polling COM1's line status changes nothing without an overrun.
-            pollPort(address) {
+            pollPort(address, width) {
                 if (this.memoryOnly) return -1;
                 if (npx && address === NPX_DATA_PORT) {
                     if (!coprocessorQuiet() || !coprocessor.offers(address)) return -1;
@@ -2347,13 +2394,20 @@ export function createI80386DXMemoryBoard({
                     coprocessor.read(address);
                     return value;
                 }
+                if (ata && isATAPort(address)) {
+                    const register = address - ATA_PORT_BASE;
+                    if (!ata.readsQuietly(register, width)) return -1;
+                    const value = ata.peek(register);
+                    if (register === 0) ata.read(0);
+                    return value;
+                }
                 if (diskette && (address & ~7) === FDC_PORT_BASE) {
                     return diskette.readsQuietly(address & 7) ? diskette.read(address & 7) : -1;
                 }
                 return address === COM1_BASE + 5 && uart && !uart.overrun ? uart.peek(5) : -1;
             },
             // Nor does a byte sent by COM1 raise an interrupt while that source is off.
-            sendPort(address, value) {
+            sendPort(address, value, width) {
                 if (this.memoryOnly) return false;
                 if (npx && address >= NPX_OPCODE_PORT) {
                     if (!coprocessorQuiet() || !coprocessor.accepts(address, value)) return false;
@@ -2364,6 +2418,11 @@ export function createI80386DXMemoryBoard({
                         this.limit = Math.min(this.limit,
                             Math.floor((coprocessor.wakeAt - this.startedAt) / MEMORY_CYCLE_PHASES));
                     }
+                    return true;
+                }
+                if (ata && isATAPort(address)) {
+                    if (address !== ATA_PORT_BASE || !ata.writesQuietly(width)) return false;
+                    ata.write(0, value);
                     return true;
                 }
                 if (diskette && address === FDC_PORT_BASE + 5) {
@@ -2539,7 +2598,8 @@ export function createI80386DXMemoryBoard({
         timer.counters[0].ticksToEdge();
     const phasesBeforeClockEdge = () => Math.min(
         timer ? ticksToTimerEdge() * 2 * PIT_CLOCK_HALF_PERIOD - 1 - timerPhases : Infinity,
-        clockIRQ ? dateClock.wakeAt - phases : Infinity);
+        clockIRQ ? dateClock.wakeAt - phases : Infinity,
+        ata ? ata.wakeAt - phases : Infinity);
     const phasesBeforeTimerEdge = () => Math.min(phasesBeforeClockEdge(), npx ? coprocessor.wakeAt - phases : Infinity);
 
     // Without an error only the CPU sees the levels of the 387, and it looks
@@ -2736,7 +2796,7 @@ export function createI80386DXMemoryBoard({
         releaseReady = true;
         settleMemory();
         if (last.kind === 'io-read') {
-            const id = last.address === NPX_DATA_PORT ? 'npx' : (last.address & ~7) === FDC_PORT_BASE ? 'fdc' : 'com1';
+            const id = last.address === NPX_DATA_PORT ? 'npx' : ata && isATAPort(last.address) ? 'ide' : (last.address & ~7) === FDC_PORT_BASE ? 'fdc' : 'com1';
             driveDeviceWord(id, (last.value * 256 ** (last.address & 3)) >>> 0);
             circuit.settle();
         }
@@ -2811,6 +2871,7 @@ export function createI80386DXMemoryBoard({
             ...(timer ? {pit: {clock: pitClock, ticks: pitTicks, out: timerLevel}} : {}),
             ...(haltCycle ? {haltCycles} : {}),
             ...(speaker ? {speaker: {gate: portB.latch & 1, data: (portB.latch >> 1) & 1, level: speakerLevel, edges: speakerEdges}} : {}),
+            ...(ata ? {hardDisk: ata.inspect()} : {}),
             ...(dateClock ? {rtc: {seconds: dateClock.secondsAt(phases)}} : {}),
             ...(npx ? {npx: {...coprocessor.inspect(), ...(npxPort ? {irq13: Boolean(coprocessorPort.outputs.irq13)} : {})}} : {}),
             ...(controller ? {pic: {int: picLevel, inputs: previousIRQ, irr: controller.irr,
@@ -2834,6 +2895,7 @@ export function createI80386DXMemoryBoard({
         ...(resetPort ? {resetPort} : {}),
         ...(extendedMemory ? {extendedMemory: extendedOptionOf(extendedBytes)} : {}),
         ...(openBus ? {openBus} : {}),
+        ...(hardDisk ? {hardDisk: diskGeometry} : {}),
         wires: editedWires
     });
     const checkpointFormat = 'bw-wired-386dx-v1';
@@ -2863,6 +2925,7 @@ export function createI80386DXMemoryBoard({
             ...(npxPort ? {npxPort: {...coprocessorPort.getState(), resample: resampleCoprocessorPort}} : {}),
             ...(restart ? {resetPort: restart.getState()} : {}),
             ...(a20Port ? {a20Port: a20Port.getState()} : {}),
+            ...(ata ? {hardDisk: ata.getState()} : {}),
             ...(secondary ? {secondary: {pic: secondary.getState(), inputs: previousSecondaryIRQ, sampleAfterSecondaryReset}} : {}),
             switches: [...eopInputs].map(([id, input]) => [id, input.asserted]),
             serialOutput, releaseData: [...dataDriversToRelease],
@@ -2921,6 +2984,7 @@ export function createI80386DXMemoryBoard({
         }
         restart?.setState(state.resetPort);
         a20Port?.setState(state.a20Port);
+        ata?.setState(state.hardDisk);
         controller?.setState(state.controller);
         if (secondary) {
             secondary.setState(state.secondary.pic);
@@ -2965,7 +3029,7 @@ export function createI80386DXMemoryBoard({
     }
 
     async function createNativeMemoryRegion(wasmBytes) {
-        if (phases || atDMA || dma || pic || nmi || hold || floppy || speaker || haltCycle || rtc || npx || resetPort || extendedMemory) {
+        if (phases || atDMA || dma || pic || nmi || hold || floppy || speaker || haltCycle || rtc || npx || resetPort || extendedMemory || ata) {
             throw new CircuitFault('UNSUPPORTED_NATIVE_REGION',
                 'requires an unclocked board with ROM, SRAM, and optional COM1 and PIT');
         }
@@ -3067,6 +3131,7 @@ export function createI80386DXMemoryBoard({
             return Array.from({length: TEXT_ROWS}, (_, row) => Array.from({length: TEXT_COLUMNS}, (__, column) =>
                 CP437_GLYPHS[cellAt((row * TEXT_COLUMNS + column) * 2)]).join('').trimEnd());
         },
+        exportHardDiskImage() { return ata?.exportImage() ?? null; },
         exportFloppyImage() { return diskette?.exportImage() ?? null; },
         requestDMA({kind, address, width, value = 0}) {
             if (!dma || isaDMA || dmaJob || fault) return false;
