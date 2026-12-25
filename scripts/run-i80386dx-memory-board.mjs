@@ -100,6 +100,8 @@ if (!process.argv.includes('--experimental')) {
     const freedosShell = process.argv.includes('--freedos-shell');
     const saveOptions = process.argv.filter(arg => arg === '--save-floppy' || arg.startsWith('--save-floppy='));
     const saveFloppy = saveOptions[0]?.slice('--save-floppy='.length);
+    const nextFloppyOptions = process.argv.filter(arg => arg === '--next-floppy' || arg.startsWith('--next-floppy='));
+    const nextFloppyPaths = nextFloppyOptions.map(arg => arg.slice('--next-floppy='.length));
     const diskOptions = process.argv.filter(arg => arg === '--hard-disk' || arg.startsWith('--hard-disk='));
     const hardDiskPath = diskOptions[0]?.slice('--hard-disk='.length);
     const geometryOptions = process.argv.filter(arg => arg === '--hard-disk-chs' || arg.startsWith('--hard-disk-chs='));
@@ -166,6 +168,9 @@ if (!process.argv.includes('--experimental')) {
         process.exitCode = 1;
     } else if (saveOptions.length && (!imagePath || saveOptions.length > 1 || !saveFloppy)) {
         console.error('Use one --save-floppy=path with --floppy-image.');
+        process.exitCode = 1;
+    } else if (nextFloppyOptions.length && (!nextFloppyPaths.every(Boolean) || !(terminal || (imagePath && serialReplies.length)))) {
+        console.error('Use --next-floppy=path with --floppy-image and --terminal or --serial-input.');
         process.exitCode = 1;
     } else if (diskOptions.length && (!imagePath || diskOptions.length > 1 || !hardDiskPath || !atPIC || !systemServices || nativeBusPath !== undefined)) {
         console.error('Use one --hard-disk=path with --floppy-image, --at-pic, --system-services and the JavaScript bus.');
@@ -252,7 +257,7 @@ if (!process.argv.includes('--experimental')) {
     }
     else if (imagePath) await runFloppyImage(netBackend, cpuPackage, imagePath, {
         phaseBudget, ramKiB, timing, serialReplies, serialUntil, serialMatch, saveFloppy, progressPhases, freedosShell,
-        hardDiskPath, hardDiskCHS, saveHardDisk, bootHardDisk,
+        nextFloppyPaths, hardDiskPath, hardDiskCHS, saveHardDisk, bootHardDisk,
         saveCheckpoint, resumeCheckpoint, nativeBusPath, nativeUARTPath, nativePITPath, speaker, rtc, rtcSeconds, atPIC, npx, systemServices, extendedMemory, openBus, textScreen, terminal, terminalBudget: budgetOptions.length ? phaseBudget : Infinity
     });
     else if (floppyWrite || floppyBIOSWrite) runFloppyWrite(netBackend, cpuPackage, floppyBIOSWrite);
@@ -265,7 +270,7 @@ if (!process.argv.includes('--experimental')) {
     else runPOST(netBackend, cpuPackage, hold);
 }
 
-async function runFloppyTerminal(board, initial, budget, replay, capture) {
+async function runFloppyTerminal(board, sendInput, initial, budget, replay, capture) {
     const queue = [];
     const transcript = [];
     let closed = stdin.readableEnded;
@@ -288,7 +293,7 @@ async function runFloppyTerminal(board, initial, budget, replay, capture) {
     try {
         if (replay && !stdout.write(Buffer.from(replay, 'latin1'))) await once(stdout, 'drain');
         while (!interrupted && (!closed || consumed < queue.length) && result.phases - initial.phases < budget) {
-            while (consumed < queue.length && board.serialIn(queue[consumed], {waitForRoom: true})) consumed++;
+            while (consumed < queue.length && sendInput(queue[consumed])) consumed++;
             if (consumed && (consumed === queue.length || consumed >= 4096)) {
                 queue.splice(0, consumed);
                 consumed = 0;
@@ -342,7 +347,7 @@ function writeNewFile(path, bytes) {
 
 async function runFloppyImage(netBackend, cpuPackage, path, {
     phaseBudget, ramKiB, timing, serialReplies, serialUntil, serialMatch, saveFloppy, progressPhases, freedosShell,
-    hardDiskPath, hardDiskCHS, saveHardDisk, bootHardDisk,
+    nextFloppyPaths, hardDiskPath, hardDiskCHS, saveHardDisk, bootHardDisk,
     saveCheckpoint, resumeCheckpoint, nativeBusPath, nativeUARTPath, nativePITPath, speaker, rtc, rtcSeconds, atPIC, npx, systemServices, extendedMemory, openBus, textScreen, terminal, terminalBudget
 }) {
     const startup = timing ? performance.now() : 0;
@@ -356,6 +361,17 @@ async function runFloppyImage(netBackend, cpuPackage, path, {
         if (freedosShell) floppyImage = prepareFreeDOSShellImage(floppyImage);
     } catch (error) {
         console.error(`Could not read the raw diskette image: ${error.message}`);
+        process.exitCode = 1;
+        return;
+    }
+    const nextFloppies = [];
+    try {
+        for (const next of nextFloppyPaths) {
+            if (statSync(next).size !== floppyImage.length) throw new Error('its size differs from the first diskette');
+            nextFloppies.push(Uint8Array.from(readFileSync(next)));
+        }
+    } catch (error) {
+        console.error(`Could not read the next raw diskette image: ${error.message}`);
         process.exitCode = 1;
         return;
     }
@@ -416,13 +432,22 @@ async function runFloppyImage(netBackend, cpuPackage, path, {
             instructionsPerSecond: Math.round((state.cpu.retired - initial.cpu.retired) * 1000 / wallMilliseconds)
         };
     };
+    // Byte 1Ch (Ctrl-\) puts the next diskette in the drive. The one it replaces goes to the end of the row.
+    const sendInput = byte => {
+        if (byte !== 0x1c || !nextFloppies.length) return board.serialIn(byte, {waitForRoom: true});
+        const removed = board.exportFloppyImage();
+        if (!board.replaceFloppy(nextFloppies[0], {writable: saveFloppy !== undefined})) return false;
+        nextFloppies.shift();
+        nextFloppies.push(removed);
+        return true;
+    };
     let result;
     let serial = '', serialInputBytes = 0, serialMarkerReached = false;
     try {
         const serialControl = serialReplies.length > 0 || serialUntil !== undefined;
         if (terminal) {
             ({result, serial} = await runFloppyTerminal(
-                board, initial, terminalBudget, restored?.consoleReplay, Boolean(saveCheckpoint)));
+                board, sendInput, initial, terminalBudget, restored?.consoleReplay, Boolean(saveCheckpoint)));
         } else if (!serialControl && progressPhases === undefined) result = board.runPhases(phaseBudget);
         else {
             const replies = serialReplies.map(({input, after}) => ({
@@ -453,7 +478,7 @@ async function runFloppyImage(netBackend, cpuPackage, path, {
                 }
                 if (result.phases >= endPhase || (result.cpu.status === 'halted' && !(result.cpu.eflags & 0x200))) break;
                 if (reply && markerSeen) {
-                    while (inputOffset < reply.input.length && board.serialIn(reply.input[inputOffset], {waitForRoom: true})) {
+                    while (inputOffset < reply.input.length && sendInput(reply.input[inputOffset])) {
                         inputOffset++;
                         serialInputBytes++;
                     }

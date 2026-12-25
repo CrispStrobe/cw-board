@@ -1692,8 +1692,11 @@ diskette. A checkpoint holds the disk.
 With a blank 2.7 MiB image, FreeDOS 1.4's `FDISK /AUTO`, `FORMAT` and `SYS` make a
 disk from which the board starts to `C:\>`. The installer of the same diskette
 partitions a blank 20 MiB disk, restarts the board, formats the disk and
-transfers the system. The installation then needs further diskettes, which this
-board cannot change while it runs.
+transfers the system. For its further diskettes, `--next-floppy=PATH` queues an
+image, once for each diskette. Byte 1Ch (Ctrl-\) in the console input puts the
+next one in the drive, and the one it replaces goes to the end of the queue. In
+a cooked terminal that key ends the process, so use `stty quit undef` first. All
+images need the size of the first. `--save-floppy` saves the one in the drive.
 
 Setup also uses indexed 16-bit displacements and absolute addresses
 that precede an immediate value. The adapter computes these addresses
