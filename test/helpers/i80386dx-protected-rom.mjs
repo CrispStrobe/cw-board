@@ -11,8 +11,9 @@ export const PROTECTED = Object.freeze({
  * A program for paged protected mode with a ring 3 task. The task touches an
  * absent page, writes to a port it may not use, makes system calls and waits
  * for three timer interrupts. Its segments are 16-bit, for the assembler.
+ * `timerWork` runs in the ring 0 timer handler, which keeps AX and DS for it.
  */
-export function createProtectedModeROM() {
+export function createProtectedModeROM({timerWork = ''} = {}) {
     const gates = {
         0x0d: ['general_protection', 0x8e00], 0x0e: ['page_fault', 0x8e00],
         0x20: ['timer', 0x8600], 0x30: ['system_call', 0xe600]
@@ -130,6 +131,7 @@ export function createProtectedModeROM() {
         inc word ptr [${PROTECTED.ticks}]
         mov al,20h
         out 20h,al
+        ${timerWork}
         pop ds
         pop ax
         iret

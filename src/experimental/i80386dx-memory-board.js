@@ -864,6 +864,8 @@ export function createI80386DXMemoryBoard({
     let toneOutput = 0, toneClock = 0, speakerLevel = 0, speakerEdges = 0;
     // Each pulse of counter 1 turns the flip-flop which port B shows as bit 4. A PC refreshes its memory with them.
     let refreshOutput = 0, refreshPulses = 0, refreshClock = 0, refreshInput = 0, refreshToggle = 0, refreshDeferred = false;
+    // Timer ticks of this batch which its counters have already had.
+    let countedTicks = 0;
     const capturePIT = (channel, level) => {
         if (channel === 0) pitOutput = level;
         else if (channel === 2) toneOutput = level;
@@ -2313,7 +2315,8 @@ export function createI80386DXMemoryBoard({
     // unwaited memory cycle a fixed result: four phases, one word, no device
     // access except those which move no interrupt or DMA request: COM1 line-status
     // polls and sent bytes, floppy command and result bytes, DMA channel setup,
-    // 387 transfers without an error and a lone EOI. An interrupt acknowledge is as regular. Batches carry out
+    // 387 transfers without an error, timer counts, disk status without an interrupt, and PIC masks
+    // and EOIs without a request. An interrupt acknowledge is as regular. Batches carry out
     // such cycles directly and publish the closing levels of the last one.
     // Authored wires may form those nets in any order, permute a memory chip's
     // address or data lines, or move a PIC request. Any other change keeps
@@ -2392,6 +2395,11 @@ export function createI80386DXMemoryBoard({
             // An instruction may start in the line before.
             stamps[stampOf(address - 8)] = stamp;
         };
+        // The counters with a wired clock.
+        const counterAt = index => !timer || index === 3 ? null :
+            index === 0 ? timer.counters[0] : index === 1 ? refresh : tone;
+        const interruptController = address => (address & ~1) === PIC_BASE ? controller :
+            (address & ~1) === SECONDARY_PIC_BASE ? secondary : null;
         const direct = {
             ramBytes: sramBytes,
             decoded: createDecodedInstructions(),
@@ -2527,7 +2535,8 @@ export function createI80386DXMemoryBoard({
                 return phase;
             },
             // Polling COM1's line status changes nothing without an overrun.
-            pollPort(address, width) {
+            // `ahead` counts the cycles of the instruction which `completed` leaves out.
+            pollPort(address, width, ahead = 0) {
                 if (this.memoryOnly) return -1;
                 if (isOpenPort(address)) return width === 2 ? 0xffff : 0xff;
                 if (npx && address === NPX_DATA_PORT) {
@@ -2547,10 +2556,20 @@ export function createI80386DXMemoryBoard({
                 if (diskette && (address & ~7) === FDC_PORT_BASE) {
                     return diskette.readsQuietly(address & 7) ? diskette.read(address & 7) : -1;
                 }
+                const counter = counterAt(address & 3);
+                if (counter && (address & ~3) === PIT_BASE) {
+                    this.followTimer(ahead);
+                    return counter.read();
+                }
+                const requests = interruptController(address);
+                if (requests) {
+                    // A poll word would acknowledge an interrupt.
+                    return picInitialized(requests) && !requests.pollPending ? requests.read(address & 1) : -1;
+                }
                 return address === COM1_BASE + 5 && uart && !uart.overrun ? uart.peek(5) : -1;
             },
             // Nor does a byte sent by COM1 raise an interrupt while that source is off.
-            sendPort(address, value, width) {
+            sendPort(address, value, width, ahead = 0) {
                 if (this.memoryOnly) return false;
                 if (npx && address >= NPX_OPCODE_PORT) {
                     if (!coprocessorQuiet() || !coprocessor.accepts(address, value)) return false;
@@ -2583,16 +2602,32 @@ export function createI80386DXMemoryBoard({
                     isaDMA.page.write(1, value);
                     return true;
                 }
-                if (controller && address === PIC_BASE) {
-                    // With no other request, an EOI leaves INT low.
-                    if (value !== 0x20 || controller.irr || !picInitialized(controller)) return false;
-                    controller.write(0, value);
+                if (address === PIT_BASE + 3) {
+                    // Latching a count moves no output, unlike every other command.
+                    const counter = value & 0x30 ? null : counterAt(value >> 6);
+                    if (!counter) return false;
+                    this.followTimer(ahead);
+                    counter.latchCount();
+                    return true;
+                }
+                const requests = interruptController(address);
+                if (requests) {
+                    if (!picInitialized(requests)) return false;
+                    // INT stays low without an unmasked request, before and after
+                    // a new mask. With no request at all, so it does after an EOI.
+                    if (address & 1 ? requests.irr & ~(requests.imr & value) : requests.irr ||
+                        (value !== 0x20 && (value & 0xf8) !== 0x60)) return false;
+                    requests.write(address & 1, value);
                     return true;
                 }
                 if (address !== COM1_BASE || !uart || (uart.lcr & 0x80) || (uart.mcr & 0x10) || (uart.ier & 2)) return false;
                 uart.write(0, value);
                 this.paused = this.pauseOnSend;
                 return true;
+            },
+            // Bring the counters to the phase which ends the next cycle. No output moves in a batch.
+            followTimer(ahead) {
+                countTimer(this.startedAt - phases + (this.completed + ahead + 1) * MEMORY_CYCLE_PHASES);
             },
             canWrite: address => {
                 const target = isGated(address) ? behindGate(address) : address;
@@ -2902,22 +2937,37 @@ export function createI80386DXMemoryBoard({
         return elapsed;
     }
 
+    /** Count the ticks up to this phase of a batch, except those which an access has already had counted. */
+    function countTimer(elapsed) {
+        const due = Math.floor((timerPhases + elapsed) / (2 * PIT_CLOCK_HALF_PERIOD)), ticks = due - countedTicks;
+        if (!ticks) return;
+        timer.counters[0].advance(ticks);
+        tone?.advance(ticks);
+        if (refresh) advanceRefresh(ticks);
+        countedTicks = due;
+    }
+
     function advanceTimer(elapsed) {
         if (!timer) return;
-        const total = timerPhases + elapsed, period = 2 * PIT_CLOCK_HALF_PERIOD;
-        const ticks = Math.floor(total / period);
-        if (ticks) {
-            timer.counters[0].advance(ticks);
-            tone?.advance(ticks);
-            if (refresh) advanceRefresh(ticks);
-        }
-        pitTicks += ticks;
-        timerPhases = total % period;
+        countTimer(elapsed);
+        pitTicks += countedTicks;
+        countedTicks = 0;
+        timerPhases = (timerPhases + elapsed) % (2 * PIT_CLOCK_HALF_PERIOD);
         pitClock = Number(timerPhases >= PIT_CLOCK_HALF_PERIOD);
         driveTimerClock(pitClock);
         drivenTimerClock = pitClock;
         if (speaker) toneClock = pitClock;
         if (refresh) refreshInput = pitClock;
+    }
+
+    /** The device which answered a batch at this port. */
+    function quietPortDevice(address) {
+        if (address === NPX_DATA_PORT) return 'npx';
+        if (ata && isATAPort(address)) return 'ide';
+        if ((address & ~7) === FDC_PORT_BASE) return 'fdc';
+        if ((address & ~3) === PIT_BASE) return 'pit';
+        if ((address & ~1) === PIC_BASE) return 'pic';
+        return (address & ~1) === SECONDARY_PIC_BASE ? 'pic_secondary' : 'com1';
     }
 
     function publishMemoryCycles(elapsed, last) {
@@ -2943,7 +2993,7 @@ export function createI80386DXMemoryBoard({
         releaseReady = true;
         settleMemory();
         if (last.kind === 'io-read') {
-            const id = last.address === NPX_DATA_PORT ? 'npx' : ata && isATAPort(last.address) ? 'ide' : (last.address & ~7) === FDC_PORT_BASE ? 'fdc' : 'com1';
+            const id = quietPortDevice(last.address);
             if (!isOpenPort(last.address)) driveDeviceWord(id, (last.value * 256 ** (last.address & 3)) >>> 0);
             circuit.settle();
         }

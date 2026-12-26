@@ -521,6 +521,8 @@ export class I80386DXGeneralPath {
                     this.#writeCount = 0;
                     while (completed + entry.length + FLAT_CYCLES <= limit) {
                         this.#cycles = 0;
+                        // A port access needs its place in the batch.
+                        store.completed = completed + entry.length;
                         if (!runFlat(entry.plan, cpu, this)) break;
                         ran = true;
                         cpu.cycles++;
@@ -541,8 +543,8 @@ export class I80386DXGeneralPath {
                             entry.firstStamp !== stamps[stampOf(at)] ||
                             entry.lastStamp !== stamps[stampOf(at + entry.length - 1)]) break;
                     }
+                    store.completed = completed;
                     if (ran) {
-                        store.completed = completed;
                         blocked = false;
                         retired = true;
                         continue;
@@ -653,14 +655,14 @@ export class I80386DXGeneralPath {
 
     /** A port which the store answers in one cycle, or -1. */
     readPort(port, bytes) {
-        const value = bytes === 1 || port === this.wordPort ? this.#store.pollPort(port, bytes) : -1;
+        const value = bytes === 1 || port === this.wordPort ? this.#store.pollPort(port, bytes, this.#cycles) : -1;
         if (value >= 0) this.#notePort('io-read', port, bytes, value);
         return value;
     }
 
     /** Whether the store has taken a value for this port in one cycle. */
     writePort(port, bytes, value) {
-        if ((bytes !== 1 && port !== this.wordPort) || !this.#store.sendPort(port, value, bytes)) return false;
+        if ((bytes !== 1 && port !== this.wordPort) || !this.#store.sendPort(port, value, bytes, this.#cycles)) return false;
         this.#notePort('io-write', port, bytes, value);
         return true;
     }
