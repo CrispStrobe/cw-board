@@ -24,6 +24,8 @@ export class Wired386DXCGA {
     #card = new CGACard(RTC_PHASES_PER_SECOND);
     #bytes = new Uint8Array(CGA_MEMORY_BYTES);
     #settings = null;
+    #cursor = null;
+    #text = null;
     #picture = null;
 
     reset(phases) {
@@ -54,23 +56,30 @@ export class Wired386DXCGA {
     render(byteAt, phases) {
         const video = this.#card.getVideoState(), frame = Math.floor(phases / PHASES_PER_FRAME);
         const {mode, color, startAddr, cursorAddr, cursorStart, cursorEnd, crtc} = video;
-        const settings = [mode, color, startAddr, cursorAddr, cursorStart, cursorEnd, ...crtc,
-            mode & GRAPHICS ? 0 : Math.floor(frame / CURSOR_FRAMES) & 3].join();
-        let changed = settings !== this.#settings;
-        for (let address = 0; address < CGA_MEMORY_BYTES; address++) {
-            const byte = byteAt(address);
+        const graphics = (mode & GRAPHICS) !== 0;
+        // A text only shows a part of the memory, and most texts have nothing which blinks.
+        const start = graphics ? 0 : startAddr * 2;
+        const length = graphics ? CGA_MEMORY_BYTES : Math.min(CGA_MEMORY_BYTES, (mode & WIDE_TEXT ? 160 : 80) * rowsOf(crtc));
+        let changed = false, blinks = false;
+        for (let index = 0; index < length; index++) {
+            const address = (start + index) & (CGA_MEMORY_BYTES - 1), byte = byteAt(address);
+            if ((address & 1) !== 0 && byte > 0x7f) blinks = true;
             if (byte === this.#bytes[address]) continue;
             this.#bytes[address] = byte;
             changed = true;
         }
-        if (changed) {
-            this.#settings = settings;
-            this.#picture = this.#draw(video, frame);
-        }
+        const settings = [mode, color, startAddr, ...crtc.slice(0, 10),
+            !graphics && blinks && (mode & BLINKING) !== 0 && Math.floor(frame / BLINK_FRAMES) & 1].join();
+        const cursor = graphics ? '' : [cursorAddr, cursorStart, cursorEnd, crtc[10], Math.floor(frame / CURSOR_FRAMES) & 1].join();
+        if (changed || settings !== this.#settings) this.#text = this.#draw(video, frame);
+        else if (cursor === this.#cursor) return this.#picture;
+        this.#settings = settings;
+        this.#cursor = cursor;
+        this.#picture = graphics ? this.#text : this.#withCursor(video, frame);
         return this.#picture;
     }
 
-    #draw({mode, color, startAddr, cursorAddr, cursorStart, cursorEnd, crtc}, frame) {
+    #draw({mode, color, startAddr, crtc}, frame) {
         const cellAt = address => this.#bytes[address];
         const start = startAddr * 2;
         const wide = (mode & WIDE_TEXT) !== 0;
@@ -84,7 +93,7 @@ export class Wired386DXCGA {
             });
             return {mode: number, ...hide(picture, mode)};
         }
-        const rows = (crtc[6] & 0x7f) || 25, charH = (crtc[9] & 31) + 1, cursorHidden = (crtc[10] & 0x60) === 0x20;
+        const rows = rowsOf(crtc), charH = (crtc[9] & 31) + 1;
         const read = address => cellAt((address + start) & (CGA_MEMORY_BYTES - 1));
         const shown = address => {
             const byte = read(address);
@@ -93,9 +102,16 @@ export class Wired386DXCGA {
         const picture = renderMode(wide ? 3 : 1, shown, {
             base: 0, rows, cellW: CELL_WIDTH, cellH: charH, blink: (mode & BLINKING) !== 0, blinkOn: !(Math.floor(frame / BLINK_FRAMES) & 1)
         });
-        const columns = wide ? 80 : 40, cell = cursorAddr - startAddr;
-        if (!cursorHidden && cell >= 0 && cell < columns * rows && !(Math.floor(frame / CURSOR_FRAMES) & 1)) {
-            const color = (read(cell * 2 + 1) & 15) * 3;
+        return {mode: wide ? 3 : 1, ...hide(picture, mode)};
+    }
+
+    /** A copy of the text with the cursor, as a caller may keep the picture before. */
+    #withCursor({mode, startAddr, cursorAddr, cursorStart, cursorEnd, crtc}, frame) {
+        const picture = {...this.#text, rgba: this.#text.rgba.slice()};
+        const charH = (crtc[9] & 31) + 1, cursorHidden = (crtc[10] & 0x60) === 0x20;
+        const columns = mode & WIDE_TEXT ? 80 : 40, cell = cursorAddr - startAddr;
+        if (mode & VIDEO_ON && !cursorHidden && cell >= 0 && cell < columns * rowsOf(crtc) && !(Math.floor(frame / CURSOR_FRAMES) & 1)) {
+            const color = (this.#bytes[(cursorAddr * 2 + 1) & (CGA_MEMORY_BYTES - 1)] & 15) * 3;
             const left = (cell % columns) * CELL_WIDTH, top = Math.floor(cell / columns) * charH;
             for (let line = cursorStart; line <= Math.min(cursorEnd, charH - 1); line++) {
                 for (let x = left; x < left + CELL_WIDTH; x++) {
@@ -107,7 +123,7 @@ export class Wired386DXCGA {
                 }
             }
         }
-        return {mode: wide ? 3 : 1, ...hide(picture, mode)};
+        return picture;
     }
 
     getState() { return this.#card.getState(); }
@@ -115,6 +131,8 @@ export class Wired386DXCGA {
 }
 
 const registerOf = register => register < OTHER_REGISTERS ? CRTC_INDEX | (register & 1) : register;
+
+const rowsOf = crtc => (crtc[6] & 0x7f) || 25;
 
 /** A card with its video signal off shows black. */
 function hide(picture, mode) {
