@@ -1621,7 +1621,9 @@ With `systemServices`, INT 19h and a jump to the reset address also restart
 a running system, as `FDAPM WARMBOOT` does. The ROM resets the floppy
 controller and takes drive A back to track 0 before the usual bootstrap,
 which on its own expects a machine that has just been powered on. FreeDOS
-restarts to its prompt this way. INT 17h reports a time-out, an
+restarts to its prompt this way. A PC with every option has a longer bootstrap
+than fits below the keyboard service, so the ROM then holds it at F000:3A00
+instead of F000:0800. INT 17h reports a time-out, an
 I/O error and no paper, because there is no printer. DOS then shows its usual error for `PRN`.
 
 `resetPort` adds the part of an AT keyboard controller which programs use to

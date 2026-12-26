@@ -75,6 +75,7 @@ const SRAM_BANK_BYTES = 0x20000;
 export const I80386DX_SRAM_BYTES = Object.freeze([0x10000, 0x20000, 0x40000, 0xa0000]);
 const WIRED_MEMORY_SIZE_ENTRY = 0x220;
 const WIRED_EQUIPMENT_ENTRY = 0x230;
+const WIRED_LONG_BOOTSTRAP = 0x3a00;
 const BIOS_EQUIPMENT_WORD = 0x410;
 const BIOS_CONVENTIONAL_MEMORY_KIB = 0x413;
 const COM1_BASE = 0x3f8;
@@ -318,13 +319,8 @@ export function createI80386DXFloppyBootROM({cascade = true, int13 = false, flop
     const keyboardVector = systemServices ? WIRED_SYSTEM_KEYBOARD_ENTRY : WIRED_KEYBOARD_ENTRY;
     const clockVector = systemServices ? WIRED_SYSTEM_CLOCK_ENTRY : clockEntry;
     const systemVector = extendedMemory ? WIRED_EXTENDED_ENTRY : WIRED_SYSTEM_ENTRY;
-    const bootstrap = int13 || serialTeletype ? 0x800 : 0x100;
     const startHardDisk = [0xea, WIRED_DISK_BOOT_ENTRY & 0xff, WIRED_DISK_BOOT_ENTRY >>> 8, 0x00, 0xf0];
-    if (bootstrap !== 0x100) {
-        const displacement = (systemServices ? WIRED_RESTART_ENTRY : bootstrap) - 0x103;
-        rom.set([0xe9, displacement & 0xff, displacement >>> 8], 0x100);
-    }
-    rom.set([
+    const program = [
         ...(extendedMemory ? [0xb0, 0x00, 0xe6, 0x92] : []), // Close the A20 gate, as real-mode programs expect
         ...(extendedMemory && resetPort ? [0xb0, 0xd1, 0xe6, 0x64, 0xb0, 0xdd, 0xe6, 0x60] : []), // The keyboard controller's line too
         ...(npx ? [0xdb, 0xe3] : []), // FNINIT ends the error which an 80387 shows after RESET
@@ -402,7 +398,14 @@ export function createI80386DXFloppyBootROM({cascade = true, int13 = false, flop
             0x9a, WIRED_DISK_SETUP_ENTRY & 0xff, WIRED_DISK_SETUP_ENTRY >>> 8, 0x00, 0xf0,
             ...(hardDisk.boot ? startHardDisk : floppyBootHandoff(0x7c00, startHardDisk))
         ] : floppyBootHandoff(0x7c00))
-    ], bootstrap);
+    ];
+    // A PC with every option needs more than the room below the keyboard service.
+    const bootstrap = !int13 && !serialTeletype ? 0x100 : 0x800 + program.length <= WIRED_KEYBOARD_ENTRY ? 0x800 : WIRED_LONG_BOOTSTRAP;
+    if (bootstrap !== 0x100) {
+        const displacement = (systemServices ? WIRED_RESTART_ENTRY : bootstrap) - 0x103;
+        rom.set([0xe9, displacement & 0xff, displacement >>> 8], 0x100);
+    }
+    rom.set(program, bootstrap);
     if (int13) {
         rom.set(assembleWiredFloppyIRQ(0x200), 0x200);
         rom.set(biosDataWordInterrupt(BIOS_CONVENTIONAL_MEMORY_KIB), WIRED_MEMORY_SIZE_ENTRY);
@@ -411,7 +414,7 @@ export function createI80386DXFloppyBootROM({cascade = true, int13 = false, flop
         rom[WIRED_TIMER_HOOK_ENTRY] = 0xcf; // Default INT 1Ch handler returns immediately.
         if (pit) rom.set(assembleWiredTimerIRQ(), WIRED_TIMER_IRQ_ENTRY);
         const diskBIOS = assembleWiredInt13(diskette, sramBytes);
-        if (WIRED_INT13_ENTRY + diskBIOS.length > bootstrap) {
+        if (WIRED_INT13_ENTRY + diskBIOS.length > 0x800) {
             throw new RangeError('disk BIOS overlaps the floppy bootstrap');
         }
         rom.set(diskBIOS, WIRED_INT13_ENTRY);

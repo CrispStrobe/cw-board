@@ -520,3 +520,28 @@ test('the card is an option which asks for the BIOS parts it needs', () => {
     assert.throws(() => board('hlt', {com1: false}), RangeError);
     assert.equal(board('hlt', {cga: false}).renderDisplay(), null);
 });
+
+test('a PC with every option starts, restarts and keeps the vectors its bootstrap sets last', () => {
+    const everything = {...FULL, sramBytes: 0xa0000, extendedMemory: true, openBus: true,
+        hardDisk: {image: new Uint8Array(512), cylinders: 1, heads: 1, sectors: 1}};
+    const wired = run(`
+        mov si,5000h
+        inc word ptr [si]
+        cmp word ptr [si],2
+        jae again
+        int 19h
+    again:
+        mov ax,[si]
+        stosw
+        mov ax,[104h]
+        stosw
+        mov ax,[4ch]
+        stosw
+        mov ah,88h
+        int 15h
+        stosw`, everything);
+    const [starts, disk, diskette, extended] = words(wired, 4);
+    // INT 41h's table lies in the hard-disk BIOS, which has taken INT 13h over.
+    assert.deepEqual([starts, extended], [2, 2048]);
+    assert.ok(disk >= 0x2300 && disk < 0x2a00 && diskette >= 0x2300 && diskette < 0x2a00, `${disk} ${diskette}`);
+});
