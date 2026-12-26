@@ -3,11 +3,15 @@ import {Wired386DXMouse} from './i80386dx-mouse.js';
 import {Wired386DXResetPort} from './i80386dx-reset-port.js';
 
 const DATA_REGISTER = 0, COMMAND_REGISTER = 4;
-const READ_COMMAND_BYTE = 0x20, WRITE_COMMAND_BYTE = 0x60, SELF_TEST = 0xaa, INTERFACE_TEST = 0xab,
-    DISABLE = 0xad, ENABLE = 0xae, READ_OUTPUTS = 0xd0;
-const DISABLE_MOUSE = 0xa7, ENABLE_MOUSE = 0xa8, MOUSE_TEST = 0xa9, WRITE_MOUSE = 0xd4;
-const COMMANDS = new Set([READ_COMMAND_BYTE, WRITE_COMMAND_BYTE, SELF_TEST, INTERFACE_TEST, DISABLE, ENABLE]);
-const MOUSE_COMMANDS = new Set([DISABLE_MOUSE, ENABLE_MOUSE, MOUSE_TEST, WRITE_MOUSE]);
+// The first of 32 commands each, for the controller's RAM. Its byte 0 is the command byte.
+const READ_RAM = 0x20, WRITE_RAM = 0x60;
+const SELF_TEST = 0xaa, INTERFACE_TEST = 0xab, DISABLE = 0xad, ENABLE = 0xae, READ_INPUTS = 0xc0, READ_OUTPUTS = 0xd0,
+    SEND_AS_KEYBOARD = 0xd2, READ_TEST_INPUTS = 0xe0, PULSE = 0xf0, PULSE_RESET = 0xfe, PULSE_NOTHING = 0xff;
+const DISABLE_MOUSE = 0xa7, ENABLE_MOUSE = 0xa8, MOUSE_TEST = 0xa9, SEND_AS_MOUSE = 0xd3, WRITE_MOUSE = 0xd4;
+// Not locked, no manufacturing jumper and a color display.
+const INPUTS = 0xb0;
+// The clock and data lines of a keyboard which is not sending.
+const TEST_INPUTS = 0x03;
 // Bits of the command byte.
 const INTERRUPT = 0x01, MOUSE_INTERRUPT = 0x02, SYSTEM = 0x04, DISABLED = 0x10, MOUSE_DISABLED = 0x20, TRANSLATE = 0x40;
 const STATUS_FULL = 0x01, STATUS_COMMAND = 0x08, STATUS_UNLOCKED = 0x10, STATUS_MOUSE = 0x20;
@@ -23,7 +27,7 @@ export const KEYBOARD_QUEUE_BYTES = 16;
  * into the output buffer, which raises IRQ1 until port 60h is read. The controller's translation
  * is always on, so programs see scan codes of set 1, and `type` takes them. The buffer keeps its
  * byte until it is read, and the next one arrives a cable time later. With `mouse`, a PS/2 mouse
- * shares the buffer and has IRQ12.
+ * shares the buffer and has IRQ12. A command which this controller does not have does nothing.
  */
 export class Wired386DXKeyboardPort extends Wired386DXResetPort {
     #mouse;
@@ -32,6 +36,11 @@ export class Wired386DXKeyboardPort extends Wired386DXResetPort {
     #readyAt = Infinity;
     #commandByte = TRANSLATE;
     #expectsCommandByte = false;
+    // Another byte of the controller's RAM which port 60h writes next, or 0.
+    #expectsRAM = 0;
+    #ram = new Uint8Array(0x20);
+    // The source which the next byte at port 60h pretends to have, or 0.
+    #expectsEcho = 0;
     #lastWasCommand = false;
     #output = 0;
     #full = false;
@@ -56,7 +65,8 @@ export class Wired386DXKeyboardPort extends Wired386DXResetPort {
         this.#readyAt = Infinity;
         this.#commandByte = TRANSLATE;
         this.#expectsCommandByte = this.#expectsMouseByte = this.#lastWasCommand = this.#full = false;
-        this.#output = this.#parameterOf = this.#lastSent = 0;
+        this.#output = this.#parameterOf = this.#lastSent = this.#expectsRAM = this.#expectsEcho = 0;
+        this.#ram.fill(0);
         this.#answers = [];
         this.#replies = [];
         this.#keys = [];
@@ -66,12 +76,8 @@ export class Wired386DXKeyboardPort extends Wired386DXResetPort {
     matches(register) { return register === DATA_REGISTER || register === COMMAND_REGISTER; }
 
     validate(register, write, value) {
-        if (!write) return;
-        if (register === COMMAND_REGISTER) {
-            if (this.#mouse && MOUSE_COMMANDS.has(value)) return;
-            if (!COMMANDS.has(value) && value !== READ_OUTPUTS) super.validate(register, write, value);
-        } else if (this.#expectsMouseByte) return;
-        else if (this.expectsOutputs) super.validate(register, write, value);
+        if (!write || register === COMMAND_REGISTER || this.#expectsMouseByte) return;
+        if (this.expectsOutputs) super.validate(register, write, value);
         else if (this.#expectsCommandByte && !(value & TRANSLATE)) {
             throw new CircuitFault('UNSUPPORTED_KEYBOARD_COMMAND_BYTE', 'the keyboard controller always translates scan codes');
         }
@@ -102,6 +108,14 @@ export class Wired386DXKeyboardPort extends Wired386DXResetPort {
         else if (this.#expectsCommandByte) {
             this.#expectsCommandByte = false;
             this.#commandByte = value;
+        } else if (this.#expectsRAM) {
+            this.#ram[this.#expectsRAM] = value;
+            this.#expectsRAM = 0;
+        } else if (this.#expectsEcho) {
+            this.#output = value;
+            this.#full = true;
+            this.#source = this.#expectsEcho;
+            this.#expectsEcho = 0;
         } else {
             this.#commandByte &= ~DISABLED;
             this.#instruct(value);
@@ -110,15 +124,21 @@ export class Wired386DXKeyboardPort extends Wired386DXResetPort {
     }
 
     #command(value) {
-        if (!MOUSE_COMMANDS.has(value)) super.write(COMMAND_REGISTER, value);
-        this.#expectsMouseByte = value === WRITE_MOUSE;
-        this.#expectsCommandByte = value === WRITE_COMMAND_BYTE;
-        if (value === READ_COMMAND_BYTE) this.#answers.push(this.#commandByte);
+        // A low bit pulses its line, and of these lines only RESET notices.
+        super.write(COMMAND_REGISTER, value < PULSE ? value : value & 1 ? PULSE_NOTHING : PULSE_RESET);
+        const ram = value & 0x1f, mouse = this.#mouse !== null;
+        this.#expectsMouseByte = mouse && value === WRITE_MOUSE;
+        this.#expectsCommandByte = value === WRITE_RAM;
+        this.#expectsRAM = value - ram === WRITE_RAM ? ram : 0;
+        this.#expectsEcho = value === SEND_AS_KEYBOARD ? KEYBOARD : mouse && value === SEND_AS_MOUSE ? MOUSE : 0;
+        if (value - ram === READ_RAM) this.#answers.push(ram ? this.#ram[ram] : this.#commandByte);
+        else if (value === READ_INPUTS) this.#answers.push(INPUTS);
+        else if (value === READ_TEST_INPUTS) this.#answers.push(TEST_INPUTS);
         else if (value === READ_OUTPUTS) this.#answers.push(this.outputs);
         else if (value === SELF_TEST) this.#answers.push(0x55);
-        else if (value === INTERFACE_TEST || value === MOUSE_TEST) this.#answers.push(0);
-        else if (value === DISABLE_MOUSE) this.#commandByte |= MOUSE_DISABLED;
-        else if (value === ENABLE_MOUSE) this.#commandByte &= ~MOUSE_DISABLED;
+        else if (value === INTERFACE_TEST || (mouse && value === MOUSE_TEST)) this.#answers.push(0);
+        else if (mouse && value === DISABLE_MOUSE) this.#commandByte |= MOUSE_DISABLED;
+        else if (mouse && value === ENABLE_MOUSE) this.#commandByte &= ~MOUSE_DISABLED;
         else if (value === DISABLE) this.#commandByte |= DISABLED;
         else if (value === ENABLE) this.#commandByte &= ~DISABLED;
     }
@@ -214,6 +234,7 @@ export class Wired386DXKeyboardPort extends Wired386DXResetPort {
             lastWasCommand: this.#lastWasCommand, output: this.#output, full: this.#full, source: this.#source,
             answers: [...this.#answers], replies: [...this.#replies], keys: [...this.#keys], scanning: this.#scanning,
             parameterOf: this.#parameterOf, lastSent: this.#lastSent,
+            expectsRAM: this.#expectsRAM, ram: [...this.#ram], expectsEcho: this.#expectsEcho,
             expectsMouseByte: this.#expectsMouseByte, mouse: this.#mouse?.getState() ?? null
         }};
     }
@@ -236,5 +257,8 @@ export class Wired386DXKeyboardPort extends Wired386DXResetPort {
         this.#scanning = keyboard.scanning;
         this.#parameterOf = keyboard.parameterOf;
         this.#lastSent = keyboard.lastSent;
+        this.#expectsRAM = keyboard.expectsRAM ?? 0;
+        this.#ram.set(keyboard.ram ?? new Uint8Array(0x20));
+        this.#expectsEcho = keyboard.expectsEcho ?? 0;
     }
 }
