@@ -28,9 +28,33 @@ export function fixtureAssets () {
   ];
 }
 
+/** The same commit and path on jsDelivr, for a raw.githubusercontent.com URL at a full sha. */
+export function mirrorUrl (url) {
+  const [, repository, commit, path] =
+    /^https:\/\/raw\.githubusercontent\.com\/([^/]+\/[^/]+)\/([0-9a-f]{40})\/(.+)$/.exec(url) || [];
+  return path ? `https://cdn.jsdelivr.net/gh/${repository}@${commit}/${path}` : null;
+}
+
+// GitHub's raw host can refuse CI runners with 429 or 5xx for minutes. A raw file is then
+// asked of jsDelivr at the same commit; the size and SHA-256 checks below apply either way.
+async function respond (asset, fetchImpl) {
+  const options = () => ({ signal: AbortSignal.timeout(45_000) });
+  const mirror = mirrorUrl(asset.url);
+  let response;
+  try {
+    response = await fetchImpl(asset.url, options());
+  } catch (error) {
+    if (!mirror) throw error;
+  }
+  if (mirror && (!response || response.status === 408 || response.status === 429 || response.status >= 500)) {
+    response = await fetchImpl(mirror, options());
+  }
+  return response;
+}
+
 /** Size bounds apply while streaming, before allocating a complete response. */
 export async function fetchPinned (asset, fetchImpl = fetch) {
-  const response = await fetchImpl(asset.url, { signal: AbortSignal.timeout(45_000) });
+  const response = await respond(asset, fetchImpl);
   if (!response.ok) throw new Error(`${asset.file}: HTTP ${response.status}`);
   if (!response.body) throw new Error(`${asset.file}: response has no body`);
   const chunks = [];

@@ -11,7 +11,7 @@ import {
   ESP32S3_FLASH_BOOT_KIND, ESP32S3_FLASH_BOOT_ROM_SOURCE, ESP32S3_FLASH_BOOT_ROMS,
   ESP32S3_FLASH_CAPACITY, validateEsp32S3MergedFlash,
 } from '../src/labwired-firmware-boot.js';
-import { fixtureAssets, fixtureManifest, fetchPinned } from '../scripts/fetch-esp32s3-firmware-fixtures.mjs';
+import { fixtureAssets, fixtureManifest, fetchPinned, mirrorUrl } from '../scripts/fetch-esp32s3-firmware-fixtures.mjs';
 
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 const ELF = Uint8Array.from([0x7f, 0x45, 0x4c, 0x46, 1, 1, 1, 0, ...new Array(44).fill(0)]);
@@ -174,6 +174,20 @@ describe('ESP32-S3 fixture and ROM admission', () => {
     await assert.rejects(fetchPinned(asset, async () => new Response(Uint8Array.of(1, 2, 3, 5))), /SHA-256/);
     await assert.rejects(fetchPinned(asset, async () => new Response(new Uint8Array(5))), /exceeds pinned/);
     await assert.rejects(fetchPinned(asset, async () => new Response('', { status: 404 })), /HTTP 404/);
+    // A refusing raw host falls back to jsDelivr at the same commit; a missing file does not.
+    const raw = { ...asset, url: `https://raw.githubusercontent.com/o/r/${'a'.repeat(40)}/roms/x.bin` };
+    const asked = [];
+    const busy = async url => { asked.push(url); return url.includes('jsdelivr') ? new Response(bytes) : new Response('', { status: 503 }); };
+    assert.deepEqual(await fetchPinned(raw, busy), Buffer.from(bytes));
+    assert.deepEqual(asked, [raw.url, `https://cdn.jsdelivr.net/gh/o/r@${'a'.repeat(40)}/roms/x.bin`]);
+    asked.length = 0;
+    await assert.rejects(fetchPinned(raw, async url => { asked.push(url); return new Response('', { status: 404 }); }), /HTTP 404/);
+    assert.equal(asked.length, 1);
+    await assert.rejects(fetchPinned(raw, async url => {
+      if (!url.includes('jsdelivr')) throw new TypeError('network');
+      return new Response(Uint8Array.of(1, 2, 3, 5));
+    }), /SHA-256/);
+    assert.equal(mirrorUrl('https://raw.githubusercontent.com/o/r/main/x.bin'), null, 'a branch is never mirrored');
   });
 });
 
