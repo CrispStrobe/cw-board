@@ -1209,6 +1209,10 @@ export function createI80386DXMemoryBoard({
             }
         }
     }
+    // With the standard wiring the pull-ups answer every other port below 64 KiB.
+    const claimedPorts = new Set(byteDevices.flatMap(({base, size, matches}) =>
+        Array.from({length: size}, (_, register) => register).filter(register => !matches || matches(register)).map(register => base + register)));
+    const isOpenPort = address => openBus && address < 0x10000 && !claimedPorts.has(address);
     for (const stream of streams.values()) {
         const {controller: id, part, ack, tc, request} = stream;
         stream.readRequest = bindInput(id, request);
@@ -2387,6 +2391,7 @@ export function createI80386DXMemoryBoard({
             // Polling COM1's line status changes nothing without an overrun.
             pollPort(address, width) {
                 if (this.memoryOnly) return -1;
+                if (isOpenPort(address)) return width === 2 ? 0xffff : 0xff;
                 if (npx && address === NPX_DATA_PORT) {
                     if (!coprocessorQuiet() || !coprocessor.offers(address)) return -1;
                     this.startNumericAccess();
@@ -2797,7 +2802,7 @@ export function createI80386DXMemoryBoard({
         settleMemory();
         if (last.kind === 'io-read') {
             const id = last.address === NPX_DATA_PORT ? 'npx' : ata && isATAPort(last.address) ? 'ide' : (last.address & ~7) === FDC_PORT_BASE ? 'fdc' : 'com1';
-            driveDeviceWord(id, (last.value * 256 ** (last.address & 3)) >>> 0);
+            if (!isOpenPort(last.address)) driveDeviceWord(id, (last.value * 256 ** (last.address & 3)) >>> 0);
             circuit.settle();
         }
         if (npx) closeCoprocessorAccess(elapsed);

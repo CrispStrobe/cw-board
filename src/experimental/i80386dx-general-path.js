@@ -28,7 +28,7 @@ const PAGE_PRESENT = 1, PAGE_WRITABLE = 2, PAGE_USER = 4, PAGE_ACCESSED = 0x20, 
 const BLOCKED = Object.freeze({name: 'blocked'});
 
 const BREAKPOINT_ENABLES = 0xff;
-const TRACE_FLAG = 0x100, INTERRUPT_FLAG = 0x200, RESUME_OR_VIRTUAL = 0x30000;
+const TRACE_FLAG = 0x100, INTERRUPT_FLAG = 0x200, RESUME_FLAG = 0x10000;
 const WHOLE_STEP = Object.freeze({type: 'step'});
 
 const OPERAND_SIZE = 0x66, ADDRESS_SIZE = 0x67, LOCK = 0xf0;
@@ -103,7 +103,7 @@ function locksBus(bytes, count) {
     return index + 1 < count && (bytes[index] & 0xfe) === 0x86 && bytes[index + 1] < 0xc0;
 }
 
-/** Whether the instruction accesses a port, which can have an effect, or is the debug trap F1. */
+/** Whether the core cannot repeat the instruction: it accesses a port, which can have an effect, or is the debug trap F1. */
 function needsPath(bytes, count) {
     let index = 0;
     while (index < count && PREFIXES.has(bytes[index])) index++;
@@ -121,23 +121,28 @@ export const createFetchedInstructions = () => new Array(FETCHED_ENTRIES).fill(n
 
 /** Fetch the instruction at `address` from the store; false if it does not end within `available` bytes. */
 function fetchWhole(entry, store, address, available, default32) {
-    const {bytes} = entry;
+    const {bytes} = entry, known = entry.default32 === default32 ? entry.length : 0;
     entry.address = -1;
-    let count = 0, length = 1;
+    entry.length = 0;
+    // A write next to the instruction leaves its bytes and what follows from them.
+    let count = 0, length = 1, same = true;
     while (count < length) {
         if (length > available) return false;
         while (count < length) {
             const byte = store.read(address + count, 1);
             if (byte < 0) return false;
+            if (bytes[count] !== byte) same = false;
             bytes[count++] = byte;
         }
-        length = i80386InstructionLength(bytes, count, default32);
+        length = same && known ? known : i80386InstructionLength(bytes, count, default32);
     }
     entry.default32 = default32;
     entry.length = length;
-    entry.locks = locksBus(bytes, length);
-    entry.whole = !needsPath(bytes, length);
-    entry.plan = default32 && entry.whole ? planFlat(bytes, length) : null;
+    if (!same || !known) {
+        entry.locks = locksBus(bytes, length);
+        entry.whole = !needsPath(bytes, length);
+        entry.plan = planFlat(bytes, length, default32);
+    }
     entry.firstStamp = store.stamps[stampOf(address)];
     entry.lastStamp = store.stamps[stampOf(address + length - 1)];
     entry.address = address;
@@ -173,7 +178,8 @@ export class I80386DXGeneralPath {
     #writes = createWrites();
     #writeCount = 0;
     #cycles = 0;
-    #lastWritten = false;
+    #lastKind = '';
+    #portValue = 0;
     #lastAddress = 0;
     #lastWidth = 0;
     // Where `writeFlat` puts its value.
@@ -466,7 +472,7 @@ export class I80386DXGeneralPath {
     /**
      * Execute protected-mode instructions which the store answers completely
      * within `limit` cycles. True means that the next one needs the ordinary
-     * path. A TLB miss, a fault, a task switch and a port access do.
+     * path. A TLB miss, a fault, a task switch and a port which the store refuses do.
      */
     runWhole(store, limit, interruptPending) {
         const cpu = this.#cpu, staged = this.#staged, {bytes} = staged;
@@ -476,12 +482,14 @@ export class I80386DXGeneralPath {
         this.#store = store;
         this.active = this.#whole = true;
         let retired = false, blocked = false, length = 0, codeAddress = 0;
+        // The last cycle of a retired instruction. One which is taken back leaves others behind.
+        let operandKind = '', operandAddress = 0, operandWidth = 0;
         // The page of the last fetch, which stays while decoded instructions run.
         let codePage = -1, codeBase = 0;
         // What the core's own record of an instruction leaves out.
         let {cr0, cr3, gdtr, idtr, cycles} = cpu;
         try {
-            while ((cpu.cr0 & 1) && !cpu.halted && store.completed < limit &&
+            while ((cpu.cr0 & 1) && !cpu.halted && store.completed < limit && !store.paused &&
                 !(interruptPending && (cpu.eflags & INTERRUPT_FLAG) && !cpu._interruptShadow)) {
                 blocked = true;
                 if (cpu.eflags & TRACE_FLAG || cpu._debugRegisters[7] & BREAKPOINT_ENABLES) break;
@@ -501,14 +509,15 @@ export class I80386DXGeneralPath {
                     if (!fetchWhole(entry, store, address, Math.min(MAX_INSTRUCTION_BYTES, 0x1000 - (address & 0xfff)),
                         code.default32)) break;
                 }
-                if (!entry.whole || entry.length - 1 > code.limit - eip ||
+                if ((!entry.whole && entry.plan === null) || entry.length - 1 > code.limit - eip ||
                     entry.length > 0x1000 - (address & 0xfff)) break;
                 // No decoded instruction changes the state tested so far, so the next
                 // one only needs its bytes and its room.
-                if (entry.plan !== null && !(cpu.eflags & RESUME_OR_VIRTUAL) && !cpu._interruptShadow &&
+                if (entry.plan !== null && !(cpu.eflags & RESUME_FLAG) && !cpu._interruptShadow &&
                     !cpu._nmiShadow && !cpu._debugShadow && !cpu._debugArmed && !cpu._debugEvents) {
                     const {base, limit: codeLimit, default32} = code;
                     let {completed} = store, at = address, ran = false;
+                    this.#writeCount = 0;
                     while (completed + entry.length + FLAT_CYCLES <= limit) {
                         this.#cycles = 0;
                         if (!runFlat(entry.plan, cpu, this)) break;
@@ -516,13 +525,16 @@ export class I80386DXGeneralPath {
                         cpu.cycles++;
                         cpu._instructionBytes = entry.length;
                         length = this.#cycles ? 0 : entry.length;
+                        operandKind = this.#lastKind;
+                        operandAddress = this.#lastAddress;
+                        operandWidth = this.#lastWidth;
                         codeAddress = at;
                         completed += entry.length + this.#cycles;
                         const next = cpu.eip, nextLinear = (base + next) >>> 0;
-                        if (nextLinear >>> 12 !== codePage) break;
+                        if (nextLinear >>> 12 !== codePage || store.paused) break;
                         at = codeBase + (nextLinear & 0xfff);
                         entry = fetched[at & (FETCHED_ENTRIES - 1)];
-                        // `whole` holds for every plan, whose bytes also lie in one page.
+                        // The bytes of every plan lie in one page.
                         if (entry === null || entry.plan === null || entry.address !== at ||
                             entry.default32 !== default32 || next + entry.length - 1 > codeLimit ||
                             entry.firstStamp !== stamps[stampOf(at)] ||
@@ -535,6 +547,7 @@ export class I80386DXGeneralPath {
                         continue;
                     }
                 }
+                if (!entry.whole) break;
                 codePage = -1;
                 staged.bytes = entry.bytes;
                 staged.count = entry.length;
@@ -564,6 +577,9 @@ export class I80386DXGeneralPath {
                 blocked = false;
                 retired = true;
                 length = this.#cycles ? 0 : entry.length;
+                operandKind = this.#lastKind;
+                operandAddress = this.#lastAddress;
+                operandWidth = this.#lastWidth;
                 codeAddress = address;
                 store.completed += entry.length + this.#cycles;
                 if (this.#cycles && this.#locking) store.lockedAt = store.completed;
@@ -575,11 +591,11 @@ export class I80386DXGeneralPath {
             staged.bytes = bytes;
         }
         if (retired) {
-            last.kind = length ? 'code-read' : this.#lastWritten ? 'memory-write' : 'memory-read';
-            last.address = length ? codeAddress + length - 1 : this.#lastAddress;
-            last.width = length ? 1 : this.#lastWidth;
-            // Reading the last transfer back gives the value it left on the bus.
-            last.value = store.read(last.address, last.width);
+            last.kind = length ? 'code-read' : operandKind;
+            last.address = length ? codeAddress + length - 1 : operandAddress;
+            last.width = length ? 1 : operandWidth;
+            // Reading memory back gives the value which the last transfer left on the bus.
+            last.value = last.kind.startsWith('io') ? this.#portValue : store.read(last.address, last.width);
         }
         // Without progress the caller has to go on in another way.
         return blocked || !retired;
@@ -615,7 +631,7 @@ export class I80386DXGeneralPath {
             this.#cycles++;
         }
         this.#cycles++;
-        this.#lastWritten = false;
+        this.#lastKind = 'memory-read';
         return value;
     }
 
@@ -634,10 +650,32 @@ export class I80386DXGeneralPath {
         if (first !== bytes) this.#writeLane(address + first, bytes - first, value >>> (8 * first));
     }
 
+    /** A port which the store answers in one cycle, or -1. */
+    readPort(port, bytes) {
+        const value = bytes === 1 || port === this.wordPort ? this.#store.pollPort(port, bytes) : -1;
+        if (value >= 0) this.#notePort('io-read', port, bytes, value);
+        return value;
+    }
+
+    /** Whether the store has taken a value for this port in one cycle. */
+    writePort(port, bytes, value) {
+        if ((bytes !== 1 && port !== this.wordPort) || !this.#store.sendPort(port, value, bytes)) return false;
+        this.#notePort('io-write', port, bytes, value);
+        return true;
+    }
+
+    #notePort(kind, port, bytes, value) {
+        this.#cycles++;
+        this.#lastKind = kind;
+        this.#lastAddress = port;
+        this.#lastWidth = bytes;
+        this.#portValue = value;
+    }
+
     #writeLane(address, width, value) {
         this.#store.write(address, width, width === 4 ? value >>> 0 : value & ((1 << (8 * width)) - 1));
         this.#cycles++;
-        this.#lastWritten = true;
+        this.#lastKind = 'memory-write';
         this.#lastAddress = address;
         this.#lastWidth = width;
     }
@@ -652,7 +690,7 @@ export class I80386DXGeneralPath {
         const value = this.#store.read(address, first);
         if (value < 0) throw BLOCKED;
         this.#cycles++;
-        this.#lastWritten = false;
+        this.#lastKind = 'memory-read';
         this.#lastAddress = address;
         this.#lastWidth = first;
         if (first === width) return value;
@@ -667,7 +705,7 @@ export class I80386DXGeneralPath {
         write.width = first;
         write.value = first === 4 ? value : value & ((1 << (8 * first)) - 1);
         this.#cycles++;
-        this.#lastWritten = true;
+        this.#lastKind = 'memory-write';
         this.#lastAddress = address;
         this.#lastWidth = first;
         if (first !== width) this.#wholeWrite(address + first, width - first, value >>> (8 * first));

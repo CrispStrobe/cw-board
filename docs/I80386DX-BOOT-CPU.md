@@ -139,7 +139,7 @@ when its bytes are fetched, and the decoded form then does moves, arithmetic,
 shifts, near branches, stack operations and the steps of MOVS and STOS. It
 checks limits, rights and the TLB before it changes anything. If a check fails,
 or tracing, a breakpoint or an interrupt shadow is active, the core executes the
-instruction as before. So do 16-bit addressing and every form without a plan.
+instruction as before. The same holds for every form without a plan.
 The test runs random operands through both and compares registers, flags and the
 order of the accesses. These are three interleaved pairs on one shared host,
 with 4 MiB of extended memory and HDPMI32 loaded:
@@ -163,6 +163,24 @@ A decoded instruction cannot change CR0, the code segment, the interrupt flag
 or the debug state, so a run of them tests these once. That took
 `gifsicle --info` from 16.0 to 16.6 s to 14.6 to 14.9 s in three pairs of a later
 session. The Lua script did not change measurably.
+
+16-bit protected and virtual-8086 code have such plans too, which DOS needs once
+a memory manager runs it in virtual-8086 mode. Loads of segment registers are
+planned in virtual-8086 mode only. An instruction whose bytes have not changed
+keeps its plan when something is written next to it. Starting the installed
+FreeDOS 1.4 from the hard disk and running `DIR` takes
+1,000,001,049 phases. Its host CPU time fell from 67.1 to 72.1 s to 44.2 to
+50.1 s in three interleaved pairs, with the same RAM and sampled states.
+
+IN, OUT, INS and OUTS run from plans where a device can answer without an effect
+on the other nets. The current task's I/O permission map is checked first, with
+its bus cycles. With `openBus`, the pull-ups answer a port which no device
+claims, and that is known from the wiring. That boot reads three such ports
+about 1.3 million times. In three more pairs it fell from 50.4 to 58.0 s to 31.6
+to 36.9 s, again with the same RAM and sampled states. Most of the gain comes
+from the absent ports: the plans alone took a median 40.8 s to 37.5 s and were
+faster in three of four pairs. The Lua script and the real-mode unpacker stayed
+within noise in both changes.
 
 Some details are approximate:
 
