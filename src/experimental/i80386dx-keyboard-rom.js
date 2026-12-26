@@ -94,6 +94,9 @@ export function assembleWiredKeyboard({irq = false, scanCodes = false} = {}) {
         jmp store_key
     read_key:
         and ah,1
+        ${scanCodes ? `sti                         ; Keys only arrive by IRQ1, whatever IF the caller has.
+        nop
+        cli` : ''}
     check_buffer:
         mov bx,[${BUFFER_HEAD}]
         cmp bx,[${BUFFER_TAIL}]
@@ -101,9 +104,9 @@ export function assembleWiredKeyboard({irq = false, scanCodes = false} = {}) {
         mov dx,03fdh
         cmp ah,0
         jne poll_uart
-        ; Keep servicing hardware IRQs while a caller with IF set waits.
+        ${scanCodes ? '' : `; Keep servicing hardware IRQs while a caller with IF set waits.
         test byte ptr [bp+7],2
-        jz poll_uart
+        jz poll_uart`}
         sti
     poll_uart:
         in al,dx

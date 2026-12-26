@@ -949,7 +949,9 @@ and preserves the caller's registers and flags. The CLI includes bytes
 already transmitted in its `serial` field even if execution later faults.
 The same COM1 configuration provides character input for INT 16h.
 AH=00h and AH=10h wait for a byte. A blocking read keeps hardware
-interrupts enabled if the caller entered with IF set. AH=01h and AH=11h
+interrupts enabled if the caller entered with IF set, and always with an
+AT keyboard, whose keys only arrive by IRQ1. There the boot sector also
+starts with interrupts enabled, as from a hard disk. AH=01h and AH=11h
 set ZF when no key is ready and otherwise peek at the pending key.
 AH=05h queues the scan-code and character pair in CX and returns AL=1
 if the BIOS data area keyboard buffer is full. Reads and peeks return

@@ -256,6 +256,38 @@ test('Ctrl-Alt-Del restarts, Ctrl-Break calls INT 1Bh and Pause waits for a key'
     assert.equal(wired.snapshot().postByte, DONE);
 });
 
+test('keys reach a program which never enables interrupts itself', () => {
+    const waits = call => `
+        pushf
+        pop bx
+        xor ax,ax
+        mov ds,ax
+        mov [${WORDS + 2}],bx
+        cli
+        mov al,${READY}
+        out 80h,al
+    again:
+        mov ah,${call}
+        int 16h
+        ${call === 0x11 ? 'jz again' : ''}
+        pushf
+        pop bx
+        mov [${WORDS}],ax
+        mov [${WORDS + 4}],bx
+        mov al,${DONE}
+        out 80h,al
+        hlt
+    `;
+    for (const call of [0x10, 0x11]) {
+        const wired = board(waits(call));
+        boot(wired);
+        const [key] = typed(wired, keystrokes('k'), 0);
+        assert.equal(hex([key]), '256b');
+        assert.equal(word(wired, WORDS + 2) & 0x200, 0x200, 'the boot sector starts with interrupts enabled');
+        assert.equal(word(wired, WORDS + 4) & 0x200, 0, 'INT 16h gives the caller its flag back');
+    }
+});
+
 test('INT 15h AH=4Fh may change or drop a scan code', () => {
     const wired = board(store(2).replace('sti', `
         mov word ptr [54h],offset intercept

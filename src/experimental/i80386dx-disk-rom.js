@@ -603,6 +603,7 @@ export function assembleWiredDisk({second = null, ...first}) {
         jc not_bootable
         cmp word ptr [7dfeh],0aa55h
         jne not_bootable
+        sti                         ; A boot sector may wait for a key or the clock at once.
         db 0eah
         dw 7c00h, 0
     not_bootable:                   ; INT 18h of a boot sector with nothing to start ends here too.
