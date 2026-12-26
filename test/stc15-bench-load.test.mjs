@@ -13,24 +13,27 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync, existsSync } from 'node:fs';
-import { join } from 'node:path';
-import { homedir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { ancestorCandidates } from './helpers/sibling-checkout.mjs';
 import { registerAllDevices } from '../src/register-all.js';
 import { getDevice } from '../src/devices.js';
 
 registerAllDevices();
 
-// Sibling-checkout pattern, like examples-gate.test.mjs. This was a single
-// hardcoded VPS path (/mnt/volume1/...), so on every other machine the bench
-// sweep found 0 files and the ">= 95 benches" assertion failed as a matter of
-// geography rather than of anything about the STC15 — two permanently red
-// tests that told you nothing. Now: env override, then the local checkout,
-// then the VPS layout; absent everywhere, the sweep SKIPS instead of failing.
+// Where the STC15 benches are. The old candidates named `lego/brickwright-lite`
+// in the home directory and on the VPS -- both gone since the CrispWright rename
+// -- so every run, CI included, found nothing and the sweep declared ONE skipped
+// test instead of 131 bench checks. CI now fetches sb3-creator's benches at a
+// pinned revision and sets STC15_BENCH_DIR; locally a crispwright or sb3-creator
+// checkout beside this repo (or above a worktree) is found by walking up.
+const here = dirname(fileURLToPath(import.meta.url));
 const EXAMPLES_DIR = [
   process.env.STC15_BENCH_DIR,
-  join(homedir(), 'code', 'lego', 'brickwright-lite', 'overlay', 'scratch-gui', 'examples'),
-  '/mnt/volume1/code/lego/brickwright-lite/overlay/scratch-gui/examples',
+  ...ancestorCandidates(here, ['crispwright', 'overlay', 'scratch-gui', 'examples']),
+  ...ancestorCandidates(here, ['sb3-creator', 'examples']),
 ].filter(Boolean).find((d) => existsSync(d));
+const IN_CI = Boolean(process.env.CI || process.env.GITHUB_ACTIONS);
 
 // Collect all stc15 bench files
 const benchFiles = [];
@@ -80,7 +83,9 @@ describe(`STC15 device registration`, () => {
 
 describe(`STC15 bench terminal validation (${benchFiles.length} benches)`, () => {
   it(`found >= 95 stc15 benches`, (t) => {
-    if (!EXAMPLES_DIR) { t.skip('no brickwright-lite examples checkout'); return; }
+    // CI carries the benches, so absent there means the fetch step broke: fail.
+    if (!EXAMPLES_DIR && IN_CI) assert.fail('STC15 benches missing in CI: the pinned sb3-creator fetch did not run');
+    if (!EXAMPLES_DIR) { t.skip('no crispwright or sb3-creator examples beside this repo (set STC15_BENCH_DIR)'); return; }
     assert.ok(benchFiles.length >= 95,
       `expected >= 95 benches, found ${benchFiles.length}`);
   });
