@@ -1742,6 +1742,23 @@ to COM1. The scan codes and queue words follow HelpPC's
 keys, the byte time and the command byte after power-on have not been checked
 against a real AT.
 
+`mouse` adds a PS/2 mouse to the same controller, with its request wired to
+IRQ12, input IR4 of the second PIC. It needs `keyboard`, `atPIC` and, with the
+floppy BIOS, `systemServices`. The controller then also takes A7h, A8h, A9h and
+D4h, and bit 5 of port 64h marks a byte from the mouse. The mouse and the
+keyboard share one byte time, and the keyboard goes first.
+`mouseIn({dx, dy, buttons})` moves it by counts to the right and up, with bits
+for the left, right and middle buttons. Motion adds up until the controller has
+room for the next packet of three bytes, and a disabled mouse drops it. Sample
+rate, resolution and scaling are kept and reported but change nothing.
+
+The ROM finds the mouse at reset, sets bit 2 of the equipment word and offers
+INT 15h AX=C200h to C207h. INT 74h collects a packet and calls the program's
+handler. Its state is in the data area at 40:D0h to 40:DEh, which is this BIOS's
+own choice, since it has no extended data area. On an installed FreeDOS 1.4 the
+CuteMouse driver finds the mouse, and a click opens the File menu of `EDIT`. The
+command line has no mouse, since its terminal only sends characters.
+
 `hardDisk` adds an IDE hard disk as drive 80h, with ports 1F0h to 1F7h and 3F6h
 and its interrupt on IRQ14. It takes a raw image with its geometry, as in
 `{image, cylinders, heads, sectors}`, up to 1,024 cylinders of 16 heads and 63

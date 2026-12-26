@@ -190,7 +190,8 @@ function boardOptions({parts, netOf}, roles) {
     return {
         sramBytes, com1: has('com1'), pit: has('pit'), speaker: has('speaker'), refreshTimer: has('refresh_toggle'), haltCycle: has('halt_probe'), rtc: has('rtc'), pic: has('pic'), interrupts, atPIC: has('pic_secondary'), npx: has('npx'), npxPort: has('npx_port'), nmi: has('nmi_switch'),
         atDMA: has('dma_secondary'), floppy: has('fdc'), isa8237: has('isa_dma'), dma: has('dma'),
-        hold: has('dma') || has('hold_switch'), pipelining: has('latch'), resetPort: has('reset_port'), keyboard: has('reset_port') && netOf(roles.get('reset_port'), 'irq1').length > 0, extendedMemory: has('a20_port') && extendedOptionOf(extendedBytes), openBus: has('data_pullups')
+        hold: has('dma') || has('hold_switch'), pipelining: has('latch'), resetPort: has('reset_port'), keyboard: has('reset_port') && netOf(roles.get('reset_port'), 'irq1').length > 0,
+        mouse: has('reset_port') && netOf(roles.get('reset_port'), 'irq12').length > 0, extendedMemory: has('a20_port') && extendedOptionOf(extendedBytes), openBus: has('data_pullups')
     };
 }
 
