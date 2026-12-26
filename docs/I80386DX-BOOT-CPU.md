@@ -1699,10 +1699,18 @@ without the new wire works from port 92h alone.
 places with A21 on their extra address pin. `true` and `0x200000` both mean 2 MiB.
 The chip is modelled on the AS6C8008, which a distributor lists for 2.7 to 5.5 V,
 without its second chip enable. The command line takes the size in KiB, as in
-`--extended-memory=4096`. A larger size would need another decoder, since this
-one has 32 outputs, all in use. `MEM` reports 4,096K of XMS. A Lua 5 script which
+`--extended-memory=4096`. `MEM` reports 4,096K of XMS. A Lua 5 script which
 fills 25,000 tables stops for lack of memory with 2 MiB. With 4 MiB, under
 HDPMI32, it prints the same results as on the host.
+
+`extendedMemory: 0x800000` fits 8 MiB, as two banks of those chips. The decoder's
+32 outputs are all in use, so one more part, `xram_bank`, takes its four selects
+and A22 and passes each select on to the chip in one bank or the other. Addresses
+from 4 to 8 MiB are in the upper bank and the rest in the lower. `MEM` reports
+8,192K of XMS. LPQ1 packs a 12,000-byte file there under HDPMI32 and unpacks it
+again, with the MD5 sum it has on the host. With 4 MiB it stops for lack of
+memory. The boot diskette of OpenBSD 2.2 starts to a shell, where 4 MiB left its
+kernel 340 KB and it hung.
 
 `openBus` lets software probe for hardware which is not there. A resistor pack
 on the 32 data lines, with its common pin at VCC, holds them high while nothing
@@ -1721,7 +1729,7 @@ same 86,356,678 phases (two runs each on a shared host, all within 0.1 s).
 
 Programs with 32-bit DOS extenders run on this board: CWSDPMI, HDPMI32 and
 PMODE/W. An LZOP archive made here passes LZOP's own test and MD5SUM matches the
-host, both with JEMM386 and without. LPQ1 stops for lack of memory, even with 4 MiB.
+host, both with JEMM386 and without. LPQ1 needs 8 MiB.
 
 `keyboardIRQ` moves the console's input from polling to IRQ4. Each byte from
 COM1 goes into the BIOS keyboard queue as it arrives, so typing ahead during
@@ -1882,6 +1890,13 @@ makes swap space and file systems and copies itself over from the diskette, in 3
 minutes on a shared host. The disk needs a master boot sector before it can
 start the board, which `installboot -m /dev/c0d0 /usr/mdec/masterboot` writes.
 It then starts Minix in 32-bit protected mode to a login, with swap on.
+
+NetBSD 1.1 installs itself as well, with 4 MiB and the same disk geometry. Its
+diskettes label the disk, make the file systems and copy the kernel. The system
+then starts from the disk, where `Load_fd` read the `base11` and `etc11` sets
+from nine 1.2 MB DOS diskettes and `Extract` unpacked them. The next start runs
+`/etc/rc` with its daemons and reaches the login. There `root` got a shell, and
+`halt` stopped the system cleanly.
 
 Setup also uses indexed 16-bit displacements and absolute addresses
 that precede an immediate value. The adapter computes these addresses

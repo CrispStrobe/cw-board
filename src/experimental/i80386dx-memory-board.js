@@ -16,7 +16,7 @@ import {NativeI80386DXBus} from './wired-kernel/i80386dx-bus.js';
 import {create386DXMemoryDecoder} from './wired-kernel/evaluator-contract.js';
 import {createNativeMemoryCircuit} from './wired-kernel/memory-circuit.js';
 import {
-    A20_PORT_BASE, A20_PORT_REGISTER, createA20Gate, extendedBytesOf, extendedOptionOf, I80386DX_EXTENDED_BASE, I80386DX_EXTENDED_CHIPS, Wired386DXA20Port
+    A20_PORT_BASE, A20_PORT_REGISTER, createA20Gate, createExtendedBankSelect, extendedBytesOf, extendedOptionOf, I80386DX_EXTENDED_BANK_BYTES, I80386DX_EXTENDED_BASE, I80386DX_EXTENDED_CHIPS, Wired386DXA20Port
 } from './i80386dx-a20.js';
 import {memoryEnd, Wired386DX8237, Wired386DX8237Cascade} from './i80386dx-8237.js';
 import {Wired386DXFloppy} from './i80386dx-fdc.js';
@@ -115,6 +115,7 @@ const RELEASED_DATA = Object.fromEntries(DATA.map(pin => [pin, 'Z']));
 const wire = (from, fromTerminal, to, toTerminal = fromTerminal) => ({from, fromTerminal, to, toTerminal});
 const ramSelect = lane => `ram${lane}_cs_n`;
 const textSelect = lane => `text${lane}_cs_n`;
+const EXTENDED_BANK_SHIFT = Math.log2(I80386DX_EXTENDED_BANK_BYTES);
 const extendedSelect = lane => `xram${lane}_cs_n`;
 const A20 = 0x100000;
 
@@ -1114,8 +1115,18 @@ export function createI80386DXMemoryBoard({
     const textChipOffset = (WIRED_TEXT_BASE & 0xffff) / ENABLE.length;
     const memoryBanks = [['ram', '62256', ramChips], ['rom', '28c256', ENABLE.length]];
     if (textMemory) memoryBanks.push(['text', '62256', ENABLE.length]);
-    if (extendedMemory) memoryBanks.push(['xram', I80386DX_EXTENDED_CHIPS.get(extendedBytes), ENABLE.length]);
-    const extendedAddressBits = Math.log2(extendedBytes / ENABLE.length);
+    // One bank is on the decoder. Two go through the part which looks at A22.
+    const extendedBankBytes = Math.min(extendedBytes, I80386DX_EXTENDED_BANK_BYTES);
+    const extendedBanks = extendedMemory ? extendedBytes / extendedBankBytes : 0;
+    const extendedChips = extendedBanks * ENABLE.length;
+    const extendedSource = extendedBanks > 1 ? 'xram_bank' : 'decode';
+    if (extendedMemory) memoryBanks.push(['xram', I80386DX_EXTENDED_CHIPS.get(extendedBytes), extendedChips]);
+    if (extendedBanks > 1) {
+        parts.push(createExtendedBankSelect());
+        wires.push(wire('cpu', 'a22', 'xram_bank'),
+            ...ENABLE.map((_, lane) => wire('decode', extendedSelect(lane), 'xram_bank', `lane${lane}_n`)));
+    }
+    const extendedAddressBits = Math.log2(extendedBankBytes / ENABLE.length);
     const extendedModel = extendedMemory ? extendedAddressBits === 20 ? createSRAM1M() : createSRAM512K() : null;
     for (const [prefix, kind, count] of memoryBanks) {
         const isROM = prefix === 'rom';
@@ -1132,8 +1143,8 @@ export function createI80386DXMemoryBoard({
             });
             memories.set(id, chip);
             parts.push(chip.part());
-            wires.push(wire('decode', isROM ? 'rom_cs_n' : isText ? textSelect(lane) :
-                isExtended ? extendedSelect(lane) : ramSelect(chipIndex), id, chip.select));
+            wires.push(wire(isExtended ? extendedSource : 'decode', isROM ? 'rom_cs_n' : isText ? textSelect(lane) :
+                isExtended ? extendedSelect(chipIndex) : ramSelect(chipIndex), id, chip.select));
             wires.push(wire('decode', isROM ? 'rom_cs_n' : 'ram_oe_n', id, 'oeb'));
             wires.push(isROM ? wire('inputs', 'vcc', id, 'web') : wire('control', 'ram_we_n', id, 'web'));
             for (const pin of ['vcc', 'gnd']) wires.push(wire('inputs', pin, id));
@@ -2333,8 +2344,8 @@ export function createI80386DXMemoryBoard({
                 {bank: 'rom', readOnly: true, count: ENABLE.length, addressBits: 14, selects: ['decode.rom_cs_n']},
                 ...(textMemory ? [{bank: 'text', readOnly: false, count: ENABLE.length, addressBits: 14,
                     selects: ENABLE.map((_, lane) => `decode.${textSelect(lane)}`)}] : []),
-                ...(extendedMemory ? [{bank: 'xram', readOnly: false, count: ENABLE.length, addressBits: extendedAddressBits,
-                    selects: ENABLE.map((_, lane) => `decode.${extendedSelect(lane)}`)}] : [])
+                ...(extendedMemory ? [{bank: 'xram', readOnly: false, count: extendedChips, addressBits: extendedAddressBits,
+                    selects: Array.from({length: extendedChips}, (_, chip) => `${extendedSource}.${extendedSelect(chip)}`)}] : [])
             ],
             address: [...ADDRESS.slice(0, extendedMemory ? 18 : 15).map(pin => `cpu.${cpuTerminal(pin).toLowerCase()}`),
                 ...(extendedMemory ? ['a20_gate.a20_gated'] : []),
@@ -2368,14 +2379,15 @@ export function createI80386DXMemoryBoard({
         };
         // Each byte lane's array. A restored chip may replace its array.
         const ramCells = ram.map(() => null), romCells = romChips.map(() => null), textCells = ENABLE.map(() => null);
-        const extendedCells = ENABLE.map(() => null);
+        const extendedCells = Array.from({length: extendedChips}, () => null);
         const models = [...new Map(chips.map(chip => [chip.model, chip])).values()];
         const isROM = address => address >= 0xffff0000 || (romLowAlias && address >= 0xf0000 && address < 0x100000);
         const isText = address => text !== null && address >= WIRED_TEXT_BASE &&
             address < WIRED_TEXT_BASE + textBytes;
         const isExtended = address => extended !== null && address >= I80386DX_EXTENDED_BASE &&
             address < I80386DX_EXTENDED_BASE + extendedBytes;
-        const extendedOffset = address => (address & (extendedBytes - 1)) >>> 2;
+        const extendedOffset = address => (address & (extendedBankBytes - 1)) >>> 2;
+        const extendedLane = address => ((address & (extendedBytes - 1)) >>> EXTENDED_BANK_SHIFT) * ENABLE.length + (address & 3);
         // Only an access from outside the batches moves the gate. A closed one hides A20 from all memory.
         let gateClosed = false;
         const isGated = address => gateClosed && (address & A20) !== 0;
@@ -2441,10 +2453,10 @@ export function createI80386DXMemoryBoard({
                     replaced ||= romCells[i] !== romChips[i].state.mem;
                     romCells[i] = romChips[i].state.mem;
                     if (text) textCells[i] = text[i].state.mem;
-                    if (extended) {
-                        replaced ||= extendedCells[i] !== extended[i].state.mem;
-                        extendedCells[i] = extended[i].state.mem;
-                    }
+                }
+                for (let i = 0; i < extendedChips; i++) {
+                    replaced ||= extendedCells[i] !== extended[i].state.mem;
+                    extendedCells[i] = extended[i].state.mem;
                 }
                 if (a20Port && gateClosed === isA20Open()) {
                     gateClosed = !gateClosed;
@@ -2470,7 +2482,7 @@ export function createI80386DXMemoryBoard({
                 if (isGated(address)) return this.read(behindGate(address), width);
                 if (isROM(address)) return gather(romCells, address & 3, (address & 0xffff) >>> 2, width);
                 if (isText(address)) return gather(textCells, address & 3, (address & 0xffff) >>> 2, width);
-                if (isExtended(address)) return gather(extendedCells, address & 3, extendedOffset(address), width);
+                if (isExtended(address)) return gather(extendedCells, extendedLane(address), extendedOffset(address), width);
                 // No bank is selected, and the recovered map has every resistor in place.
                 return openBus ? 2 ** (width * 8) - 1 : -1;
             },
@@ -2489,7 +2501,9 @@ export function createI80386DXMemoryBoard({
                     offset = (address & 0xffff) >>> 2;
                 } else if (isExtended(address) && isExtended(address + 3)) {
                     cells = extendedCells;
+                    lane = extendedLane(address);
                     offset = extendedOffset(address);
+                    if ((address & (extendedBankBytes - 1)) + 3 >= extendedBankBytes) return -1;
                 } else return -1;
                 const base = lane & ~3;
                 lane &= 3;
@@ -2646,6 +2660,7 @@ export function createI80386DXMemoryBoard({
                 } else if (isExtended(address)) {
                     bank = extended;
                     data = extendedCells;
+                    lane = extendedLane(address);
                     offset = extendedOffset(address);
                     stampWrite(address);
                 } else return false;
@@ -2676,7 +2691,7 @@ export function createI80386DXMemoryBoard({
                 const ramWrite = address < sramBytes;
                 if (!ramWrite && !isText(address) && !isExtended(address)) return;
                 const bank = ramWrite ? ram : isText(address) ? text : extended;
-                const first = ramWrite ? ramLane(address) : address & 3;
+                const first = ramWrite ? ramLane(address) : bank === extended ? extendedLane(address) : address & 3;
                 const offset = bank === extended ? extendedOffset(address) :
                     (address & (ramWrite ? SRAM_BANK_BYTES - 1 : 0xffff)) >>> 2;
                 for (let lane = first; lane < first + width; lane++) {

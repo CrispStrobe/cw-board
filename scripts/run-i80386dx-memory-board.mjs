@@ -238,8 +238,8 @@ if (!process.argv.includes('--experimental')) {
     } else if ((atPIC || npx || systemServices || textScreen) && !imagePath) {
         console.error('Use --at-pic, --npx, --system-services and --text-screen with --floppy-image.');
         process.exitCode = 1;
-    } else if (extendedOptions.length && (extendedOptions.length !== 1 || ![true, 0x200000, 0x400000].includes(extendedMemory) || !imagePath || ramKiB !== 640 || nativeBusPath !== undefined)) {
-        console.error('Use one --extended-memory, --extended-memory=2048 or --extended-memory=4096 with --floppy-image, 640 KiB and the JavaScript bus.');
+    } else if (extendedOptions.length && (extendedOptions.length !== 1 || ![true, 0x200000, 0x400000, 0x800000].includes(extendedMemory) || !imagePath || ramKiB !== 640 || nativeBusPath !== undefined)) {
+        console.error('Use one --extended-memory, --extended-memory=2048, =4096 or =8192 with --floppy-image, 640 KiB and the JavaScript bus.');
         process.exitCode = 1;
     } else if (openBus && (!imagePath || nativeBusPath !== undefined)) {
         console.error('Use --open-bus with --floppy-image and the JavaScript bus.');
@@ -414,8 +414,8 @@ async function runFloppyImage(netBackend, cpuPackage, path, {
     }
     let board, restored;
     try {
-        if (resumeCheckpoint && statSync(resumeCheckpoint).size > 8 * 1024 * 1024 + (hardDisk?.image.length ?? 0) + (hardDisk?.second?.image.length ?? 0)) {
-            throw new RangeError(`wired checkpoint exceeds 8 MiB${hardDisk ? ' and the hard-disk images' : ''}`);
+        if (resumeCheckpoint && statSync(resumeCheckpoint).size > 16 * 1024 * 1024 + (hardDisk?.image.length ?? 0) + (hardDisk?.second?.image.length ?? 0)) {
+            throw new RangeError(`wired checkpoint exceeds 16 MiB${hardDisk ? ' and the hard-disk images' : ''}`);
         }
         restored = resumeCheckpoint ? deserialize(readFileSync(resumeCheckpoint)) : undefined;
         const modules = new Map();
