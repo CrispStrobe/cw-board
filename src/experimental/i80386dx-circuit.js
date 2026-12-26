@@ -19,7 +19,7 @@ const SUPPLY_KINDS = new Set(['vcc', 'gnd']);
 const COLUMNS = {full: 63, half: 30, mini: 17};
 const CHIP_DATA = bitPins('d', 8);
 
-const FIXTURE_ROLES = new Set(['decode', 'control', 'post', 'inputs', 'latch', 'com1', 'pit', 'pit_clock', 'pit_probe', 'port_b', 'speaker', 'rtc', 'npx', 'npx_port',
+const FIXTURE_ROLES = new Set(['decode', 'control', 'post', 'inputs', 'latch', 'com1', 'pit', 'pit_clock', 'pit_probe', 'port_b', 'speaker', 'refresh_toggle', 'rtc', 'npx', 'npx_port',
     'pic', 'pic_probe', 'pic_secondary', 'fdc', 'fdc_dma', 'isa_dma', 'isa_dma_page', 'dma', 'dma_peripheral', 'dma_secondary',
     'dma_secondary_page', 'dma_word_peripheral', 'dma_word_peripheral_6', 'dma_word_peripheral_7',
     'dma_primary_eop', 'dma_secondary_eop', 'hold_switch', 'hlda_probe', 'halt_probe', 'nmi_switch', 'reset_port', 'a20_port', 'a20_gate', 'data_pullups', 'ide']);
@@ -188,7 +188,7 @@ function boardOptions({parts, netOf}, roles) {
     const [extendedBytes] = [...I80386DX_EXTENDED_CHIPS].find(([, kind]) => extendedKinds.has(kind)) ?? [0x200000];
     const interrupts = has('pic') && netOf(roles.get('pic'), 'inta_n').length > 0;
     return {
-        sramBytes, com1: has('com1'), pit: has('pit'), speaker: has('speaker'), haltCycle: has('halt_probe'), rtc: has('rtc'), pic: has('pic'), interrupts, atPIC: has('pic_secondary'), npx: has('npx'), npxPort: has('npx_port'), nmi: has('nmi_switch'),
+        sramBytes, com1: has('com1'), pit: has('pit'), speaker: has('speaker'), refreshTimer: has('refresh_toggle'), haltCycle: has('halt_probe'), rtc: has('rtc'), pic: has('pic'), interrupts, atPIC: has('pic_secondary'), npx: has('npx'), npxPort: has('npx_port'), nmi: has('nmi_switch'),
         atDMA: has('dma_secondary'), floppy: has('fdc'), isa8237: has('isa_dma'), dma: has('dma'),
         hold: has('dma') || has('hold_switch'), pipelining: has('latch'), resetPort: has('reset_port'), extendedMemory: has('a20_port') && extendedOptionOf(extendedBytes), openBus: has('data_pullups')
     };

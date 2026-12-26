@@ -1725,7 +1725,7 @@ wire it finds no drive. INT 13h then has the functions 00h to 04h, 08h, 09h,
 numbers instead it has 41h to 44h, 47h and 48h, described as version 1.x of the
 [extensions](https://www.ctyme.com/intr/rb-0706.htm), for 1 to 127 sectors a
 call. After an error the packet holds the number of sectors done. The other
-functions end with status 01h, and so does any call for a second disk. FreeDOS
+functions end with status 01h, and so does any call for a missing disk. FreeDOS
 1.4 reads and writes through these calls once its partition has type 0Eh, and
 its boot sector uses them on a type 06h partition too. With `rtc`, the setup bytes hold drive type
 47 and its geometry. A diskette still starts first. If it has no boot
@@ -1735,11 +1735,21 @@ a real drive. How this board splits a doubleword at 1F0h, the width signal and
 some register details have not been checked against the ATA standard. A
 [drawn circuit](I80386DX-CIRCUIT.md) can have the disk as well.
 
+`hardDisk.second` adds another disk on the same cable, as drive 81h. It takes
+its own image, up to the same limits and of any other size. Both drives take
+each register write, and the drive bit at 1F6h selects the one which runs the
+commands, answers and interrupts. INT 46h points to its geometry, and
+`exportHardDiskImage(1)` returns its contents. FreeDOS started from a 39 MiB
+disk, found a 2.7 MiB disk as D: and copied files in both directions, and
+`FDISK /INFO 2` showed the right geometry.
+
 The command line has `--hard-disk=PATH`. The image counts as 16 heads and 63
 sectors unless `--hard-disk-chs=C,H,S` gives another geometry. The file stays
 unchanged. `--save-hard-disk=PATH` writes the changed disk to a new file under
 the same conditions as `--save-floppy`, and `--boot-hard-disk` skips the
-diskette. A checkpoint holds the disk.
+diskette. `--second-hard-disk=PATH`, `--second-hard-disk-chs=C,H,S` and
+`--save-second-hard-disk=PATH` do the same for the second disk. A checkpoint
+holds both.
 
 With a blank 2.7 MiB image, FreeDOS 1.4's `FDISK /AUTO`, `FORMAT` and `SYS` make a
 disk from which the board starts to `C:\>`. The installer of the same diskette
@@ -1958,8 +1968,17 @@ reports each change, and one timer clock is eight phases. The snapshot has the
 port bits, the level and the number of changes. These are ordinary nets: a
 grounded GATE2 silences a tone, and an open one faults.
 
-Counter 1 stays refused and bit 4, its refresh toggle on a PC, reads low: this
-board's memory is SRAM. Counter 2 has the same modes as counter 0. A direct
+`refreshTimer: true` adds counter 1 and `refresh_toggle`, a flip-flop which each
+rising OUT1 turns over. Port B shows it as bit 4. A PC refreshes its DRAM with
+these pulses. This board's SRAM needs none, but programs for the AT time short
+delays by the changes of the bit and would wait forever without them. The BIOS
+sets a pulse every 18 clocks, about 15 µs. Batches run across the pulses, so the
+option has no measurable cost: two FreeDOS runs of a thousand million phases took
+27.4 s and 28.0 s with it, and 28.2 s and 30.9 s without. The command line has
+`--refresh-timer`, which needs `--speaker`. Without the option counter 1 is
+refused and bit 4 reads low.
+
+Counter 2 has the same modes as counter 0. A direct
 batch also stops before each OUT2 edge. Without the option the board has
 neither the parts nor the port, and its checkpoints are unchanged. The option
 needs the JavaScript PIT. In modes 1 and 5, raising port B bit 0 triggers

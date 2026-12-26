@@ -11,15 +11,43 @@ const install = (vector, label) => `
         mov word ptr [${vector * 4}],${label}
         mov word ptr [${vector * 4 + 2}],0f000h`;
 
+const described = ({cylinders, heads, sectors}) =>
+    ({cylinders, heads, sectors, last: cylinders - 1, total: cylinders * heads * sectors});
+
+const parameterTable = ({cylinders, heads, sectors, last}) => `dw ${cylinders}
+        db ${heads}
+        dw 0, 0
+        db 0, ${heads > 8 ? 8 : 0}, 0, 0, 0
+        dw ${last}
+        db ${sectors}, 0`;
+
 /**
- * INT 13h for hard disk 80h, polled data with an interrupt for each sector. Diskette
+ * INT 13h for hard disk 80h, and 81h with `second`, polled data with an interrupt for each sector. Diskette
  * calls go on to the diskette service, which INT 40h also reaches. The functions are
  * 00h to 04h, 08h, 09h, 0Ch, 0Dh, 10h, 11h, 14h and 15h, and with sector numbers
  * instead of cylinders 41h to 44h, 47h and 48h. Others end with status 01h.
  */
-export function assembleWiredDisk({cylinders, heads, sectors}) {
-    const last = cylinders - 1;
-    const total = cylinders * heads * sectors;
+export function assembleWiredDisk({second = null, ...first}) {
+    let pairs = 0;
+    // Code which depends on the geometry. With two disks the caller's DL picks one of the variants.
+    const perDrive = code => {
+        if (!second) return code(described(first));
+        const label = `drive_pair${pairs++}`;
+        return `
+        test byte ptr [bp-8],1
+        jnz ${label}
+        ${code(described(first))}
+        jmp ${label}_end
+    ${label}:
+        ${code(described(second))}
+    ${label}_end:`;
+    };
+    // The drive bit for the register at 1F6h, in the given half of AX.
+    const pickDrive = half => second ? `
+        test byte ptr [bp-8],1
+        jz ${half}_picked
+        or ${half},10h
+    ${half}_picked:` : '';
     return assembleRaw(`
         jmp near ptr setup
         jmp near ptr boot
@@ -136,8 +164,8 @@ export function assembleWiredDisk({cylinders, heads, sectors}) {
 
     drive_parameters:
         mov word ptr [bp-2],0
-        mov word ptr [bp-6],${((last & 0xff) << 8) | ((last >>> 8) << 6) | sectors}
-        mov dh,${heads - 1}
+        ${perDrive(({last, heads, sectors}) => `mov word ptr [bp-6],${((last & 0xff) << 8) | ((last >>> 8) << 6) | sectors}
+        mov dh,${heads - 1}`)}
         mov dl,[75h]
         mov [bp-8],dx
         mov ah,0
@@ -149,7 +177,7 @@ export function assembleWiredDisk({cylinders, heads, sectors}) {
         mov byte ptr [bp-1],1       ; Version 1.x
         mov word ptr [bp-4],0aa55h
         mov word ptr [bp-6],1
-        jmp described
+        jmp ${second ? 'near ptr ' : ''}described
 
     extended_parameters:
         mov es,[bp-14]
@@ -157,16 +185,17 @@ export function assembleWiredDisk({cylinders, heads, sectors}) {
         jb refuse
         mov di,si
         cld
-        ${[0x1a, 0x0a, cylinders, 0, heads, 0, sectors, 0, total & 0xffff, total >>> 16, 0, 0, 512].map(word => `
+        ${perDrive(({cylinders, heads, sectors, total}) =>
+        [0x1a, 0x0a, cylinders, 0, heads, 0, sectors, 0, total & 0xffff, total >>> 16, 0, 0, 512].map(word => `
         mov ax,${word}
-        stosw`).join('')}
+        stosw`).join(''))}
         mov ah,0
         jmp finish
 
     drive_type:
         mov byte ptr [bp-1],3
-        mov word ptr [bp-6],${total >>> 16}
-        mov word ptr [bp-8],${total & 0xffff}
+        ${perDrive(({total}) => `mov word ptr [bp-6],${total >>> 16}
+        mov word ptr [bp-8],${total & 0xffff}`)}
     described:
         mov byte ptr [74h],0
         and byte ptr [bp+6],0feh
@@ -180,6 +209,11 @@ export function assembleWiredDisk({cylinders, heads, sectors}) {
         jmp finish
 
     initialize_disk:
+        ${second ? `test byte ptr [bp-8],1
+        jz initialize_first
+        call set_second_geometry
+        jmp finish
+    initialize_first:` : ''}
         call set_geometry
         jmp finish
 
@@ -221,6 +255,10 @@ export function assembleWiredDisk({cylinders, heads, sectors}) {
         jmp finish
 
     test_ready:
+        ${second ? `mov al,0a0h
+        ${pickDrive('al').replaceAll('al_picked', 'ready_picked')}
+        mov dx,1f6h
+        out dx,al` : ''}
         mov dx,3f6h
         in al,dx
         and al,0c0h
@@ -348,6 +386,7 @@ export function assembleWiredDisk({cylinders, heads, sectors}) {
         mov al,[bp-7]
         and al,0fh
         or al,0a0h
+        ${pickDrive('al')}
         mov [bp-18],al
         ret
     bad_sectors:
@@ -371,6 +410,7 @@ export function assembleWiredDisk({cylinders, heads, sectors}) {
         cmp ah,10h
         jae no_block
         or ah,0e0h
+        ${pickDrive('ah')}
         mov [bp-19],ax
         mov ax,es:[si+8]
         mov [bp-21],ax
@@ -470,15 +510,28 @@ export function assembleWiredDisk({cylinders, heads, sectors}) {
         call set_geometry
         cmp ah,1
         cmc
+        ${second ? `jc reset_done
+        call set_second_geometry
+        cmp ah,1
+        cmc` : ''}
     reset_done:
         ret
 
+    ${second ? `set_second_geometry:
+        mov dx,1f2h
+        mov al,${second.sectors}
+        out dx,al
+        mov al,${0xb0 | (second.heads - 1)}
+        jmp send_geometry
+` : ''}
     set_geometry:                   ; The status in AH.
         mov dx,1f2h
-        mov al,${sectors}
+        mov al,${first.sectors}
         out dx,al
-        mov dx,1f6h
-        mov al,${0xa0 | (heads - 1)}
+        ${second ? `mov al,${0xa0 | (first.heads - 1)}
+    send_geometry:
+        mov dx,1f6h` : `mov dx,1f6h
+        mov al,${0xa0 | (first.heads - 1)}`}
         out dx,al
         inc dx
         mov al,91h
@@ -518,6 +571,7 @@ export function assembleWiredDisk({cylinders, heads, sectors}) {
         ${install(0x18, 'offset not_bootable')}
         ${install(0x40, WIRED_INT13_ENTRY)}
         ${install(0x41, 'offset parameters')}
+        ${second ? install(0x46, 'offset second_parameters') : ''}
         ${install(0x76, 'offset disk_irq')}
         in al,0a1h
         and al,0bfh
@@ -528,7 +582,7 @@ export function assembleWiredDisk({cylinders, heads, sectors}) {
         sti
         call reset
         jc no_disk
-        mov byte ptr [75h],1
+        mov byte ptr [75h],${second ? 2 : 1}
     no_disk:
         pop ds
         pop dx
@@ -558,11 +612,9 @@ export function assembleWiredDisk({cylinders, heads, sectors}) {
         hlt
 
     parameters:
-        dw ${cylinders}
-        db ${heads}
-        dw 0, 0
-        db 0, ${heads > 8 ? 8 : 0}, 0, 0, 0
-        dw ${last}
-        db ${sectors}, 0
+        ${parameterTable(described(first))}
+        ${second ? `
+    second_parameters:
+        ${parameterTable(described(second))}` : ''}
     `, WIRED_DISK_SETUP_ENTRY, {longJumps: true});
 }

@@ -13,12 +13,12 @@ const INTERRUPT_ENABLES = 0x70;
 const INTERRUPT_REQUEST = 0x80;
 const CENTURY = 0x32;
 
-// Hard disk type 47, whose geometry the BIOS holds.
-const USER_DISK_TYPE = [[0x12, 0xf0], [0x19, 47]];
+// Hard disk type 47, whose geometry the BIOS holds, for none, one or two disks.
+const USER_DISK_TYPES = [[], [[0x12, 0xf0], [0x19, 47]], [[0x12, 0xff], [0x19, 47], [0x1a, 47]]];
 
 /** Setup bytes which AT programs read, with the checksum over 10h to 2Dh. */
-function setupBytes({memoryKiB, extendedKiB = 0, disketteType, equipment, hardDisk = false}) {
-    const setup = [[0x10, disketteType << 4], ...(hardDisk ? USER_DISK_TYPE : []), [0x14, equipment & 0xff], [0x15, memoryKiB & 0xff], [0x16, memoryKiB >>> 8],
+function setupBytes({memoryKiB, extendedKiB = 0, disketteType, equipment, hardDisks = 0}) {
+    const setup = [[0x10, disketteType << 4], ...USER_DISK_TYPES[hardDisks], [0x14, equipment & 0xff], [0x15, memoryKiB & 0xff], [0x16, memoryKiB >>> 8],
         ...(extendedKiB ? [[0x17, extendedKiB & 0xff], [0x18, extendedKiB >>> 8]] : [])];
     const sum = setup.reduce((total, [, value]) => total + value, 0);
     return [...setup, [0x2e, sum >>> 8], [0x2f, sum & 0xff],
