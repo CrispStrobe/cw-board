@@ -1610,6 +1610,15 @@ of XMS under FDXMS, where it showed only the free 1,889K before. The other servi
 they lack: INT 16h returns with the registers unchanged, INT 14h returns
 AX=8000h, and INT 1Ah sets carry.
 
+With `rtc` and `atPIC` the system services also set every interrupt vector when the
+board starts or restarts. Vectors nobody serves point to an IRET, so that a
+program may ask for a driver which is not there. JemmEx's `VCPI`, for
+one, looks for a debugger with INT 68h and crashed on the zero vector. Vectors 60h
+to 66h and 79h are zero, as in
+[SeaBIOS](https://chromium.googlesource.com/chromiumos/third_party/seabios/+/0.13.558.B/src/post.c).
+Unlike there, unused processor exceptions and device lines are zero too, so that
+the board still reports them.
+
 INT 10h serves one page of color text. A call for another page, a graphics or
 40-column mode, a palette, a pixel, or a newer adapter returns with the screen
 and the registers unchanged, and AH=04h reports no light pen. A cursor
