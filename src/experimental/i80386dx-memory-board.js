@@ -53,6 +53,8 @@ import {NPX_BUSY_N, NPX_ERROR_N, NPX_PEREQ} from './i80386dx-npx-cpu.js';
 import {NPX_PORT_BASE, NPX_PORT_IRQ, Wired386DXNPXPort} from './i80386dx-npx-port.js';
 import {RESET_PORT_BASE, Wired386DXResetPort} from './i80386dx-reset-port.js';
 import {Wired386DXKeyboardPort} from './i80386dx-keyboard-port.js';
+import {CGA_MEMORY_BYTES, CGA_PORT_BASE, CGA_PORT_COUNT, Wired386DXCGA} from './i80386dx-cga.js';
+import {assembleCGARings, assembleWiredCGA, createWiredCGAFont, WIRED_CGA_FONT, WIRED_CGA_SETUP_ENTRY} from './i80386dx-cga-rom.js';
 import {assembleWiredMouse, WIRED_MOUSE_SETUP_ENTRY} from './i80386dx-mouse-rom.js';
 import {assembleWiredScan, WIRED_SCAN_SETUP_ENTRY} from './i80386dx-scan-rom.js';
 import {RTC_BASE, Wired386DXRTC} from './i80386dx-rtc.js';
@@ -303,7 +305,7 @@ function biosDataWordInterrupt(address) {
     ];
 }
 
-export function createI80386DXFloppyBootROM({cascade = true, int13 = false, floppyGeometry, serialTeletype = false, sramBytes = 0x10000, pit = false, refreshTimer = false, rtc = false, atPIC = false, npx = false, npxPort = npx && atPIC, systemServices = false, resetPort = false, keyboardIRQ = false, keyboard = false, mouse = false, extendedMemory = false, hardDisk = null} = {}) {
+export function createI80386DXFloppyBootROM({cascade = true, int13 = false, floppyGeometry, serialTeletype = false, sramBytes = 0x10000, pit = false, refreshTimer = false, rtc = false, atPIC = false, npx = false, npxPort = npx && atPIC, systemServices = false, resetPort = false, keyboardIRQ = false, keyboard = false, mouse = false, cga = false, extendedMemory = false, hardDisk = null} = {}) {
     if (!I80386DX_SRAM_BYTES.includes(sramBytes)) throw new RangeError('SRAM must be 64, 128, 256 or 640 KiB');
     const rom = createI80386DXBootROM();
     const diskette = int13 ? wiredDisketteParameters(floppyGeometry) : null;
@@ -390,6 +392,7 @@ export function createI80386DXFloppyBootROM({cascade = true, int13 = false, flop
             0xb0, 0x01, 0xee                                 // Received data
         ] : []),
         ...(keyboard ? [0x9a, WIRED_SCAN_SETUP_ENTRY & 0xff, WIRED_SCAN_SETUP_ENTRY >>> 8, 0x00, 0xf0] : []),
+        ...(cga ? [0x9a, WIRED_CGA_SETUP_ENTRY & 0xff, WIRED_CGA_SETUP_ENTRY >>> 8, 0x00, 0xf0] : []),
         ...(mouse ? [0x9a, WIRED_MOUSE_SETUP_ENTRY & 0xff, WIRED_MOUSE_SETUP_ENTRY >>> 8, 0x00, 0xf0] : []),
         // Keep IRQ0, IRQ1 and IRQ4 masked while the bootstrap waits on the floppy IRQ.
         ...(int13 && (pit || keyboardIRQ || keyboard) ? [
@@ -427,6 +430,12 @@ export function createI80386DXFloppyBootROM({cascade = true, int13 = false, flop
         rom.set(assembleWiredSerialInit(COM1_BASE, {keyboardIRQ}), WIRED_SERIAL_INIT_ENTRY);
         if (keyboardIRQ) rom.set(assembleWiredKeyboardIRQ(), WIRED_KEYBOARD_IRQ_ENTRY);
         if (keyboard) rom.set(assembleWiredScan({systemServices}), WIRED_SCAN_SETUP_ENTRY);
+        if (cga) {
+            const {low, high, highBase} = createWiredCGAFont();
+            rom.set(assembleWiredCGA(videoVector), WIRED_CGA_SETUP_ENTRY);
+            rom.set(low, WIRED_CGA_FONT);
+            rom.set(high, highBase);
+        }
         if (mouse) rom.set(assembleWiredMouse(extendedMemory ? WIRED_EXTENDED_ENTRY : WIRED_SYSTEM_ENTRY), WIRED_MOUSE_SETUP_ENTRY);
     }
     return rom;
@@ -593,6 +602,13 @@ export function createI80386DXTimerInterruptROM() {
     return rom;
 }
 
+/** Draws rings on the `cga` card of a board without a BIOS. */
+export function createI80386DXCGARingsROM() {
+    const rom = createI80386DXBootROM();
+    rom.set(assembleCGARings(0x100), 0x100);
+    return rom;
+}
+
 const isATAPort = address => (address & ~7) === ATA_PORT_BASE || address === ATA_PORT_BASE + ATA_CONTROL_REGISTER;
 
 function byteIOAddress(read) {
@@ -734,6 +750,7 @@ export function createI80386DXMemoryBoard({
     resetPort = false,
     keyboard = false,
     mouse = false,
+    cga = false,
     extendedMemory = false,
     openBus = false,
     hardDisk = null,
@@ -767,6 +784,9 @@ export function createI80386DXMemoryBoard({
     if (typeof mouse !== 'boolean') throw new TypeError('mouse');
     if (mouse && !(keyboard && atPIC)) throw new RangeError('mouse requires keyboard and atPIC');
     if (mouse && floppyBIOS && !systemServices) throw new RangeError('mouse with floppyBIOS requires systemServices');
+    if (typeof cga !== 'boolean') throw new TypeError('cga');
+    if (cga && nativeBusModule !== undefined) throw new RangeError('cga requires the JavaScript bus');
+    if (cga && floppyBIOS && !systemServices) throw new RangeError('cga with floppyBIOS requires systemServices');
     if (typeof openBus !== 'boolean') throw new TypeError('openBus');
     if (openBus && nativeBusModule !== undefined) throw new RangeError('openBus requires the JavaScript bus');
     const extendedBytes = extendedBytesOf(extendedMemory);
@@ -799,10 +819,11 @@ export function createI80386DXMemoryBoard({
     if (diskGeometry?.boot && !floppyBIOS) throw new RangeError('hardDisk.boot requires floppyBIOS');
     const serialTeletype = floppyBIOS && com1 === true;
     if (keyboard && floppyBIOS && !serialTeletype) throw new RangeError('keyboard with floppyBIOS requires COM1 for its text service');
+    if (cga && floppyBIOS && !serialTeletype) throw new RangeError('cga with floppyBIOS requires COM1 for its text service');
     const diskette = floppy ? new Wired386DXFloppy(floppyImage, floppyGeometry, floppyWritable) : null;
     if (rom === undefined) {
         rom = floppyBIOS
-            ? createI80386DXFloppyBootROM({cascade: atDMA, int13: true, floppyGeometry: diskette.geometry, serialTeletype, sramBytes, pit, refreshTimer, rtc, atPIC, npx, npxPort, systemServices, resetPort, keyboardIRQ, keyboard, mouse, extendedMemory, hardDisk: diskGeometry})
+            ? createI80386DXFloppyBootROM({cascade: atDMA, int13: true, floppyGeometry: diskette.geometry, serialTeletype, sramBytes, pit, refreshTimer, rtc, atPIC, npx, npxPort, systemServices, resetPort, keyboardIRQ, keyboard, mouse, cga, extendedMemory, hardDisk: diskGeometry})
             : createI80386DXBootROM();
     }
     const cpuOptions = {enabled, interrupts, nmi, hold, serialTeletype, floppyBIOS, atPIC, pipelining, haltCycle, npx, npxPort, systemServices, wordPort: hardDisk ? ATA_PORT_BASE : null, nativeBusModule};
@@ -858,7 +879,7 @@ export function createI80386DXMemoryBoard({
     const dateClock = !rtc ? null : new Wired386DXRTC({
         seconds: rtcSeconds, interrupts: atPIC, memoryKiB: sramBytes >>> 10, extendedKiB: extendedBytes >>> 10,
         disketteType: floppyBIOS ? wiredDisketteParameters(diskette.geometry).type : 0,
-        equipment: (diskette ? 0x01 : 0) | (npx ? 0x02 : 0), hardDisks: !hardDisk ? 0 : diskGeometry.second ? 2 : 1
+        equipment: (diskette ? 0x01 : 0) | (npx ? 0x02 : 0) | (cga ? 0x20 : 0), hardDisks: !hardDisk ? 0 : diskGeometry.second ? 2 : 1
     });
     const coprocessor = npx ? new Wired386DXNPX() : null;
     const coprocessorPort = npxPort ? new Wired386DXNPXPort() : null;
@@ -873,7 +894,12 @@ export function createI80386DXMemoryBoard({
     let secondaryOutputDirty = true;
     const secondary = atPIC ? new Wired8259({onInterrupt: () => { secondaryOutputDirty = true; }}) : null;
     const clockIRQ = Boolean(dateClock && secondary);
+    const display = cga ? new Wired386DXCGA() : null;
+    const textMemory = serialTeletype || cga;
+    const textBytes = cga ? CGA_MEMORY_BYTES : WIRED_TEXT_PAGE_BYTES;
     const byteDevices = [];
+    if (display) byteDevices.push({id: 'cga', base: CGA_PORT_BASE, size: CGA_PORT_COUNT, core: display, peek: register => display.peek(register),
+        validate: () => display.sync(phases)});
     if (uart) byteDevices.push({id: 'com1', base: COM1_BASE, size: 8, core: uart, peek: register => uart.peek(register)});
     if (timer) byteDevices.push({id: 'pit', base: PIT_BASE, size: 4, core: timer,
         ...(nativePITModule ? {peek: () => timer.peek()} : {preview: new I8254()}),
@@ -946,7 +972,7 @@ export function createI80386DXMemoryBoard({
     if (npx) for (const pin of NPX_STATUS) delete packageInputs[pin];
     const inputPins = ['reset', 'bs16_n', 'vcc', 'gnd', ...Object.keys(packageInputs)];
     const parts = [
-        cpu.part(), create386DXMemoryDecoder({romLowAlias, sramBytes, textMemory: serialTeletype, extendedMemory}),
+        cpu.part(), create386DXMemoryDecoder({romLowAlias, sramBytes, textMemory, textBytes, extendedMemory}),
         {id: 'control', pins: ['ads_n', 'w_r', 'ram_selected', 'post_selected', 'ready_n', 'ram_we_n',
             ...(interrupts ? [...INTA_INPUTS, 'inta_n'] : haltCycle ? HALT_INPUTS : []), ...(haltCycle ? ['halt_n'] : []),
             ...(pipelining ? PIPELINE_OUTPUTS : [])],
@@ -1081,7 +1107,7 @@ export function createI80386DXMemoryBoard({
     }
     const textChipOffset = (WIRED_TEXT_BASE & 0xffff) / ENABLE.length;
     const memoryBanks = [['ram', '62256', ramChips], ['rom', '28c256', ENABLE.length]];
-    if (serialTeletype) memoryBanks.push(['text', '62256', ENABLE.length]);
+    if (textMemory) memoryBanks.push(['text', '62256', ENABLE.length]);
     if (extendedMemory) memoryBanks.push(['xram', I80386DX_EXTENDED_CHIPS.get(extendedBytes), ENABLE.length]);
     const extendedAddressBits = Math.log2(extendedBytes / ENABLE.length);
     const extendedModel = extendedMemory ? extendedAddressBits === 20 ? createSRAM1M() : createSRAM512K() : null;
@@ -1093,7 +1119,7 @@ export function createI80386DXMemoryBoard({
             const lane = chipIndex & 3;
             const id = `${prefix}${chipIndex}`;
             const contents = isROM ? rom.filter((_, offset) => (offset & 3) === lane) :
-                new Uint8Array(isText ? textChipOffset + WIRED_TEXT_PAGE_BYTES / ENABLE.length : 0);
+                new Uint8Array(isText ? textChipOffset + textBytes / ENABLE.length : 0);
             if (isText) contents.fill(lane & 1 ? 0x07 : 0x20, textChipOffset);
             const chip = new DigitalBusMemoryAdapter({
                 enabled, id, kind, model: isExtended ? extendedModel : getDevice(kind), readOnly: isROM, writeJournal: compiled, contents
@@ -1884,6 +1910,7 @@ export function createI80386DXMemoryBoard({
             if (diskette && reset) diskette.reset();
             if (portB && reset) portB.reset();
             if (dateClock && reset) dateClock.reset(phases);
+            if (display && reset) display.reset(phases);
             if (clockIRQ && dateClock.wakeAt <= phases) {
                 dateClock.sync(phases);
                 peripheralOutputsDirty = true;
@@ -2297,7 +2324,7 @@ export function createI80386DXMemoryBoard({
                 {bank: 'ram', readOnly: false, count: ramChips, addressBits: sramBytes === 0x10000 ? 14 : 15,
                     selects: Array.from({length: ramChips}, (_, chip) => `decode.${ramSelect(chip)}`)},
                 {bank: 'rom', readOnly: true, count: ENABLE.length, addressBits: 14, selects: ['decode.rom_cs_n']},
-                ...(serialTeletype ? [{bank: 'text', readOnly: false, count: ENABLE.length, addressBits: 14,
+                ...(textMemory ? [{bank: 'text', readOnly: false, count: ENABLE.length, addressBits: 14,
                     selects: ENABLE.map((_, lane) => `decode.${textSelect(lane)}`)}] : []),
                 ...(extendedMemory ? [{bank: 'xram', readOnly: false, count: ENABLE.length, addressBits: extendedAddressBits,
                     selects: ENABLE.map((_, lane) => `decode.${extendedSelect(lane)}`)}] : [])
@@ -2322,7 +2349,7 @@ export function createI80386DXMemoryBoard({
     function createDirectMemory() {
         const lanes = bank => memoryMap[bank].map(({id}) => memories.get(id));
         const ram = lanes('ram'), romChips = lanes('rom');
-        const text = serialTeletype ? lanes('text') : null;
+        const text = textMemory ? lanes('text') : null;
         const extended = extendedMemory ? lanes('xram') : null;
         // A chip with permuted lines gets a copy of its bytes in address order.
         // The chip keeps the bits as wired; writes reach both.
@@ -2338,7 +2365,7 @@ export function createI80386DXMemoryBoard({
         const models = [...new Map(chips.map(chip => [chip.model, chip])).values()];
         const isROM = address => address >= 0xffff0000 || (romLowAlias && address >= 0xf0000 && address < 0x100000);
         const isText = address => text !== null && address >= WIRED_TEXT_BASE &&
-            address < WIRED_TEXT_BASE + WIRED_TEXT_PAGE_BYTES;
+            address < WIRED_TEXT_BASE + textBytes;
         const isExtended = address => extended !== null && address >= I80386DX_EXTENDED_BASE &&
             address < I80386DX_EXTENDED_BASE + extendedBytes;
         const extendedOffset = address => (address & (extendedBytes - 1)) >>> 2;
@@ -3012,6 +3039,7 @@ export function createI80386DXMemoryBoard({
         ...(resetPort ? {resetPort} : {}),
         ...(keyboard ? {keyboard} : {}),
         ...(mouse ? {mouse} : {}),
+        ...(cga ? {cga} : {}),
         ...(extendedMemory ? {extendedMemory: extendedOptionOf(extendedBytes)} : {}),
         ...(openBus ? {openBus} : {}),
         ...(hardDisk ? {hardDisk: diskGeometry} : {}),
@@ -3047,6 +3075,7 @@ export function createI80386DXMemoryBoard({
             ...(restart ? {resetPort: restart.getState()} : {}),
             ...(a20Port ? {a20Port: a20Port.getState()} : {}),
             ...(ata ? {hardDisk: ata.getState()} : {}),
+            ...(display ? {cga: display.getState()} : {}),
             ...(secondary ? {secondary: {pic: secondary.getState(), inputs: previousSecondaryIRQ, sampleAfterSecondaryReset}} : {}),
             switches: [...eopInputs].map(([id, input]) => [id, input.asserted]),
             serialOutput, releaseData: [...dataDriversToRelease],
@@ -3107,6 +3136,7 @@ export function createI80386DXMemoryBoard({
         restart?.setState(state.resetPort);
         a20Port?.setState(state.a20Port);
         ata?.setState(state.hardDisk);
+        display?.setState(state.cga);
         controller?.setState(state.controller);
         if (secondary) {
             secondary.setState(state.secondary.pic);
@@ -3206,6 +3236,8 @@ export function createI80386DXMemoryBoard({
         return order ? order.load[mem[order.offsets[offset]]] : mem[offset];
     }
 
+    const displayByte = index => storedByte(memoryMap.text, (WIRED_TEXT_BASE & 0xffff) + (index & (textBytes - 1)));
+
     /** Whether INT 9 could store a key now. Unknown wiring counts as room. */
     function hasQueueRoom() {
         if (!floppyBIOS || !memoryMap) return true;
@@ -3275,13 +3307,29 @@ export function createI80386DXMemoryBoard({
         },
         /**
          * The 25 lines in the text memory, where programs may draw without the BIOS and COM1.
-         * Null on a board without that memory, or where its wiring is not known.
+         * Null on a board without that memory, where its wiring is not known, or in a graphics mode.
          */
         readTextScreen() {
             if (!memoryMap?.text) return null;
-            const cellAt = index => storedByte(memoryMap.text, (WIRED_TEXT_BASE & 0xffff) + index);
-            return Array.from({length: TEXT_ROWS}, (_, row) => Array.from({length: TEXT_COLUMNS}, (__, column) =>
-                CP437_GLYPHS[cellAt((row * TEXT_COLUMNS + column) * 2)]).join('').trimEnd());
+            const {columns, start, graphics} = display?.text ?? {columns: TEXT_COLUMNS, start: 0};
+            if (graphics) return null;
+            return Array.from({length: TEXT_ROWS}, (_, row) => Array.from({length: columns}, (__, column) =>
+                CP437_GLYPHS[displayByte((row * columns + column) * 2 + start)]).join('').trimEnd());
+        },
+        /**
+         * The picture of the CGA as `{mode, width, height, rgba}`, with the mode number of the BIOS.
+         * The object stays the same until the picture changes, so don't draw into it.
+         * Null on a board without the card, or where the wiring of its memory is not known.
+         */
+        renderDisplay() {
+            if (!display || !memoryMap?.text) return null;
+            // As displayByte, with the chips looked up once for the 16 KiB.
+            const lanes = memoryMap.text.map(({id, order}) => ({mem: memories.get(id).state.mem, order}));
+            return display.render(index => {
+                const {mem, order} = lanes[index & 3];
+                const offset = ((WIRED_TEXT_BASE & 0xffff) + (index & (textBytes - 1))) >>> 2;
+                return order ? order.load[mem[order.offsets[offset]]] : mem[offset];
+            }, phases);
         },
         exportHardDiskImage(drive = 0) { return ata?.exportImage(drive) ?? null; },
         exportFloppyImage() { return diskette?.exportImage() ?? null; },
