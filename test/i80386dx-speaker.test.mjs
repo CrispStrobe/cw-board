@@ -178,6 +178,101 @@ test('a drawn speaker sounds like the stock one', () => {
     assert.deepEqual(drawnEdges, edges);
 });
 
+const refreshing = {refreshTimer: true};
+const REFRESH_COUNT = 18;
+const refreshClock = [...out(0x43, 0x54), ...out(0x41, REFRESH_COUNT)];
+// The delay loop of an AT BIOS: CX changes of port B bit 4, with one POST at each end.
+const waitForRefresh = count => [
+    0xb9, count, 0x00, 0xb0, 0x01, 0xe6, 0x80,
+    0xe4, 0x61, 0x24, 0x10, 0x38, 0xe0, 0x74, 0xf8,    // IN AL,61h; AND AL,10h; CMP AL,AH; JE
+    0x88, 0xc4, 0xe2, 0xf4,                            // MOV AH,AL; LOOP
+    0xb0, 0x02, 0xe6, 0x80
+];
+const postPhases = board => {
+    const posts = [];
+    while (board.snapshot().cpu.status !== 'halted') {
+        const transfer = board.stepPhase();
+        if (transfer?.kind === 'io-write' && transfer.address === 0x80) posts.push(board.snapshot().phases);
+    }
+    return posts;
+};
+
+for (const backend of ['reference', 'compiled']) {
+    test(`${backend}: port B shows every pulse of counter 1`, () => {
+        const spans = [10, 30].map(count => {
+            const [start, end] = postPhases(createBoard(backend, [...refreshClock, ...waitForRefresh(count)], refreshing).board);
+            return end - start;
+        });
+        assert.ok(Math.abs(spans[1] - spans[0] - 20 * REFRESH_COUNT * PHASES_PER_TICK) <= 40, `${spans}`);
+    });
+
+    test(`${backend}: the refresh toggle follows its wires`, () => {
+        const program = [...refreshClock, ...pause, ...pause, 0xe4, 0x61, 0xe6, 0x80];
+        const levels = options => {
+            const {board} = createBoard(backend, program, {...refreshing, ...options}), seen = [];
+            while (board.snapshot().cpu.status !== 'halted') {
+                board.stepPhase();
+                const {refresh} = board.snapshot().speaker;
+                if (refresh !== seen.at(-1)) seen.push(refresh);
+            }
+            return {seen, state: board.snapshot()};
+        };
+        const {seen, state} = levels();
+        assert.ok(seen.length > 20);
+        assert.equal(state.postByte & 0x10, state.speaker.refresh << 4);
+        // OUT1 rises once with the control word, then stays high.
+        for (const pin of ['clk1', 'gate1']) assert.deepEqual(levels({editWires: rewire('pit', pin, 'gnd')}).seen, [0, 1], pin);
+        assert.deepEqual(levels({editWires: rewire('refresh_toggle', 'clk', 'gnd')}).seen, [0]);
+        assert.equal(levels({editWires: rewire('port_b', 'refresh', 'vcc')}).state.postByte & 0x10, 0x10);
+        const open = {editWires: wires => wires.filter(link => link.to !== 'port_b' || link.toTerminal !== 'refresh')};
+        assert.throws(() => levels(open), /FLOATING: port_b\.refresh/);
+    });
+}
+
+test('batches and checkpoints keep the refresh toggle', () => {
+    // Odd counts, mode 3 and a new count in between, with pauses for long batches.
+    const program = [...refreshClock, ...tone, ...enable, ...pause, 0xe4, 0x61, 0xe6, 0x80, ...pause, ...out(0x41, 7), ...pause,
+        ...waitForRefresh(5), ...out(0x43, 0x56), ...out(0x41, 9), ...pause, ...pause, ...waitForRefresh(4), ...pause];
+    for (const hardware of [{}, {pic: true, com1: true, dma: true}]) {
+        const options = {...refreshing, ...hardware};
+        const stepped = createBoard('reference', program, options);
+        const expected = run(stepped.board, 1);
+        for (const budget of [1, 7, 333, 5000]) {
+            const {board, edges} = createBoard('compiled', program, options);
+            assert.deepEqual(run(board, budget), expected);
+            assert.deepEqual(edges, stepped.edges);
+        }
+        const board = createBoard('compiled', program, options).board;
+        let checks = 0;
+        while (board.snapshot().phases < expected.phases - 1000) {
+            board.runPhases(701);
+            while (!board.canCheckpoint()) board.stepPhase();
+            const single = createBoard('compiled', program, options).board;
+            while (single.snapshot().phases < board.snapshot().phases) single.stepPhase();
+            const checkpoint = board.saveCheckpoint();
+            assert.deepEqual(new Map(checkpoint.drives), new Map(single.saveCheckpoint().drives));
+            assert.deepEqual(run(createBoard('compiled', program, {...options, checkpoint}).board), expected);
+            checks++;
+        }
+        assert.ok(checks > 5);
+    }
+});
+
+test('a drawn refresh toggle works like the stock one', () => {
+    const program = [...refreshClock, ...waitForRefresh(9)];
+    const expected = run(createBoard('compiled', program, refreshing).board);
+    const {board, options} = createI80386DXCircuitBoard(draw386Board({pit: true, speaker: true, ...refreshing}).document, {rom: speakerROM(program)});
+    assert.equal(options.refreshTimer, true);
+    board.stepPhase({reset: true});
+    assert.deepEqual(run(board), expected);
+});
+
+test('the refresh toggle needs port B', () => {
+    const create = options => () => createI80386DXMemoryBoard({enabled: true, pit: true, ...options});
+    assert.throws(create({refreshTimer: true}), /refreshTimer requires the speaker/);
+    assert.throws(create({speaker: true, refreshTimer: 1}), /refreshTimer/);
+});
+
 test('the speaker needs the JavaScript timer', () => {
     const create = options => () => createI80386DXMemoryBoard({enabled: true, ...options});
     assert.throws(create({speaker: true}), /timer/);

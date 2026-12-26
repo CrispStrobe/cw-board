@@ -1968,8 +1968,17 @@ reports each change, and one timer clock is eight phases. The snapshot has the
 port bits, the level and the number of changes. These are ordinary nets: a
 grounded GATE2 silences a tone, and an open one faults.
 
-Counter 1 stays refused and bit 4, its refresh toggle on a PC, reads low: this
-board's memory is SRAM. Counter 2 has the same modes as counter 0. A direct
+`refreshTimer: true` adds counter 1 and `refresh_toggle`, a flip-flop which each
+rising OUT1 turns over. Port B shows it as bit 4. A PC refreshes its DRAM with
+these pulses. This board's SRAM needs none, but programs for the AT time short
+delays by the changes of the bit and would wait forever without them. The BIOS
+sets a pulse every 18 clocks, about 15 µs. Batches run across the pulses, so the
+option has no measurable cost: two FreeDOS runs of a thousand million phases took
+27.4 s and 28.0 s with it, and 28.2 s and 30.9 s without. The command line has
+`--refresh-timer`, which needs `--speaker`. Without the option counter 1 is
+refused and bit 4 reads low.
+
+Counter 2 has the same modes as counter 0. A direct
 batch also stops before each OUT2 edge. Without the option the board has
 neither the parts nor the port, and its checkpoints are unchanged. The option
 needs the JavaScript PIT. In modes 1 and 5, raising port B bit 0 triggers

@@ -128,6 +128,7 @@ if (!process.argv.includes('--experimental')) {
     const budgetOptions = process.argv.filter(arg => arg === '--phase-budget' || arg.startsWith('--phase-budget='));
     const phaseBudget = budgetOptions.length ? Number(budgetOptions[0].slice('--phase-budget='.length)) : 24000;
     const speaker = process.argv.includes('--speaker');
+    const refreshTimer = process.argv.includes('--refresh-timer');
     const atPIC = process.argv.includes('--at-pic');
     const npx = process.argv.includes('--npx');
     const systemServices = process.argv.includes('--system-services');
@@ -219,6 +220,9 @@ if (!process.argv.includes('--experimental')) {
     } else if (speaker && (!imagePath || nativePITOptions.length)) {
         console.error('Use --speaker with --floppy-image and the JavaScript timer.');
         process.exitCode = 1;
+    } else if (refreshTimer && !speaker) {
+        console.error('Use --refresh-timer with --speaker.');
+        process.exitCode = 1;
     } else if (rtc && (!imagePath || rtcOptions.length !== 1 ||
         (rtcSeconds !== undefined && !Number.isSafeInteger(rtcSeconds)))) {
         console.error('Use one --rtc or --rtc=YYYY-MM-DDTHH:MM:SS with --floppy-image.');
@@ -266,7 +270,7 @@ if (!process.argv.includes('--experimental')) {
     else if (imagePath) await runFloppyImage(netBackend, cpuPackage, imagePath, {
         phaseBudget, ramKiB, timing, serialReplies, serialUntil, serialMatch, saveFloppy, progressPhases, freedosShell,
         nextFloppyPaths, hardDiskPath, hardDiskCHS, saveHardDisk, bootHardDisk, secondDiskPath, secondDiskCHS, saveSecondDisk,
-        saveCheckpoint, resumeCheckpoint, nativeBusPath, nativeUARTPath, nativePITPath, speaker, rtc, rtcSeconds, atPIC, npx, systemServices, extendedMemory, openBus, textScreen, terminal, terminalBudget: budgetOptions.length ? phaseBudget : Infinity
+        saveCheckpoint, resumeCheckpoint, nativeBusPath, nativeUARTPath, nativePITPath, speaker, refreshTimer, rtc, rtcSeconds, atPIC, npx, systemServices, extendedMemory, openBus, textScreen, terminal, terminalBudget: budgetOptions.length ? phaseBudget : Infinity
     });
     else if (floppyWrite || floppyBIOSWrite) runFloppyWrite(netBackend, cpuPackage, floppyBIOSWrite);
     else if (floppyBoot) runFloppyBoot(netBackend, cpuPackage);
@@ -356,7 +360,7 @@ function writeNewFile(path, bytes) {
 async function runFloppyImage(netBackend, cpuPackage, path, {
     phaseBudget, ramKiB, timing, serialReplies, serialUntil, serialMatch, saveFloppy, progressPhases, freedosShell,
     nextFloppyPaths, hardDiskPath, hardDiskCHS, saveHardDisk, bootHardDisk, secondDiskPath, secondDiskCHS, saveSecondDisk,
-    saveCheckpoint, resumeCheckpoint, nativeBusPath, nativeUARTPath, nativePITPath, speaker, rtc, rtcSeconds, atPIC, npx, systemServices, extendedMemory, openBus, textScreen, terminal, terminalBudget
+    saveCheckpoint, resumeCheckpoint, nativeBusPath, nativeUARTPath, nativePITPath, speaker, refreshTimer, rtc, rtcSeconds, atPIC, npx, systemServices, extendedMemory, openBus, textScreen, terminal, terminalBudget
 }) {
     const startup = timing ? performance.now() : 0;
     let floppyImage, floppyGeometry;
@@ -405,7 +409,7 @@ async function runFloppyImage(netBackend, cpuPackage, path, {
             return modules.get(path);
         };
         board = createI80386DXMemoryBoard({
-            enabled: true, netBackend, cpuPackage, sramBytes: ramKiB * 1024, atDMA: true, floppy: true, pit: true, speaker, rtc, rtcSeconds, atPIC, npx, systemServices, extendedMemory, openBus, resetPort: systemServices && nativeBusPath === undefined,
+            enabled: true, netBackend, cpuPackage, sramBytes: ramKiB * 1024, atDMA: true, floppy: true, pit: true, speaker, refreshTimer, rtc, rtcSeconds, atPIC, npx, systemServices, extendedMemory, openBus, resetPort: systemServices && nativeBusPath === undefined,
             keyboardIRQ: systemServices && nativeBusPath === undefined,
             pic: true, interrupts: true, com1: true, floppyBIOS: true, floppyImage, floppyGeometry,
             floppyWritable: saveFloppy !== undefined, hardDisk, checkpoint: restored,
