@@ -61,9 +61,15 @@ export class Wired386DXResetPort {
             return;
         }
         this.#expectsOutputs = value === WRITE_OUTPUTS;
-        if (value === READ_OUTPUTS) this.#answer = NOT_RESET | (this.#open ? A20_OPEN : 0);
+        if (value === READ_OUTPUTS) this.#answer = this.outputs;
         if (value === PULSE_RESET) this.#remaining = PULSE_PHASES;
     }
+
+    /** The output lines as command D0h shows them. */
+    get outputs() { return NOT_RESET | (this.#open ? A20_OPEN : 0); }
+
+    /** Whether the next byte for port 60h sets the output lines. */
+    get expectsOutputs() { return this.#expectsOutputs; }
 
     /** Whether the controller's own line opens the A20 gate. */
     get open() { return this.#open; }

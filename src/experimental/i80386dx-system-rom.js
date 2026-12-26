@@ -90,7 +90,7 @@ const WAIT = `
 `;
 
 /** AH=C0h: the length of the table behind it, model, submodel, revision and five feature bytes. */
-const CONFIGURATION = `
+const configuration = keyboard => `
     configuration:
         push cs
         pop es
@@ -100,7 +100,8 @@ const CONFIGURATION = `
     machine:
         dw 8
         db ${WIRED_MODEL}, 1, 0
-        db 60h                      ; A second 8259 and a real-time clock.
+        db ${keyboard ? '70h                      ; A second 8259, a real-time clock and INT 15h AH=4Fh.' :
+        '60h                      ; A second 8259 and a real-time clock.'}
         db 0, 0, 0, 0
 `;
 
@@ -167,7 +168,7 @@ const restart = bootstrap => `
  * waits in AH=86h if there is a timer. A board with the interrupt controllers and clock of an
  * AT describes itself in AH=C0h. INT 16h leaves the registers alone, and INT 1Ah sets carry. Known functions go on to their own handlers.
  */
-export function assembleWiredSystemServices({clockEntry, clockFunctions, pit, bootstrap, at}) {
+export function assembleWiredSystemServices({clockEntry, clockFunctions, pit, bootstrap, at, keyboard = false}) {
     return assembleRaw(`
         push bp
         mov bp,sp
@@ -186,7 +187,7 @@ export function assembleWiredSystemServices({clockEntry, clockFunctions, pit, bo
         and byte ptr [bp+6],0feh
         pop bp
         iret
-        ${at ? CONFIGURATION : ''}
+        ${at ? configuration(keyboard) : ''}
 
         org ${WIRED_SYSTEM_KEYBOARD_ENTRY}
         cmp ah,2

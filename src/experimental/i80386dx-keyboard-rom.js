@@ -25,7 +25,7 @@ const ADVANCE = `
 `;
 
 // Scan codes of a US keyboard by character, unshifted and shifted. Bytes above 7Fh have none.
-const SCAN_CODES = new Uint8Array(128);
+export const SCAN_CODES = new Uint8Array(128);
 for (const [first, ...rows] of [
     [0x02, '1234567890-=', '!@#$%^&*()_+'], [0x10, 'qwertyuiop[]', 'QWERTYUIOP{}'],
     [0x1e, "asdfghjkl;'`", 'ASDFGHJKL:"~'], [0x2b, '\\zxcvbnm,./', '|ZXCVBNM<>?'], [0x39, ' ']
@@ -40,7 +40,7 @@ for (const [code, scan] of [[0x08, 0x0e], [0x09, 0x0f], [0x0a, 0x1c], [0x0d, 0x1
  * Keys which a terminal sends as ESC [ or ESC O sequences. Each entry has the final letter, or the
  * number before a final ~, and the scan codes alone and with Shift, Ctrl and Alt.
  */
-const TERMINAL_KEYS = [
+export const TERMINAL_KEYS = [
     ['A', 0x48, 0x48, 0x8d, 0x98], ['B', 0x50, 0x50, 0x91, 0xa0], ['C', 0x4d, 0x4d, 0x74, 0x9d], ['D', 0x4b, 0x4b, 0x73, 0x9b],
     ...['H', 1, 7].map(key => [key, 0x47, 0x47, 0x77, 0x97]), ...['F', 4, 8].map(key => [key, 0x4f, 0x4f, 0x75, 0x9f]),
     [2, 0x52, 0x52, 0x92, 0xa2], [3, 0x53, 0x53, 0x93, 0xa3], [5, 0x49, 0x49, 0x84, 0x99], [6, 0x51, 0x51, 0x76, 0xa1],
@@ -54,15 +54,30 @@ const TERMINAL_KEYS = [
 
 // The BIOS data area holds character and scan-code words. A UART byte
 // enters the queue with scan code zero when a guest peeks at empty input.
+// With `scanCodes`, an AT keyboard keeps the shift state in the data area.
 // With IRQ, the receiver of the interrupt handler puts every key in the queue.
-export function assembleWiredKeyboard({irq = false} = {}) {
+export function assembleWiredKeyboard({irq = false, scanCodes = false} = {}) {
     return assembleRaw(`
         cmp ah,02h
         je shift_flags
         cmp ah,12h
         jne open_frame
     shift_flags:
-        xor ax,ax
+        ${scanCodes ? `push ds
+        push bx
+        mov bx,40h
+        mov ds,bx
+        mov al,[17h]
+        cmp ah,02h
+        je flags_read
+        mov ah,[18h]                ; Left Ctrl and Alt and the locks held down,
+        and ah,73h
+        mov bl,[96h]                ; with right Ctrl and Alt.
+        and bl,0ch
+        or ah,bl
+    flags_read:
+        pop bx
+        pop ds` : 'xor ax,ax'}
         iret
     open_frame:
         push bp
