@@ -197,6 +197,37 @@ test('commands to the controller and the keyboard get the answers of an AT', () 
         [0x55, 0, 0x45, 0x01, 0x54, 0x1c, 0xee, 0xfa, 0xab, 0x41, 0xfa, 0xfa, 0xfa, 0xfe, 0xfa, 0xaa].map(byte => byte.toString(16)));
 });
 
+test('rare controller commands answer, and unknown ones do nothing', () => {
+    const send = (port, ...bytes) => bytes.map(byte => `mov al,${byte}\n out ${port},al\n`).join('');
+    const source = drive(`
+        ${send('64h', 0xa4, 0xa5, 0xa6, 0xac, 0xdd, 0xdf, 0xff, 0xf1, 0x00)}
+        in al,64h
+        stosb
+        ${send('64h', 0xc0)} call wait_answer
+        ${send('64h', 0xe0)} call wait_answer
+        ${send('64h', 0x75)} ${send('60h', 0xa7)}
+        ${send('64h', 0x35)} call wait_answer
+        ${send('64h', 0x20)} call wait_answer
+        ${send('64h', 0xd2)} ${send('60h', 0x1e)}
+        in al,64h
+        stosb
+        call wait_answer
+        ${send('64h', 0xd3)} ${send('60h', 0x09)}
+        in al,64h
+        stosb
+        call wait_answer
+    `);
+    const answers = extra => {
+        const wired = board(source, extra);
+        wired.stepPhase({reset: true});
+        while (wired.snapshot().postByte !== DONE) assert.ok(wired.runPhases(5000).phases < 4e6);
+        return Array.from({length: 9}, (_, index) => (word(wired, WORDS + index) & 0xff).toString(16));
+    };
+    assert.deepEqual(answers({mouse: true, atPIC: true}), ['1c', 'b0', '3', 'a7', '47', '15', '1e', '35', '9']);
+    // Without a mouse port D3h does nothing, so the keyboard gets the byte and asks for it again.
+    assert.deepEqual(answers({}), ['1c', 'b0', '3', 'a7', '45', '15', '1e', '14', 'fe']);
+});
+
 test('a disabled keyboard keeps its keys, and translation cannot be turned off', () => {
     const run = body => {
         const wired = board(drive(body));
@@ -212,8 +243,6 @@ test('a disabled keyboard keeps its keys, and translation cannot be turned off',
     assert.equal(word(wired, WORDS + 1), 0x9e1e);
     assert.throws(() => run('mov al,11h\n out 80h,al\n mov cx,99\nspin:\n loop spin\n mov al,60h\n out 64h,al\n mov al,1\n out 60h,al\n').runPhases(50000),
         {code: 'UNSUPPORTED_KEYBOARD_COMMAND_BYTE'});
-    assert.throws(() => run('mov al,11h\n out 80h,al\n mov cx,99\nspin:\n loop spin\n mov al,0d4h\n out 64h,al\n').runPhases(50000),
-        {code: 'UNSUPPORTED_RESET_PORT_COMMAND'});
 });
 
 test('Ctrl-Alt-Del restarts, Ctrl-Break calls INT 1Bh and Pause waits for a key', () => {

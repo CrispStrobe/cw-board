@@ -1720,9 +1720,13 @@ They also move the bar in `VCHOICE`, which draws the FreeDOS installer menus.
 request wired to IRQ1. It needs the PIC, the JavaScript bus and, with the floppy
 BIOS, COM1 for the text service. Port 60h holds one byte at a time and IRQ1
 stays up until it is read. The next byte arrives 8,192 phases later, about 0.86 ms,
-which is this board's choice. The controller takes 20h, 60h, AAh, ABh, ADh, AEh
-and D0h, D1h, FEh and FFh, and other commands fault. It always translates to
-scan codes of set 1, so a command byte without that bit faults. The keyboard
+which is this board's choice. The controller takes 20h to 3Fh and 60h to 7Fh for
+the command byte and the rest of its RAM, AAh, ABh, ADh, AEh, C0h, D0h to D2h,
+E0h and F0h to FFh, of which the even ones pulse RESET. C0h reports an unlocked
+keyboard and a color display. Any other command does nothing, which is this
+board's choice, as the [list](https://aeb.win.tue.nl/linux/kbd/scancodes-11.html)
+it follows does not say what a controller does with commands it lacks. It always
+translates to scan codes of set 1, so a command byte without that bit faults. The keyboard
 answers EDh, EEh, F2h to F6h, FEh and FFh. Its lights and repeat rate have no
 effect, and a key which is held down only repeats if the sender repeats it.
 
@@ -1748,8 +1752,8 @@ against a real AT.
 
 `mouse` adds a PS/2 mouse to the same controller, with its request wired to
 IRQ12, input IR4 of the second PIC. It needs `keyboard`, `atPIC` and, with the
-floppy BIOS, `systemServices`. The controller then also takes A7h, A8h, A9h and
-D4h, and bit 5 of port 64h marks a byte from the mouse. The mouse and the
+floppy BIOS, `systemServices`. The controller then also takes A7h, A8h, A9h, D3h
+and D4h, and bit 5 of port 64h marks a byte from the mouse. The mouse and the
 keyboard share one byte time, and the keyboard goes first.
 `mouseIn({dx, dy, buttons})` moves it by counts to the right and up, with bits
 for the left, right and middle buttons. Motion adds up until the controller has

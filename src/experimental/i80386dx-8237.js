@@ -54,8 +54,8 @@ export class Wired386DX8237 {
     validate = (register, write, value) => {
         if (!write) return;
         // No DREQ reaches channels 0, 1 and 3, so their settings have no effect.
-        // A software request would start a transfer without a device.
-        if (register === 9 && value !== 2) {
+        // A software request would start a transfer without a device. Bit 2 clear takes one back.
+        if (register === 9 && (value & 4)) {
             throw new CircuitFault('UNSUPPORTED_DMA_CHANNEL', 'a software request needs a connected device');
         }
         if ((register === 11 && !this.#acceptsMode(value)) || (register === 8 && value !== 0 && value !== 4)) {
