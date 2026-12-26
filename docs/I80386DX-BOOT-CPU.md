@@ -1867,6 +1867,13 @@ and reported the installation complete after 78,150 million phases, in 59 minute
 busy shared host. That disk then started the board to `C:\>` with upper memory,
 XMS and EMS. Its CD driver found no drive, as the board has none.
 
+Minix 2.0.4 installs itself too, on a board with 4 MiB of extended memory. Its
+`setup` partitions a blank 49 MiB disk (100 cylinders, 16 heads, 63 sectors),
+makes swap space and file systems and copies itself over from the diskette, in 3
+minutes on a shared host. The disk needs a master boot sector before it can
+start the board, which `installboot -m /dev/c0d0 /usr/mdec/masterboot` writes.
+It then starts Minix in 32-bit protected mode to a login, with swap on.
+
 Setup also uses indexed 16-bit displacements and absolute addresses
 that precede an immediate value. The adapter computes these addresses
 before requesting a memory transfer and honors segment overrides.
