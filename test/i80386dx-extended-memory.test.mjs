@@ -101,6 +101,37 @@ turns:
     ${report}
 `;
 
+// The same through the keyboard controller, with the commands which FDXMS sends.
+const KEYBOARD_GATE = GATE.replaceAll('out 92h,al', 'call set_gate').replaceAll('in al,92h', 'call get_gate') + `
+set_gate:
+    mov ah,al
+    mov al,0d1h
+    out 64h,al
+    in al,64h
+    test al,3
+    jnz failed
+    mov al,ah
+    or al,0ddh
+    out 60h,al
+    mov al,0ffh
+    out 64h,al
+    ret
+get_gate:
+    mov al,0d0h
+    out 64h,al
+    in al,64h
+    test al,3
+    jz failed
+    in al,60h
+    mov ah,al
+    in al,64h
+    test al,3
+    jnz failed
+    mov al,ah
+    dec al                          ; Bit 0 is RESET, which is not active.
+    ret
+`;
+
 const BLOCK = (from, to, words) => `
     mov word ptr [table+10h],0ffffh
     mov word ptr [table+12h],${from & 0xffff}
@@ -166,8 +197,8 @@ begin:
     jne failed
     mov ax,2403h
     int 15h
-    cmp bx,2
-    jne failed
+    and bx,2                        ; Bit 0 is for a keyboard controller.
+    jz failed
     mov ax,2400h
     int 15h
     in al,92h
@@ -205,7 +236,7 @@ function finish(board) {
 }
 
 for (const [name, source, size] of [
-    ['the A20 gate', GATE, {}], ['INT 15h', SERVICES, {}], ['INT 15h with 4 MiB', LARGE_SERVICES, {extendedMemory: LARGE}]
+    ['the A20 gate', GATE, {}], ['the keyboard controller', KEYBOARD_GATE, {resetPort: true}], ['INT 15h', SERVICES, {}], ['INT 15h with 4 MiB', LARGE_SERVICES, {extendedMemory: LARGE}]
 ]) {
     const full = {...FULL, ...size};
     for (const [hardware, options] of [['plain', size], ['full', full], ['pipelined', {pipelining: true, ...size}]]) {
@@ -238,7 +269,7 @@ for (const [name, source, size] of [
             }
             assert.equal(state.postByte, PASS);
             assert.ok(extended > 4, String(extended));
-            const [open, closed] = [true, false].map(side => saved.filter(({a20Port}) => a20Port.latch !== 0 === side).slice(-5));
+            const [open, closed] = [true, false].map(side => saved.filter(({a20Port, resetPort}) => (a20Port.latch !== 0 || resetPort.open) === side).slice(-5));
             assert.ok(open.length > 1 && closed.length > 1);
             for (const checkpoint of [...open, ...closed]) assert.deepEqual(start(source, {...options, checkpoint}).runPhases(120000), state);
             assert.deepEqual(contents(batched), contents(stepped));
@@ -312,10 +343,95 @@ test('a reset opens the gate for the first fetch, and the ROM closes it again', 
     assert.deepEqual(compiled, reference);
 });
 
+test('INT 15h answers for both lines of the gate and closes both', () => {
+    const source = `
+        mov ax,2403h
+        int 15h
+        cmp bx,3
+        jne failed
+        mov al,0d1h
+        out 64h,al
+        mov al,0dfh
+        out 60h,al
+        in al,92h
+        cmp al,0
+        jne failed
+        mov ax,2402h
+        int 15h
+        jc failed
+        cmp ax,1
+        jne failed
+        mov ax,2400h
+        int 15h
+        jc failed
+        cmp ax,0
+        jne failed
+        mov ax,2402h
+        int 15h
+        cmp ax,0
+        jne failed
+        mov al,0d0h
+        out 64h,al
+        in al,60h
+        cmp al,1
+        jne failed
+        mov ax,2401h
+        int 15h
+        cmp ax,1
+        jne failed
+        mov ax,2402h
+        int 15h
+        cmp ax,1
+        jne failed
+        ${report}`;
+    const [reference, compiled] = ['reference', 'compiled'].map(netBackend =>
+        finish(start(source, {resetPort: true, netBackend})));
+    assert.equal(compiled.postByte, PASS);
+    assert.deepEqual(compiled, reference);
+});
+
+test('a restart closes the line of the keyboard controller', () => {
+    const state = finish(start(`
+        xor ax,ax
+        mov ds,ax
+        cmp word ptr [600h],1234h
+        je second
+        mov word ptr [600h],1234h
+        mov al,0d1h
+        out 64h,al
+        mov al,0dfh
+        out 60h,al
+        mov al,0feh
+        out 64h,al
+        hlt
+    second:
+        mov al,0d0h
+        out 64h,al
+        in al,60h
+        cmp al,1
+        jne failed
+        ${report}`, {resetPort: true}));
+    assert.equal(state.postByte, PASS);
+});
+
+test('the keyboard controller refuses bytes for a keyboard, a held reset and other commands', () => {
+    for (const [source, code] of [
+        ['mov al,0f4h\nout 60h,al\nhlt', 'UNSUPPORTED_KEYBOARD_DATA'],
+        ['mov al,0d1h\nout 64h,al\nmov al,2\nout 60h,al\nhlt', 'UNSUPPORTED_KEYBOARD_OUTPUTS'],
+        ['mov al,0d1h\nout 64h,al\nmov al,0ffh\nout 64h,al\nmov al,3\nout 60h,al\nhlt', 'UNSUPPORTED_KEYBOARD_DATA'],
+        ['mov al,0aah\nout 64h,al\nhlt', 'UNSUPPORTED_RESET_PORT_COMMAND']
+    ]) assert.throws(() => start(source, {resetPort: true}).runPhases(120000), {code});
+});
+
 test('the wires of the gate are what moves A20', () => {
     const stuck = wires => wires.map(link => link.from === 'a20_port' && link.to === 'a20_gate' ?
         {...link, from: 'inputs', fromTerminal: 'vcc'} : link);
     assert.equal(finish(start(GATE, {editWires: stuck})).postByte, FAIL);
+    // Without its wire the controller's input stays at the pull-down, and port 92h still works.
+    const cut = wires => wires.filter(link => link.from !== 'reset_port' || link.to !== 'a20_gate');
+    for (const [source, result] of [[KEYBOARD_GATE, FAIL], [GATE, PASS]]) {
+        assert.equal(finish(start(source, {resetPort: true, editWires: cut})).postByte, result);
+    }
 });
 
 test('a drawn circuit has the gate, the chips and the reset port', () => {

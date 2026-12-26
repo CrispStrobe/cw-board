@@ -1629,7 +1629,8 @@ restart the machine. Command FEh at port 64h raises RESET of the CPU and its
 387 for 64 phases. The other devices keep their state, so the ROM needs
 `systemServices` to boot again. `FDAPM COLDBOOT` then returns to the prompt.
 A read of port 64h shows both buffers empty, any other command faults, and
-there is no keyboard behind it. The option needs the JavaScript bus.
+there is no keyboard behind it. `extendedMemory` adds the commands for the A20
+gate, described below. The option needs the JavaScript bus.
 `--system-services` includes it on that bus. The pulse length is this board's
 choice, not a figure from a datasheet.
 
@@ -1647,10 +1648,21 @@ mode with interrupts off and puts the gate back as it was. A table whose
 limits are too small for the move is refused with AH=02h and carry. With
 `rtc`, the setup bytes hold the size too. With HimemX 3.39 or
 FDXMS 0.94 and `DOS=HIGH`, the FreeDOS kernel moves into the first 64 KiB above
-1 MiB, and `MEM` reports the rest as XMS. FDXMS needs its `PS` argument, which
-selects port 92h. By default it opens the gate through a keyboard controller,
-and its command D1h faults here. The command line has the option as
+1 MiB, and `MEM` reports the rest as XMS. The command line has the option as
 `--extended-memory`.
+
+With `resetPort` as well, the keyboard controller has its own line to the gate,
+and the gate opens when either line is high. Command D1h at port 64h and a byte
+at port 60h set the line from bit 1. D0h reads it back at port 60h, and FFh does
+nothing, as in the wait which some drivers end with. The byte needs bit 0, which
+is RESET. The other output bits are not modelled and read as zeros, and any
+other byte for port 60h faults, since there is no keyboard. INT 15h then reports
+the state of both lines, closes both, and names both in AX=2403h. The bootstrap
+closes both too. The commands follow
+[Brouwer's list](https://aeb.win.tue.nl/linux/kbd/scancodes-11.html) and
+[HelpPC](https://stanislavs.org/helppc/8042.html). FDXMS uses them unless its
+`PS` argument selects port 92h, and FreeDOS loads high either way. A gate drawn
+without the new wire works from port 92h alone.
 
 `extendedMemory: 0x400000` fits 4 MiB instead, as four 1 MiB chips in the same
 places with A21 on their extra address pin. `true` and `0x200000` both mean 2 MiB.
