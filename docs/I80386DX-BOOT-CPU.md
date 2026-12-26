@@ -2117,10 +2117,10 @@ whereas an AT starts with NMI masked.
 A divider reset, codes 6 and 7 in bits 4 to 6 of register A, stops the clock;
 its next second begins half a second after the release. Linux sets the time this
 way: 1.0.9 and 2.0.30 boot to a shell on a board with 4 MiB of extended memory
-and a hard disk. The other divider codes, daylight saving, the square wave and invalid dates
-fault. Without the
-option the board has neither the part nor the ports, and its ROM and
-checkpoints are unchanged.
+and a hard disk, and 1.0.9 partitions, formats and swaps to a second disk. It
+reads the year 00 as 1900. The other divider codes, daylight saving, the square
+wave and invalid dates fault. Without the option the board has neither the part
+nor the ports, and its ROM and checkpoints are unchanged.
 
 ```sh
 node --test test/i80386dx-rtc.test.mjs
