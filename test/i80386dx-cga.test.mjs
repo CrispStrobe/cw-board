@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {assembleRaw} from '../src/i8086-asm.js';
 import {createI80386DXCircuitBoard} from '../src/experimental/i80386dx-circuit.js';
+import {Wired386DXCGA} from '../src/experimental/i80386dx-cga.js';
 import {createWiredCGAFont} from '../src/experimental/i80386dx-cga-rom.js';
 import {createI80386DXBootROM, createI80386DXCGARingsROM, createI80386DXFloppyBootImage, createI80386DXMemoryBoard} from '../src/experimental/i80386dx-memory-board.js';
 import {RTC_PHASES_PER_SECOND} from '../src/experimental/i80386dx-rtc.js';
@@ -544,4 +545,24 @@ test('a PC with every option starts, restarts and keeps the vectors its bootstra
     // INT 41h's table lies in the hard-disk BIOS, which has taken INT 13h over.
     assert.deepEqual([starts, extended], [2, 2048]);
     assert.ok(disk >= 0x2300 && disk < 0x2a00 && diskette >= 0x2300 && diskette < 0x2a00, `${disk} ${diskette}`);
+});
+
+test('the cursor blinks on a copy of the text, and only shown bytes make a new picture', () => {
+    const card = new Wired386DXCGA(), bytes = new Uint8Array(0x4000);
+    card.reset(0);
+    for (let address = 0; address < bytes.length; address += 2) bytes.set([0x20, 0x07], address);
+    const FRAMES = Math.round(RTC_PHASES_PER_SECOND / 60) * 8;
+    const render = phases => card.render(address => bytes[address], phases);
+    card.write(8, 0x29);
+    const shown = render(0), before = shown.rgba.slice();
+    assert.equal(render(FRAMES - 1), shown);
+    bytes[4000] = 0x41;
+    assert.equal(render(0), shown, 'the byte after the last line is not on the screen');
+    const hidden = render(FRAMES);
+    assert.notEqual(hidden, shown);
+    assert.ok(Buffer.from(shown.rgba.buffer).equals(Buffer.from(before.buffer)), 'a kept picture stays as it was');
+    assert.ok(before.some((value, index) => value !== hidden.rgba[index]), 'the cursor was on the screen');
+    assert.equal(render(FRAMES * 2 - 1), hidden);
+    bytes[0] = 0x41;
+    assert.notEqual(render(FRAMES), hidden);
 });
