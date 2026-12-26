@@ -387,6 +387,13 @@ test('the picture follows palette, start address, cursor and video enable', () =
         text.runPhases(400000);
     }
     assert.deepEqual([...pictures].sort(), [0, 64]);
+    // About 160,000 phases make a frame, and the cursor turns every eight frames.
+    const drawn = Array.from({length: 100}, () => {
+        text.runPhases(100000);
+        return text.renderDisplay();
+    });
+    const changes = drawn.filter((picture, index) => index && picture !== drawn[index - 1]).length;
+    assert.ok(changes >= 7 && changes <= 8, `${changes} pictures`);
 
     // Codes 00h and FFh are blank, as is the space.
     const blank = run(`${mode(3)} ${bios(0x0100, {cx: 0x2000})} ${bios(0x0900, {bx: 7, cx: 5})} ${at(1, 0)} ${bios(0x09ff, {bx: 7, cx: 5})}`);

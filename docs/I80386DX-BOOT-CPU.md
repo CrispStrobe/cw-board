@@ -1764,7 +1764,8 @@ SRAM at B8000h to the card's 16 KiB. With the floppy BIOS it needs
 `systemServices` and COM1. The retrace bits of port 3DAh follow the board's
 phases, about 60 frames a second. `renderDisplay()` returns the picture as RGBA
 pixels with its size and mode, and null without the card or on a board whose
-memory wiring was not recovered. `readTextScreen()` follows the card's start
+memory wiring was not recovered. It returns the same object until the picture
+changes, so that a viewer can call it for each frame. `readTextScreen()` follows the card's start
 address and 40 columns, and is null in a graphics mode.
 
 The ROM starts the card in mode 3 and offers INT 10h for modes 0 to 6: cursor,

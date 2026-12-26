@@ -22,6 +22,9 @@ const PHASES_PER_FRAME = Math.round(RTC_PHASES_PER_SECOND / 60);
  */
 export class Wired386DXCGA {
     #card = new CGACard(RTC_PHASES_PER_SECOND);
+    #bytes = new Uint8Array(CGA_MEMORY_BYTES);
+    #settings = null;
+    #picture = null;
 
     reset(phases) {
         this.#card.reset();
@@ -44,10 +47,31 @@ export class Wired386DXCGA {
         return {columns: mode & WIDE_TEXT ? 80 : 40, start: startAddr * 2, graphics: (mode & GRAPHICS) !== 0};
     }
 
-    /** The picture as RGBA pixels; `cellAt` reads a byte of the 16 KiB. */
-    render(cellAt, phases) {
-        const {mode, color, startAddr, cursorAddr, cursorStart, cursorEnd, crtc} = this.#card.getVideoState();
-        const frame = Math.floor(phases / PHASES_PER_FRAME);
+    /**
+     * The picture as RGBA pixels; `byteAt` reads a byte of the 16 KiB. The same object comes back
+     * as long as the picture has not changed.
+     */
+    render(byteAt, phases) {
+        const video = this.#card.getVideoState(), frame = Math.floor(phases / PHASES_PER_FRAME);
+        const {mode, color, startAddr, cursorAddr, cursorStart, cursorEnd, crtc} = video;
+        const settings = [mode, color, startAddr, cursorAddr, cursorStart, cursorEnd, ...crtc,
+            mode & GRAPHICS ? 0 : Math.floor(frame / CURSOR_FRAMES) & 3].join();
+        let changed = settings !== this.#settings;
+        for (let address = 0; address < CGA_MEMORY_BYTES; address++) {
+            const byte = byteAt(address);
+            if (byte === this.#bytes[address]) continue;
+            this.#bytes[address] = byte;
+            changed = true;
+        }
+        if (changed) {
+            this.#settings = settings;
+            this.#picture = this.#draw(video, frame);
+        }
+        return this.#picture;
+    }
+
+    #draw({mode, color, startAddr, cursorAddr, cursorStart, cursorEnd, crtc}, frame) {
+        const cellAt = address => this.#bytes[address];
         const start = startAddr * 2;
         const wide = (mode & WIDE_TEXT) !== 0;
         if (mode & GRAPHICS) {

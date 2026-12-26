@@ -3318,10 +3318,18 @@ export function createI80386DXMemoryBoard({
         },
         /**
          * The picture of the CGA as `{mode, width, height, rgba}`, with the mode number of the BIOS.
+         * The object stays the same until the picture changes, so don't draw into it.
          * Null on a board without the card, or where the wiring of its memory is not known.
          */
         renderDisplay() {
-            return display && memoryMap?.text ? display.render(displayByte, phases) : null;
+            if (!display || !memoryMap?.text) return null;
+            // As displayByte, with the chips looked up once for the 16 KiB.
+            const lanes = memoryMap.text.map(({id, order}) => ({mem: memories.get(id).state.mem, order}));
+            return display.render(index => {
+                const {mem, order} = lanes[index & 3];
+                const offset = ((WIRED_TEXT_BASE & 0xffff) + (index & (textBytes - 1))) >>> 2;
+                return order ? order.load[mem[order.offsets[offset]]] : mem[offset];
+            }, phases);
         },
         exportHardDiskImage(drive = 0) { return ata?.exportImage(drive) ?? null; },
         exportFloppyImage() { return diskette?.exportImage() ?? null; },
