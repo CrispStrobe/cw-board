@@ -106,6 +106,27 @@ for (const backend of ['reference', 'compiled']) {
         assert.throws(() => board.requestDMA({kind: 'memory-read', address: 0x3fffe, width: 4}), /fit in SRAM/);
     });
 
+    test(`${backend}: word and raw DMA reach the memory from 1 MiB up`, () => {
+        const options = {sramBytes: 0xa0000, extendedMemory: true};
+        const rom = createI80386DX8237WordWrapROM();
+        rom[rom.findIndex((byte, at) => byte === 0xb0 && rom[at + 1] === 3 && rom[at + 2] === 0xe6 && rom[at + 3] === 0x89) + 1] = 0x2f;
+        const board = boot(backend, {rom, ...options});
+        assert.ok(board.stageDMA8237(words, {channel: 6}));
+        assert.deepEqual(transfers(board, 2), [0x2ffffe, 0x2e0000]);
+        const at = address => board.inspectMemory(`xram${address & 3}`).bytes[(address & 0x1fffff) >>> 2];
+        assert.deepEqual([0x2ffffe, 0x2fffff, 0x2e0000, 0x2e0001].map(at), [0xef, 0xcd, 0xab, 0x89]);
+
+        const raw = boot(backend, {atDMA: false, dma: true, ...options});
+        assert.equal(raw.runPhases(240).cpu.status, 'halted');
+        assert.ok(raw.requestDMA({kind: 'memory-write', address: 0x100001, width: 4, value: 0x89abcdef}));
+        assert.deepEqual(transfers(raw, 2), [0x100001, 0x100004]);
+        assert.ok(raw.requestDMA({kind: 'memory-read', address: 0x100001, width: 4}));
+        assert.equal(raw.runPhases(160).dma.readValue, 0x89abcdef);
+        for (const address of [0x9fffe, 0xa0000, 0xffffe, 0x2ffffe]) {
+            assert.throws(() => raw.requestDMA({kind: 'memory-read', address, width: 4}), /fit in SRAM/);
+        }
+    });
+
     test(`${backend}: the selected word page must be backed by SRAM`, () => {
         const board = boot(backend, {rom: createI80386DX8237WordWrapROM(), sramBytes: 0x20000});
         assert.ok(board.stageDMA8237(words, {channel: 6}));

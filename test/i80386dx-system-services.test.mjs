@@ -283,13 +283,13 @@ test('compiled: without the system services, text functions the screen cannot sh
     }
 });
 
-test('the system services change only the entry jump and vectors and add their handlers to the ROM', () => {
+test('the system services change only the entry jump, vectors and disk scratch and add their handlers to the ROM', () => {
     const options = {int13: true, serialTeletype: true, pit: true, rtc: true, atPIC: true, npx: true};
     const stock = createI80386DXFloppyBootROM(options);
     const extended = createI80386DXFloppyBootROM({...options, systemServices: true});
     const changed = [...stock.keys()].filter(index => stock[index] !== extended[index]);
     assert.ok(changed.length > 0);
-    assert.ok(changed.every(index => (index >= 0x100 && index < 0x103) || (index >= 0x800 && index < 0xa00) || (index >= 0x1b00 && index < 0x1d80) || (index >= 0x1d80 && index < 0x1e20) || index === 0xfffe));
+    assert.ok(changed.every(index => (index >= 0x100 && index < 0x103) || (index >= 0x200 && index < 0x700) || (index >= 0x800 && index < 0xa00) || (index >= 0x1b00 && index < 0x1d80) || (index >= 0x1d80 && index < 0x1e20) || index === 0xfffe));
     assert.throws(() => run('compiled', 'int 15h\nhlt', {systemServices: false}), {code: 'UNINITIALIZED_BOOT_VECTOR'});
     assert.throws(() => createI80386DXMemoryBoard({enabled: true, systemServices: true}), /systemServices requires/);
 });
@@ -479,5 +479,65 @@ for (const backend of ['reference', 'compiled']) {
         assert.equal(result.postByte, 0x5a);
         const output = Buffer.from(board.drainSerial()).toString('latin1');
         assert.equal(output.slice(output.indexOf('X')), 'X\x1b[0;37;40m\x1b[2J\x1b[01;01H\x1b[?25hY\x1b[26;01H');
+    });
+}
+
+// The sector covers the bytes where the stock ROM keeps its disk scratch.
+const readLow = offset => `
+        xor ax,ax
+        mov ds,ax
+        mov es,ax
+        mov ss,ax
+        mov sp,7000h
+        mov cx,2
+    again:
+        push cx
+        mov ax,0201h
+        mov bx,${offset}
+        mov cx,1
+        mov dx,0
+        int 13h
+        pop cx
+        jc refused
+        cmp ax,1
+        jne failed
+        loop again
+        mov ah,8
+        mov dx,0
+        int 13h
+        jc failed
+        xor ax,ax
+        mov es,ax
+        test byte ptr [43eh],80h
+        jz failed
+        cld
+        mov si,7c00h
+        mov di,${offset}
+        mov cx,100h
+        db 0f3h
+        cmpsw
+        jne failed
+        mov al,5ah
+        jmp report
+    refused:
+        mov al,ah
+        jmp report
+    failed:
+        mov al,0ffh
+    report:
+        out 80h,al
+        hlt
+    `;
+
+for (const backend of ['reference', 'compiled']) {
+    test(`${backend}: INT 13h reads to 0500h, where boot loaders put a directory or a kernel`, () => {
+        const post = (offset, options) => {
+            const result = run(backend, readLow(offset), options, 60000);
+            assert.equal(result.cpu.status, 'halted');
+            return result.postByte;
+        };
+        assert.equal(post('500h'), 0x5a);
+        assert.equal(post('4ffh'), 0x09);
+        assert.equal(post('500h', {systemServices: false}), 0x09);
     });
 }

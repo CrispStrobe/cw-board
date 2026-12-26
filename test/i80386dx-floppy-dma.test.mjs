@@ -130,3 +130,55 @@ for (const backend of ['reference', 'compiled']) {
 test('floppy media geometry must match its image size', () => {
     assert.throws(() => boot('compiled', {floppyImage: new Uint8Array(511)}), /image size must match/);
 });
+
+// The page register and the word page register each reach the memory from 1 MiB up.
+const extendedBoard = {sramBytes: 0xa0000, extendedMemory: true};
+const extendedBytes = (board, address, length) => {
+    const banks = [0, 1, 2, 3].map(lane => board.inspectMemory(`xram${lane}`).bytes);
+    return Uint8Array.from({length}, (_, index) => banks[(address + index) & 3][((address + index) & 0x1fffff) >>> 2]);
+};
+
+function pagedROM(page, setup = []) {
+    const rom = createI80386DXFloppyROM();
+    const at = rom.findIndex((_, start) => [0xb0, 0x00, 0xe6, 0x81].every((byte, index) => rom[start + index] === byte));
+    rom[at + 1] = page;
+    rom.copyWithin(0x100 + setup.length, 0x100, 0x400);
+    rom.set(setup, 0x100);
+    return rom;
+}
+
+test('a diskette sector reaches extended memory, the same way for every backend and batch length', () => {
+    const {floppyImage} = createI80386DXFloppyDemoImage();
+    const states = [['reference', 1], ['compiled', 1], ['compiled', 33], ['compiled', 5000]].map(([backend, budget]) => {
+        const board = boot(backend, {rom: pagedROM(0x2f), ...extendedBoard});
+        let state = board.snapshot();
+        while (state.cpu.status !== 'halted') {
+            assert.ok(state.phases < 20000, 'the program did not end');
+            state = board.runPhases(budget);
+        }
+        assert.equal(state.isa8237.transferred, 512);
+        assert.deepEqual(extendedBytes(board, 0x2f0600, 512), floppyImage);
+        assert.deepEqual(read(board, 0x600, 4), new Uint8Array(4));
+        return state;
+    });
+    for (const state of states) assert.deepEqual(state, states[0]);
+});
+
+test('the A20 gate acts on DMA addresses too', () => {
+    for (const budget of [1, 5000]) {
+        // Close the gate in port 92h first.
+        const board = boot('compiled', {rom: pagedROM(0x10, [0xb0, 0x00, 0xe6, 0x92]), ...extendedBoard});
+        let state = board.snapshot();
+        while (state.cpu.status !== 'halted') state = board.runPhases(budget);
+        assert.deepEqual(read(board, 0x600, 512), createI80386DXFloppyDemoImage().floppyImage);
+        assert.deepEqual(extendedBytes(board, 0x100600, 4), new Uint8Array(4));
+    }
+});
+
+test('DMA pages without memory still fault', () => {
+    for (const [page, options] of [[0x0a, extendedBoard], [0x0f, extendedBoard], [0x30, extendedBoard], [0x10, {sramBytes: 0xa0000}]]) {
+        assert.throws(() => boot('compiled', {rom: pagedROM(page), ...options}).runPhases(20000), /UNSUPPORTED_DMA_PAGE/);
+    }
+    const large = boot('compiled', {rom: pagedROM(0x4f), sramBytes: 0xa0000, extendedMemory: 0x400000});
+    assert.equal(large.runPhases(20000).isa8237.transferred, 512);
+});

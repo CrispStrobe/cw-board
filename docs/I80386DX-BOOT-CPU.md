@@ -532,7 +532,10 @@ The default 64 KiB topology keeps the original connections.
 The primary DMA counter wraps within a 64 KiB page. The secondary
 counts words, can cross the 64 KiB midpoint, and wraps within a 128 KiB
 page without changing the page latch. DMA page programming beyond the
-installed SRAM raises a fault. See the [IBM AT Technical Reference](https://bitsavers.org/pdf/ibm/pc/at/6139362_PC_AT_Technical_Reference_Sep85.pdf#page=26).
+installed SRAM raises a fault. With `extendedMemory`, the pages from 10h up
+reach the memory there. The addresses pass the A20 gate like those of the CPU,
+so a closed gate moves them down by 1 MiB. Linux keeps its diskette buffer above
+1 MiB. See the [IBM AT Technical Reference](https://bitsavers.org/pdf/ibm/pc/at/6139362_PC_AT_Technical_Reference_Sep85.pdf#page=26).
 
 ```sh
 node scripts/run-i80386dx-memory-board.mjs --experimental --pga --compiled --at-dma-wrap
@@ -699,8 +702,8 @@ and [multitrack write notes](https://fd.lod.bz/rbil/interrup/bios/1303.html).
 The service saves the guest's DS and uses segment zero for its scratch
 area and BIOS status. The interrupt frame stays on the guest's stack,
 including when the boot loader changes SS after relocating.
-The physical range computed from ES:BX must start at or above `0552h`,
-fit in installed SRAM, and stay within one 64 KiB DMA page. The BIOS
+The physical range computed from ES:BX must start at or above `0552h`
+(or `0500h` with `systemServices`, as described below), fit in installed SRAM, and stay within one 64 KiB DMA page. The BIOS
 also checks the active stack range, including the space used by a nested
 wired timer IRQ. The last byte may sit at the end of the DMA page.
 Equivalent segment:offset pairs select the same page and offset. On success the service returns the sector
@@ -1628,6 +1631,14 @@ so the stock ROM keeps its bytes and faults on all of these. The command
 line has it as `--system-services`. The native timer lacks the read-back
 command, so the wait faults there.
 
+With `systemServices`, INT 13h keeps its scratch bytes at 04B0h to 04CCh, the
+controller's result bytes at 0442h and the arrival of IRQ6 in bit 7 of 043Eh,
+as in the [BIOS data area](https://stanislavs.org/helppc/bios_data_area.html). Reads
+and writes may then start at 0500h, where some boot loaders put a directory or a
+kernel. ELKS 0.9.2 loads its kernel there; it boots to a shell and runs its own
+diskette, disk, keyboard, screen and timer drivers on the board. The stock ROM
+has its scratch at 0520h to 0551h and refuses such a buffer.
+
 With `systemServices`, INT 19h and a jump to the reset address also restart
 a running system, as `FDAPM WARMBOOT` does. The ROM resets the floppy
 controller and takes drive A back to track 0 before the usual bootstrap,
@@ -2103,9 +2114,13 @@ interrupt faults, while its flags in register C can be polled. With `nmi`, the
 switch reaches the CPU through this part, and bit 7 of port 70h masks it.
 Unmasking while the switch is high gives the CPU an edge. RESET clears the mask,
 whereas an AT starts with NMI masked.
-Daylight saving, the square wave and invalid dates fault too. Without the
-option the board has neither the part nor the ports, and its ROM and
-checkpoints are unchanged.
+A divider reset, codes 6 and 7 in bits 4 to 6 of register A, stops the clock;
+its next second begins half a second after the release. Linux sets the time this
+way: 1.0.9 and 2.0.30 boot to a shell on a board with 4 MiB of extended memory
+and a hard disk, and 1.0.9 partitions, formats and swaps to a second disk. It
+reads the year 00 as 1900. The other divider codes, daylight saving, the square
+wave and invalid dates fault. Without the option the board has neither the part
+nor the ports, and its ROM and checkpoints are unchanged.
 
 ```sh
 node --test test/i80386dx-rtc.test.mjs

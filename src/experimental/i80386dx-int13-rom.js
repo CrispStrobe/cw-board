@@ -6,6 +6,17 @@ export const WIRED_DISKETTE_PARAMETERS = 0x700;
 const FLOPPY_IRQ_PENDING = 0x54a;
 const BIOS_RESERVED_END = 0x552; // IVT, BIOS data, disk scratch and reserved space
 
+// With the system services, the disk scratch sits where a PC keeps it, below
+// 0500h. Boot loaders read a directory or a kernel to 0500h.
+const BIOS_DATA_END = 0x500;
+const SEEK_STATUS = 0x43e;         // Bit 7: IRQ6 arrived
+const CONTROLLER_STATUS = 0x442;   // The seven result bytes, formerly at 0520h
+const SCRATCH = 0x4b0;             // Formerly at 0530h
+const biosDataScratch = source => source.replace(/\[05([2-4])([0-9a-f])h\]/g, (_, page, digit) => {
+    const offset = parseInt(page + digit, 16) - 0x20;
+    return `[${offset < 0x10 ? CONTROLLER_STATUS + offset : SCRATCH + offset - 0x10}]`;
+});
+
 const LEGACY_FORMAT_TYPES = {'320k': 1, '360k': 1, '1.2m': 3, '720k': 4};
 const BIOS_DISKETTE_TYPES = {'160k': 1, '180k': 1, '320k': 1, '360k': 1, '720k': 3, '1.2m': 2, '1.44m': 4, '2.88m': 6};
 
@@ -29,13 +40,13 @@ export function wiredDisketteParameters(spec) {
     };
 }
 
-export function assembleWiredFloppyIRQ(entry) {
+export function assembleWiredFloppyIRQ(entry, {biosData = false} = {}) {
     return assembleRaw(`
         push ax
         push ds
         xor ax,ax
         mov ds,ax
-        mov byte ptr [${FLOPPY_IRQ_PENDING}],1
+        ${biosData ? `or byte ptr [${SEEK_STATUS}],80h` : `mov byte ptr [${FLOPPY_IRQ_PENDING}],1`}
         mov al,20h
         out 20h,al
         pop ds
@@ -46,21 +57,22 @@ export function assembleWiredFloppyIRQ(entry) {
 
 // The bootstrap has initialized drive A, the DMA cascade and IRQ6.
 // Use segment zero for BIOS data and keep the interrupt frame on the guest stack.
-export function assembleWiredInt13(diskette = null, sramBytes = 0x10000) {
+export function assembleWiredInt13(diskette = null, sramBytes = 0x10000, {biosData = false} = {}) {
     const dmaPages = sramBytes >>> 16;
     const lastSector = diskette ? diskette.cx & 0x3f : 63;
     const supportsDiskChange = diskette !== null && (diskette.cx >>> 8) > 0;
     const lastHead = diskette ? diskette.dx >>> 8 : 0;
     const formatGap = diskette?.table[7] ?? 0x6c;
     const formatFill = diskette?.table[8] ?? 0xf6;
-    const clearFloppyIRQ = `mov byte ptr [${FLOPPY_IRQ_PENDING}],0`;
+    const reservedEnd = biosData ? BIOS_DATA_END : BIOS_RESERVED_END;
+    const clearFloppyIRQ = biosData ? `and byte ptr [${SEEK_STATUS}],7fh` : `mov byte ptr [${FLOPPY_IRQ_PENDING}],0`;
     // A timer interrupt can wake HLT while the controller is still busy.
     const waitForFloppyIRQ = label => `
     ${label}:
         sti
         hlt
         cli
-        cmp byte ptr [${FLOPPY_IRQ_PENDING}],0
+        ${biosData ? `test byte ptr [${SEEK_STATUS}],80h` : `cmp byte ptr [${FLOPPY_IRQ_PENDING}],0`}
         je ${label}
     `;
     // A controller reset queues one SENSE INTERRUPT reply per drive.
@@ -70,7 +82,7 @@ export function assembleWiredInt13(diskette = null, sramBytes = 0x10000) {
         in al,dx
         in al,dx
     `).join('');
-    return assembleRaw(`
+    const source = `
         push ds
         push ax
         xor ax,ax
@@ -222,7 +234,7 @@ export function assembleWiredInt13(diskette = null, sramBytes = 0x10000) {
         cmp al,0
         jne check_end
         mov ax,[0544h]
-        cmp ax,${BIOS_RESERVED_END}
+        cmp ax,${reservedEnd}
         jae check_end
         jmp bad_buffer
     check_end:
@@ -675,7 +687,8 @@ export function assembleWiredInt13(diskette = null, sramBytes = 0x10000) {
         pop es
         pop bx
         ret
-    `, WIRED_INT13_ENTRY);
+    `;
+    return assembleRaw(biosData ? biosDataScratch(source) : source, WIRED_INT13_ENTRY);
 }
 
 export function assembleInt13BootSector({count = 1, cylinder = 0, head = 0, segment = 0, offset = 0x8000} = {}) {

@@ -195,6 +195,48 @@ test('reading register C clears it, and catching up in steps changes nothing', (
     assert.equal(whole.peek(1), 0);
 });
 
+test('a divider reset stops the clock, which goes on half a second after its release', () => {
+    const create = () => new Wired386DXRTC({memoryKiB: 64, disketteType: 0, equipment: 0, interrupts: true});
+    let clock = create();
+    const writeRegister = (register, value) => {
+        clock.write(0, register);
+        clock.validate(1, true, value);
+        clock.write(1, value);
+    };
+    writeRegister(0x0b, 0x12);
+    clock.sync(RTC_PHASES_PER_SECOND - 5);
+    writeRegister(0x0a, 0x76);
+    assert.equal(clock.peek(1), 0x76);
+    assert.equal(clock.read(1), 0x76);
+    assert.equal(clock.wakeAt, Infinity);
+    const stopped = 4 * RTC_PHASES_PER_SECOND;
+    clock.sync(stopped);
+    const state = clock.getState();
+    clock = create();
+    clock.setState(state);
+    assert.equal(clock.read(1), 0x76);
+    assert.equal(clock.secondsAt(stopped + RTC_PHASES_PER_SECOND), RTC_FIRST_SECOND);
+    writeRegister(0x0a, 0x26);
+    assert.equal(clock.read(1), 0x26);
+    const update = stopped + RTC_PHASES_PER_SECOND / 2;
+    assert.equal(clock.wakeAt, update);
+    clock.sync(update - 1);
+    assert.equal(clock.interruptLevel, 0);
+    clock.sync(update);
+    assert.equal(clock.interruptLevel, 1);
+    assert.equal(clock.secondsAt(update), RTC_FIRST_SECOND + 1);
+    assert.throws(() => writeRegister(0x0a, 0x06), /UNSUPPORTED_RTC_ACCESS|divider/);
+});
+
+for (const backend of ['reference', 'compiled']) {
+    test(`${backend}: a program sets the time as Linux does`, () => {
+        // Set mode, divider reset, a new minute, then both registers back.
+        const program = [...write(0x0b, 0x82), ...write(0x0a, 0x76), ...write(0x02, 0x30), ...write(0x0b, 0x02), ...write(0x0a, 0x26)];
+        assert.equal(finish(backend, [...program, ...read(0x02), ...post]), 0x30);
+        assert.equal(finish(backend, [...write(0x0a, 0x76), 0xe4, 0x71, ...post]), 0x76);
+    });
+}
+
 test('a drawn clock works like the stock one', () => {
     const program = [...read(0x07), ...post];
     const stock = createBoard('compiled', program);
