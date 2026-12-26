@@ -1759,6 +1759,29 @@ own choice, since it has no extended data area. On an installed FreeDOS 1.4 the
 CuteMouse driver finds the mouse, and a click opens the File menu of `EDIT`. The
 command line has no mouse, since its terminal only sends characters.
 
+`cga` adds a color graphics adapter at ports 3D0h to 3DFh. It widens the text
+SRAM at B8000h to the card's 16 KiB. With the floppy BIOS it needs
+`systemServices` and COM1. The retrace bits of port 3DAh follow the board's
+phases, about 60 frames a second. `renderDisplay()` returns the picture as RGBA
+pixels with its size and mode, and null without the card or on a board whose
+memory wiring was not recovered. `readTextScreen()` follows the card's start
+address and 40 columns, and is null in a graphics mode.
+
+The ROM starts the card in mode 3 and offers INT 10h for modes 0 to 6: cursor,
+scrolling, characters, strings, pixels, palette and teletype. INT 1Fh points to
+the upper half of its 8 by 8 font, and the lower half is at F000:FA6E. The
+80-column text modes keep their copy on COM1; the others only go to the card.
+
+On the command line the card is `--cga`, with `--system-services`.
+`--save-picture=path.ppm` writes the picture at the end of the run to a new file.
+
+On an installed FreeDOS 1.4, `EDIT`, `MODE CO40`, `MODE BW80` and `DEBUG` run on
+the card, and CuteMouse draws its pointer in the graphics modes. The copy of the
+memory at BC000h, snow, the light pen and BIOS text pages above 0 are left out.
+`renderDisplay()` reads the SRAM directly instead of over address wires from the
+6845. The register tables and BIOS details have not been checked against a real
+card.
+
 `hardDisk` adds an IDE hard disk as drive 80h, with ports 1F0h to 1F7h and 3F6h
 and its interrupt on IRQ14. It takes a raw image with its geometry, as in
 `{image, cylinders, heads, sectors}`, up to 1,024 cylinders of 16 heads and 63

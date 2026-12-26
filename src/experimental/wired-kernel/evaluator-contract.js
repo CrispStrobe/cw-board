@@ -52,9 +52,10 @@ export function createHarrisBusOwner({id='bus_owner',dmaTransfer=false}={}) {
     }},{kind:'bus-owner',dmaTransfer});
 }
 
-export function create386DXMemoryDecoder({romLowAlias, sramBytes, textMemory, extendedMemory = false}) {
+export function create386DXMemoryDecoder({romLowAlias, sramBytes, textMemory, textBytes = WIRED_TEXT_PAGE_BYTES, extendedMemory = false}) {
     if (![0x10000, 0x20000, 0x40000, 0xa0000].includes(sramBytes) ||
         typeof romLowAlias !== 'boolean' || typeof textMemory !== 'boolean' ||
+        ![0x1000, 0x4000].includes(textBytes) ||
         (extendedMemory && sramBytes !== 0xa0000)) {
         throw new RangeError('386DX decoder configuration');
     }
@@ -77,7 +78,7 @@ export function create386DXMemoryDecoder({romLowAlias, sramBytes, textMemory, ex
         const memory = mode === 1;
         const write = writeLevel === 1;
         const ram = memory && address >= 0 && address < sramBytes;
-        const text = textMemory && memory && address >= WIRED_TEXT_BASE && address < WIRED_TEXT_BASE + WIRED_TEXT_PAGE_BYTES;
+        const text = textMemory && memory && address >= WIRED_TEXT_BASE && address < WIRED_TEXT_BASE + textBytes;
         const extended = extendedMemory && memory && address >= I80386DX_EXTENDED_BASE &&
             address < extendedEnd;
         const sram = ram || text || extended;
@@ -120,6 +121,6 @@ export function create386DXMemoryDecoder({romLowAlias, sramBytes, textMemory, ex
             return () => decode(address(), mode(), write(), readLane);
         }
     }, {kind: '386dx-memory-decoder', romLowAlias, sramBytes, textMemory,
-        textBase: WIRED_TEXT_BASE, textBytes: WIRED_TEXT_PAGE_BYTES,
+        textBase: WIRED_TEXT_BASE, textBytes,
         ...(extendedMemory ? {extendedMemory} : {})});
 }

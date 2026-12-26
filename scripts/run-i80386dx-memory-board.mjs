@@ -139,6 +139,9 @@ if (!process.argv.includes('--experimental')) {
         Number(extendedOptions[0].slice('--extended-memory='.length)) * 1024);
     const openBus = process.argv.includes('--open-bus');
     const textScreen = process.argv.includes('--text-screen');
+    const cga = process.argv.includes('--cga');
+    const pictureOptions = process.argv.filter(arg => arg === '--save-picture' || arg.startsWith('--save-picture='));
+    const savePicture = pictureOptions[0]?.slice('--save-picture='.length);
     const rtcOptions = process.argv.filter(arg => arg === '--rtc' || arg.startsWith('--rtc='));
     const rtc = rtcOptions.length > 0;
     // The board's clock has no time zone, so read the given time as it stands.
@@ -241,6 +244,12 @@ if (!process.argv.includes('--experimental')) {
     } else if (openBus && (!imagePath || nativeBusPath !== undefined)) {
         console.error('Use --open-bus with --floppy-image and the JavaScript bus.');
         process.exitCode = 1;
+    } else if (cga && (!systemServices || nativeBusPath !== undefined)) {
+        console.error('Use --cga with --system-services and the JavaScript bus.');
+        process.exitCode = 1;
+    } else if (pictureOptions.length && (!cga || pictureOptions.length > 1 || !savePicture)) {
+        console.error('Use one --save-picture=path.ppm with --cga.');
+        process.exitCode = 1;
     } else if (timing && !imagePath) {
         console.error('Use --timing with --floppy-image.');
         process.exitCode = 1;
@@ -275,7 +284,7 @@ if (!process.argv.includes('--experimental')) {
     else if (imagePath) await runFloppyImage(netBackend, cpuPackage, imagePath, {
         phaseBudget, ramKiB, timing, serialReplies, serialUntil, serialMatch, saveFloppy, progressPhases, freedosShell,
         nextFloppyPaths, hardDiskPath, hardDiskCHS, saveHardDisk, bootHardDisk, secondDiskPath, secondDiskCHS, saveSecondDisk,
-        saveCheckpoint, resumeCheckpoint, nativeBusPath, nativeUARTPath, nativePITPath, speaker, refreshTimer, keyboard, rtc, rtcSeconds, atPIC, npx, systemServices, extendedMemory, openBus, textScreen, terminal, terminalBudget: budgetOptions.length ? phaseBudget : Infinity
+        saveCheckpoint, resumeCheckpoint, nativeBusPath, nativeUARTPath, nativePITPath, speaker, refreshTimer, keyboard, rtc, rtcSeconds, atPIC, npx, systemServices, extendedMemory, openBus, textScreen, cga, savePicture, terminal, terminalBudget: budgetOptions.length ? phaseBudget : Infinity
     });
     else if (floppyWrite || floppyBIOSWrite) runFloppyWrite(netBackend, cpuPackage, floppyBIOSWrite);
     else if (floppyBoot) runFloppyBoot(netBackend, cpuPackage);
@@ -367,7 +376,7 @@ function writeNewFile(path, bytes) {
 async function runFloppyImage(netBackend, cpuPackage, path, {
     phaseBudget, ramKiB, timing, serialReplies, serialUntil, serialMatch, saveFloppy, progressPhases, freedosShell,
     nextFloppyPaths, hardDiskPath, hardDiskCHS, saveHardDisk, bootHardDisk, secondDiskPath, secondDiskCHS, saveSecondDisk,
-    saveCheckpoint, resumeCheckpoint, nativeBusPath, nativeUARTPath, nativePITPath, speaker, refreshTimer, keyboard, rtc, rtcSeconds, atPIC, npx, systemServices, extendedMemory, openBus, textScreen, terminal, terminalBudget
+    saveCheckpoint, resumeCheckpoint, nativeBusPath, nativeUARTPath, nativePITPath, speaker, refreshTimer, keyboard, rtc, rtcSeconds, atPIC, npx, systemServices, extendedMemory, openBus, textScreen, cga, savePicture, terminal, terminalBudget
 }) {
     const startup = timing ? performance.now() : 0;
     let floppyImage, floppyGeometry;
@@ -417,7 +426,7 @@ async function runFloppyImage(netBackend, cpuPackage, path, {
         };
         board = createI80386DXMemoryBoard({
             enabled: true, netBackend, cpuPackage, sramBytes: ramKiB * 1024, atDMA: true, floppy: true, pit: true, speaker, refreshTimer, rtc, rtcSeconds, atPIC, npx, systemServices, extendedMemory, openBus, resetPort: systemServices && nativeBusPath === undefined,
-            keyboard, keyboardIRQ: systemServices && nativeBusPath === undefined,
+            cga, keyboard, keyboardIRQ: systemServices && nativeBusPath === undefined,
             pic: true, interrupts: true, com1: true, floppyBIOS: true, floppyImage, floppyGeometry,
             floppyWritable: saveFloppy !== undefined, hardDisk, checkpoint: restored,
             nativeBusModule: loadKernel(nativeBusPath),
@@ -568,6 +577,18 @@ async function runFloppyImage(netBackend, cpuPackage, path, {
     serial += Buffer.from(board.drainSerial()).toString('latin1');
     const report = {netBackend, cpuPackage, phaseBudget, ramKiB, outcome, floppyGeometry, serial, ...result};
     if (textScreen) report.textScreen = board.readTextScreen();
+    if (savePicture) {
+        const {mode, width, height, rgba} = board.renderDisplay();
+        try {
+            writeNewFile(savePicture, Buffer.concat([
+                Buffer.from(`P6 ${width} ${height} 255\n`), Buffer.from(rgba.filter((_, index) => (index & 3) !== 3))
+            ]));
+            report.savedPicture = {path: savePicture, mode, width, height};
+        } catch (error) {
+            console.error(`Could not save the picture: ${error.message}`);
+            process.exitCode = 1;
+        }
+    }
     if (serialReplies.length) report.serialInputBytes = serialInputBytes;
     if (serialUntil !== undefined) report.serialMarkerReached = serialMarkerReached;
     if (rates) report.timing = {startupMilliseconds, ...rates};
