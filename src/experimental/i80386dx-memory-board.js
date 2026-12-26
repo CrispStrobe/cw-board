@@ -408,13 +408,13 @@ export function createI80386DXFloppyBootROM({cascade = true, int13 = false, flop
     }
     rom.set(program, bootstrap);
     if (int13) {
-        rom.set(assembleWiredFloppyIRQ(0x200), 0x200);
+        rom.set(assembleWiredFloppyIRQ(0x200, {biosData: systemServices}), 0x200);
         rom.set(biosDataWordInterrupt(BIOS_CONVENTIONAL_MEMORY_KIB), WIRED_MEMORY_SIZE_ENTRY);
         rom.set(biosDataWordInterrupt(BIOS_EQUIPMENT_WORD), WIRED_EQUIPMENT_ENTRY);
         rom.set(assembleWiredClock({rtc, alarm: atPIC}), clockEntry);
         rom[WIRED_TIMER_HOOK_ENTRY] = 0xcf; // Default INT 1Ch handler returns immediately.
         if (pit) rom.set(assembleWiredTimerIRQ(), WIRED_TIMER_IRQ_ENTRY);
-        const diskBIOS = assembleWiredInt13(diskette, sramBytes);
+        const diskBIOS = assembleWiredInt13(diskette, sramBytes, {biosData: systemServices});
         if (WIRED_INT13_ENTRY + diskBIOS.length > 0x800) {
             throw new RangeError('disk BIOS overlaps the floppy bootstrap');
         }

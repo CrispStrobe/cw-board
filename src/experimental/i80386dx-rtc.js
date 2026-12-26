@@ -7,11 +7,16 @@ const RTC_END_SECOND = Date.UTC(2100, 0, 1) / 1000;
 // The PIT runs at 1.193182 MHz, and one of its clocks is eight bus phases.
 export const RTC_PHASES_PER_SECOND = 1193182 * 8;
 
+const STATUS_A = 0x0a;
 const STATUS_B = 0x0b;
 const STATUS_C = 0x0c;
 const INTERRUPT_ENABLES = 0x70;
 const INTERRUPT_REQUEST = 0x80;
 const CENTURY = 0x32;
+// Divider codes 11x stop the clock. Its first update follows the release by half a second.
+const DIVIDER = 0x70;
+const DIVIDER_RESET = 0x60;
+const DIVIDER_RUN = 0x20;
 
 // Hard disk type 47, whose geometry the BIOS holds, for none, one or two disks.
 const USER_DISK_TYPES = [[], [[0x12, 0xf0], [0x19, 47]], [[0x12, 0xff], [0x19, 47], [0x1a, 47]]];
@@ -36,6 +41,8 @@ export class Wired386DXRTC {
     #syncedAt = 0;
     // Bit 7 of port 70h, which keeps NMI from the CPU.
     #nmiMasked = false;
+    // The divider bits of register A while they hold the clock, or zero.
+    #held = 0;
     #interrupts;
     // The first phase that can move the interrupt request.
     #wakeAt = Infinity;
@@ -60,13 +67,13 @@ export class Wired386DXRTC {
     }
 
     sync(phases) {
-        this.#guard(() => this.#clock.advance(phases - this.#syncedAt));
+        if (!this.#held) this.#guard(() => this.#clock.advance(phases - this.#syncedAt));
         this.#syncedAt = phases;
         this.#schedule();
     }
 
     #schedule() {
-        this.#wakeAt = this.#clock.ram[STATUS_B] & INTERRUPT_ENABLES ? this.#syncedAt + this.#clock.nextWake() : Infinity;
+        this.#wakeAt = !this.#held && this.#clock.ram[STATUS_B] & INTERRUPT_ENABLES ? this.#syncedAt + this.#clock.nextWake() : Infinity;
     }
 
     get nmiMasked() { return this.#nmiMasked; }
@@ -91,18 +98,36 @@ export class Wired386DXRTC {
             throw new CircuitFault('UNSUPPORTED_RTC_MODE', 'the board has no second PIC for IRQ8');
         }
         this.#preview.setState(this.#clock.getState());
-        this.#guard(() => this.#preview.write(register, value));
+        this.#guard(() => this.#preview.write(register, this.#dividerReset(register, value) ? this.#running(value) : value));
     }
+
+    #dividerReset(register, value) {
+        return register === 1 && this.#clock.index === STATUS_A && (value & DIVIDER_RESET) === DIVIDER_RESET;
+    }
+
+    #running(value) { return (value & ~DIVIDER) | DIVIDER_RUN; }
 
     peek(register) {
         const {index, ram} = this.#clock;
         // Reading register C clears it.
-        return register === 1 && index === STATUS_C ? ram[STATUS_C] : this.#clock.read(register);
+        if (register === 1 && index === STATUS_C) return ram[STATUS_C];
+        return this.#held && register === 1 && index === STATUS_A ? (ram[STATUS_A] & ~DIVIDER) | this.#held : this.#clock.read(register);
     }
 
-    read(register) { return this.#clock.read(register); }
+    read(register) {
+        return this.#held && register === 1 && this.#clock.index === STATUS_A ? this.peek(register) : this.#clock.read(register);
+    }
+
     write(register, value) {
         if (register === 0) this.#nmiMasked = (value & 0x80) !== 0;
+        if (this.#dividerReset(register, value)) {
+            this.#held = value & DIVIDER;
+            value = this.#running(value);
+        } else if (this.#held && register === 1 && this.#clock.index === STATUS_A) {
+            this.#held = 0;
+            this.#clock.cyclePhase = RTC_PHASES_PER_SECOND / 2;
+            this.#clock.periodicPhase = 0;
+        }
         this.#clock.write(register, value);
         this.#schedule();
     }
@@ -110,15 +135,17 @@ export class Wired386DXRTC {
     /** The time on the clock now, as Unix seconds. */
     secondsAt(phases) {
         const {seconds, cyclePhase, ram} = this.#clock;
-        return ram[STATUS_B] & 0x80 ? seconds :
+        return this.#held || ram[STATUS_B] & 0x80 ? seconds :
             seconds + Math.floor((cyclePhase + phases - this.#syncedAt) / RTC_PHASES_PER_SECOND);
     }
 
     getState() {
-        return {clock: this.#clock.getState(), syncedAt: this.#syncedAt, ...(this.#nmiMasked ? {nmiMasked: true} : {})};
+        return {clock: this.#clock.getState(), syncedAt: this.#syncedAt, ...(this.#nmiMasked ? {nmiMasked: true} : {}),
+            ...(this.#held ? {held: this.#held} : {})};
     }
 
-    setState({clock, syncedAt, nmiMasked = false}) {
+    setState({clock, syncedAt, nmiMasked = false, held = 0}) {
+        this.#held = held;
         this.#nmiMasked = nmiMasked;
         this.#clock.setState(clock);
         this.#syncedAt = syncedAt;
