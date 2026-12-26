@@ -18,7 +18,7 @@ import {createNativeMemoryCircuit} from './wired-kernel/memory-circuit.js';
 import {
     A20_PORT_BASE, A20_PORT_REGISTER, createA20Gate, extendedBytesOf, extendedOptionOf, I80386DX_EXTENDED_BASE, I80386DX_EXTENDED_CHIPS, Wired386DXA20Port
 } from './i80386dx-a20.js';
-import {Wired386DX8237, Wired386DX8237Cascade} from './i80386dx-8237.js';
+import {memoryEnd, Wired386DX8237, Wired386DX8237Cascade} from './i80386dx-8237.js';
 import {Wired386DXFloppy} from './i80386dx-fdc.js';
 import {
     assembleInt13BootSector, assembleInt13WriteBootSector, assembleWiredFloppyIRQ, assembleWiredInt13, wiredDisketteParameters,
@@ -938,14 +938,14 @@ export function createI80386DXMemoryBoard({
             if (register === 0 && bytes !== 2) throw new CircuitFault('UNSUPPORTED_ATA_ACCESS', 'port 1F0h only takes words');
             ata.sync(phases);
         }, matches: register => register <= 7 || register === ATA_CONTROL_REGISTER});
-    const isaDMA = isa8237 ? new Wired386DX8237({sramBytes, floppy: diskette}) : null;
+    const isaDMA = isa8237 ? new Wired386DX8237({sramBytes, extendedBytes, floppy: diskette}) : null;
     if (isaDMA) {
         byteDevices.push({id: 'isa_dma', base: 0, size: 16, core: isaDMA.core, preview: isaDMA.preview,
             validate: isaDMA.validate});
         byteDevices.push({id: 'isa_dma_page', base: 0x80, size: 4, core: isaDMA.page,
             preview: isaDMA.pagePreview, validate: isaDMA.validatePage, matches: register => register !== 0});
     }
-    const cascade = atDMA ? new Wired386DX8237Cascade(sramBytes) : null;
+    const cascade = atDMA ? new Wired386DX8237Cascade(sramBytes, extendedBytes) : null;
     if (cascade) {
         byteDevices.push({id: 'dma_secondary', base: 0xc0, size: 32, core: cascade.port,
             preview: cascade.preview, validate: cascade.validate});
@@ -2579,7 +2579,7 @@ export function createI80386DXMemoryBoard({
                     return true;
                 }
                 if (isaDMA && address === 0x81) {
-                    if (value * 0x10000 >= sramBytes) return false;
+                    if (!memoryEnd(value * 0x10000, sramBytes, extendedBytes)) return false;
                     isaDMA.page.write(1, value);
                     return true;
                 }
@@ -3341,7 +3341,7 @@ export function createI80386DXMemoryBoard({
             if (!dma || isaDMA || dmaJob || fault) return false;
             if (kind !== 'memory-read' && kind !== 'memory-write') throw new RangeError('DMA supports SRAM reads and writes');
             if (!Number.isInteger(width) || width < 1 || width > 4 || !Number.isInteger(address) ||
-                address < 0 || address + width > sramBytes) throw new RangeError('DMA request must fit in SRAM');
+                address < 0 || address + width > memoryEnd(address, sramBytes, extendedBytes)) throw new RangeError('DMA request must fit in SRAM');
             if (kind === 'memory-write' && (!Number.isInteger(value) || value < 0 || value >= 256 ** width)) {
                 throw new RangeError('DMA value must fit in the requested width');
             }

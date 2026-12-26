@@ -532,7 +532,10 @@ The default 64 KiB topology keeps the original connections.
 The primary DMA counter wraps within a 64 KiB page. The secondary
 counts words, can cross the 64 KiB midpoint, and wraps within a 128 KiB
 page without changing the page latch. DMA page programming beyond the
-installed SRAM raises a fault. See the [IBM AT Technical Reference](https://bitsavers.org/pdf/ibm/pc/at/6139362_PC_AT_Technical_Reference_Sep85.pdf#page=26).
+installed SRAM raises a fault. With `extendedMemory`, the pages from 10h up
+reach the memory there. The addresses pass the A20 gate like those of the CPU,
+so a closed gate moves them down by 1 MiB. Linux keeps its diskette buffer above
+1 MiB. See the [IBM AT Technical Reference](https://bitsavers.org/pdf/ibm/pc/at/6139362_PC_AT_Technical_Reference_Sep85.pdf#page=26).
 
 ```sh
 node scripts/run-i80386dx-memory-board.mjs --experimental --pga --compiled --at-dma-wrap
@@ -2113,8 +2116,8 @@ Unmasking while the switch is high gives the CPU an edge. RESET clears the mask,
 whereas an AT starts with NMI masked.
 A divider reset, codes 6 and 7 in bits 4 to 6 of register A, stops the clock;
 its next second begins half a second after the release. Linux sets the time this
-way: 1.0.9 boots to a shell on a board with 4 MiB of extended memory and a hard
-disk. The other divider codes, daylight saving, the square wave and invalid dates
+way: 1.0.9 and 2.0.30 boot to a shell on a board with 4 MiB of extended memory
+and a hard disk. The other divider codes, daylight saving, the square wave and invalid dates
 fault. Without the
 option the board has neither the part nor the ports, and its ROM and
 checkpoints are unchanged.
