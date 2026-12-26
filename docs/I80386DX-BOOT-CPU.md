@@ -182,6 +182,24 @@ from the absent ports: the plans alone took a median 40.8 s to 37.5 s and were
 faster in three of four pairs. The Lua script and the real-mode unpacker stayed
 within noise in both changes.
 
+Fetched instructions and their plans are kept by the low bits of their physical
+address. With 16,384 places, code 16 KiB apart shared one, and that boot made
+1.6 million of its plans because DOS, the BIOS and the memory manager evicted
+each other. With 65,536 places it makes 0.3 million. Three interleaved pairs
+fell from 33.5 to 34.4 s to 30.0 to 31.2 s. Mixing upper address bits into the
+index did not help further.
+
+Plans for DIV, MUL, POP r/m, the flag instructions and the far transfers of
+virtual-8086 code halved the instructions which the core still runs in that
+boot, from 780,720 to 359,976. The time did not change: 25.8 to 26.9 s without
+them and 26.2 to 26.7 s with them. They were dropped.
+
+Moving the aligned transfers of a repeated MOVS, STOS or SCAS in one loop, up to
+the end of a page, was dropped too. It covered 2.2 million transfers of that
+boot, with the same phases, RAM and state hashes. Three alternating pairs on a
+loaded host took 29.0, 31.0 and 32.0 s without it and 29.5, 31.5 and 30.7 s
+with it.
+
 Some details are approximate:
 
 - Updates of a descriptor's accessed bit and a TSS's busy bit do not assert LOCK#.
@@ -1691,9 +1709,13 @@ registers use one byte lane. A byte access to the data port faults.
 
 The bootstrap resets the drive and waits for its interrupt. Without the IRQ14
 wire it finds no drive. INT 13h then has the functions 00h to 04h, 08h, 09h,
-0Ch, 0Dh, 10h, 11h, 14h and 15h, all with cylinder, head and sector. The calls
-with sector numbers (41h and up) end with status 01h, as on an older BIOS, and
-so does any call for a second disk. With `rtc`, the setup bytes hold drive type
+0Ch, 0Dh, 10h, 11h, 14h and 15h with cylinder, head and sector. With sector
+numbers instead it has 41h to 44h, 47h and 48h, described as version 1.x of the
+[extensions](https://www.ctyme.com/intr/rb-0706.htm), for 1 to 127 sectors a
+call. After an error the packet holds the number of sectors done. The other
+functions end with status 01h, and so does any call for a second disk. FreeDOS
+1.4 reads and writes through these calls once its partition has type 0Eh, and
+its boot sector uses them on a type 06h partition too. With `rtc`, the setup bytes hold drive type
 47 and its geometry. A diskette still starts first. If it has no boot
 signature, or with `boot: true`, the hard disk does. Seeks take no time, and
 the pause between sectors is the disk model's, so its speed says nothing about

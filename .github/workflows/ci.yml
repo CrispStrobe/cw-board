@@ -300,10 +300,11 @@ jobs:
           EMU8051_CHECKPOINT_REQUIRED: '1'
           BW8051_REQUIRE_EMULATOR: '1'
           BW_X86_FIXTURE_DIAGNOSTICS: ${{ runner.temp }}/bw-x86-fixture-failures
-        # Run two test files at a time: the compressed native receipts expand to
-        # large reports in separate Node processes, so overlap stays bounded.
-        # Run 51567226128, still serial, took 17.5 min on 4 CPUs with 16 GB. Its
-        # largest process reached 0.9 GB, and each heap is capped at 1 GB.
+        # Run four test files at a time, one for each CPU: the compressed native
+        # receipts expand to large reports in separate Node processes, so overlap
+        # stays bounded. Run 51860136125, two at a time, took 19.3 min on 4 CPUs
+        # with 16 GB. Its sampled processes held at most 1.8 GB together, and
+        # each heap is capped at 1 GB.
         # The runner derives every pattern and explicit file from scripts.test.
         run: |
           set -o pipefail

@@ -32,14 +32,14 @@ export async function runObservedProcess(file,args,{cwd=root,intervalMs=30000,lo
 }
 export function serialTestCommand(script){
  if(typeof script!=='string'||!/^node --test(?: test\/[A-Za-z0-9_.*?/-]+)+$/.test(script))throw Error('CI serial runner: package test command needs an explicit scheduling audit');
- return script.replace(/^node --test /,'node --max-old-space-size=1024 --test --test-concurrency=2 ');
+ return script.replace(/^node --test /,'node --max-old-space-size=1024 --test --test-concurrency=4 ');
 }
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
  const script=JSON.parse(readFileSync(new URL('../package.json',import.meta.url),'utf8')).scripts.test,command=serialTestCommand(script);
  if(process.argv[2]==='--print-command'&&process.argv.length===3)console.log(command);
  else{
   if(process.argv.length!==2)throw Error('CI serial runner: unexpected arguments');
-  console.log('# CI test resource policy',JSON.stringify({node:process.version,fileConcurrency:2,oldSpaceMiB:1024,totalMemoryBytes:totalmem(),freeMemoryBytes:freemem(),availableParallelism:availableParallelism()}));
+  console.log('# CI test resource policy',JSON.stringify({node:process.version,fileConcurrency:4,oldSpaceMiB:1024,totalMemoryBytes:totalmem(),freeMemoryBytes:freemem(),availableParallelism:availableParallelism()}));
   // Same Linux npm shell expansion; GNU time observes the child tree. Async
   // spawn keeps telemetry alive while a test file produces no parent TAP.
   const outcome=await runObservedProcess('/usr/bin/time',['-v','/bin/sh','-c',`exec ${command}`]);

@@ -14,8 +14,8 @@ const install = (vector, label) => `
 /**
  * INT 13h for hard disk 80h, polled data with an interrupt for each sector. Diskette
  * calls go on to the diskette service, which INT 40h also reaches. The functions are
- * 00h to 04h, 08h, 09h, 0Ch, 0Dh, 10h, 11h, 14h and 15h. Others, such as those with
- * sector numbers instead of cylinders, end with status 01h.
+ * 00h to 04h, 08h, 09h, 0Ch, 0Dh, 10h, 11h, 14h and 15h, and with sector numbers
+ * instead of cylinders 41h to 44h, 47h and 48h. Others end with status 01h.
  */
 export function assembleWiredDisk({cylinders, heads, sectors}) {
     const last = cylinders - 1;
@@ -41,6 +41,7 @@ export function assembleWiredDisk({cylinders, heads, sectors}) {
         push di
         push ds
         push es
+        sub sp,6                    ; [bp-22] on: registers 1F2h to 1F6h for the command
         mov bx,40h
         mov ds,bx
         mov bx,[bp-4]
@@ -73,10 +74,32 @@ export function assembleWiredDisk({cylinders, heads, sectors}) {
         je recalibrate
         cmp ah,14h
         je diagnose
+        cmp ah,41h
+        je extensions
+        cmp ah,42h
+        je read_blocks
+        cmp ah,43h
+        je write_blocks
+        cmp ah,44h
+        je verify_blocks
+        cmp ah,47h
+        je seek_block
+        cmp ah,48h
+        je extended_parameters
     refuse:
+        xor bx,bx
         mov ah,1
-    finish:                         ; The status is in AH.
+    finish:                         ; The status is in AH, and the sectors done before an error in BX.
         mov [74h],ah
+        cmp ah,0
+        je answer
+        mov al,[bp-1]
+        sub al,42h
+        cmp al,2
+        ja answer
+        mov es,[bp-14]
+        mov si,[bp-10]
+        mov es:[si+2],bx
     answer:
         mov [bp-1],ah
         and byte ptr [bp+6],0feh
@@ -84,6 +107,7 @@ export function assembleWiredDisk({cylinders, heads, sectors}) {
         je return
         or byte ptr [bp+6],1
     return:
+        add sp,6
         pop es
         pop ds
         pop di
@@ -119,11 +143,32 @@ export function assembleWiredDisk({cylinders, heads, sectors}) {
         mov ah,0
         jmp finish
 
+    extensions:
+        cmp word ptr [bp-4],55aah
+        jne refuse
+        mov byte ptr [bp-1],1       ; Version 1.x
+        mov word ptr [bp-4],0aa55h
+        mov word ptr [bp-6],1
+        jmp described
+
+    extended_parameters:
+        mov es,[bp-14]
+        cmp word ptr es:[si],1ah
+        jb refuse
+        mov di,si
+        cld
+        ${[0x1a, 0x0a, cylinders, 0, heads, 0, sectors, 0, total & 0xffff, total >>> 16, 0, 0, 512].map(word => `
+        mov ax,${word}
+        stosw`).join('')}
+        mov ah,0
+        jmp finish
+
     drive_type:
-        mov byte ptr [74h],0
         mov byte ptr [bp-1],3
         mov word ptr [bp-6],${total >>> 16}
         mov word ptr [bp-8],${total & 0xffff}
+    described:
+        mov byte ptr [74h],0
         and byte ptr [bp+6],0feh
         jmp return
 
@@ -143,15 +188,27 @@ export function assembleWiredDisk({cylinders, heads, sectors}) {
         jmp simple
     seek:
         xor bx,bx                   ; CL has no sector number here.
+        call take_address
+        mov al,70h
+        jmp send
+    seek_block:
+        call take_packet
         mov al,70h
         jmp send
     diagnose:
         mov al,90h
     simple:
         mov bh,3fh
+        push ax
+        call take_address
+        pop ax
         jmp send
+    verify_blocks:
+        call take_blocks
+        jmp verify
     verify_sectors:
         call check_sectors
+    verify:
         mov al,40h
     send:
         call issue
@@ -173,13 +230,18 @@ export function assembleWiredDisk({cylinders, heads, sectors}) {
         mov ah,0aah
         jmp finish
 
+    read_blocks:
+        call take_blocks
+        jmp read
     read_sectors:
         call check_sectors
+        mov di,[bp-4]
+    read:
         call place_buffer
         mov al,20h
         call issue
         jc time_out
-        mov bl,[bp-2]
+        mov bl,[bp-22]
     read_sector:
         call wait_interrupt
         jc time_out
@@ -193,14 +255,21 @@ export function assembleWiredDisk({cylinders, heads, sectors}) {
         mov ah,0
         jmp finish
 
+    write_blocks:
+        cmp al,1                    ; Bit 0 asks for a verification.
+        ja refuse
+        call take_blocks
+        jmp write
     write_sectors:
         call check_sectors
+        mov di,[bp-4]
+    write:
         call place_buffer
-        mov si,di
         mov al,30h
         call issue
         jc time_out
-        mov bl,[bp-2]
+        mov si,di
+        mov bl,[bp-22]
     write_sector:
         call wait_idle
         jc time_out
@@ -219,18 +288,29 @@ export function assembleWiredDisk({cylinders, heads, sectors}) {
         jnz disk_error
         dec bl
         jnz write_sector
+        cmp byte ptr [bp-1],43h
+        jne written
+        test byte ptr [bp-2],1
+        jnz verify
+    written:
         mov ah,0
         jmp finish
 
     time_out:
         call reset
+        xor bx,bx
         mov ah,80h
         jmp finish
 
     disk_error:
         mov dx,1f7h                 ; Release the interrupt line.
         in al,dx
-        mov dx,1f1h
+        mov dx,1f2h                 ; The sectors left
+        in al,dx
+        mov bl,[bp-22]
+        sub bl,al
+        mov bh,0
+        dec dx
         in al,dx
         mov ah,4
         test al,10h                 ; There is no such sector.
@@ -251,14 +331,61 @@ export function assembleWiredDisk({cylinders, heads, sectors}) {
         dec al
         cmp al,80h
         jae bad_sectors
+    take_address:                   ; The caller's registers, with BH as the mask of the sector.
+        mov al,[bp-2]
+        mov [bp-22],al
+        mov al,[bp-6]
+        and al,bh
+        jnz sector_known
+        inc al
+    sector_known:
+        mov [bp-21],al
+        mov al,[bp-5]
+        mov [bp-20],al
+        mov al,[bp-6]
+        shr al,6
+        mov [bp-19],al
+        mov al,[bp-7]
+        and al,0fh
+        or al,0a0h
+        mov [bp-18],al
         ret
     bad_sectors:
         pop ax
         jmp refuse
 
+    take_blocks:                    ; The packet at the caller's DS:SI. Its buffer goes to ES:DI.
+        mov es,[bp-14]
+        mov ax,es:[si+2]
+        dec ax
+        cmp ax,7fh
+        jae bad_sectors
+    take_packet:
+        mov es,[bp-14]
+        cmp byte ptr es:[si],10h
+        jb bad_sectors
+        mov ax,es:[si+0ch]
+        or ax,es:[si+0eh]
+        jnz no_block
+        mov ax,es:[si+0ah]
+        cmp ah,10h
+        jae no_block
+        or ah,0e0h
+        mov [bp-19],ax
+        mov ax,es:[si+8]
+        mov [bp-21],ax
+        mov al,es:[si+2]
+        mov [bp-22],al
+        les di,es:[si+4]
+        ret
+    no_block:
+        pop ax
+        xor bx,bx
+        mov ah,4
+        jmp finish
+
     place_buffer:                   ; ES:DI, moved to a new segment only if this one ends too soon.
-        mov di,[bp-4]
-        mov ah,[bp-2]
+        mov ah,[bp-22]
         xor al,al
         add ax,ax
         dec ax
@@ -271,7 +398,7 @@ export function assembleWiredDisk({cylinders, heads, sectors}) {
         mov es,dx
         and di,15
         jz buffer_placed
-        cmp byte ptr [bp-2],80h
+        cmp byte ptr [bp-22],80h
         jne buffer_placed
         pop ax
         mov ah,9
@@ -279,33 +406,19 @@ export function assembleWiredDisk({cylinders, heads, sectors}) {
     buffer_placed:
         ret
 
-    issue:                          ; Command AL for the caller's sectors, with BH as the mask of the first.
+    issue:                          ; Command AL with the registers at [bp-22].
         push ax
         call wait_idle
         jc not_issued
         mov dx,1f2h
-        mov al,[bp-2]
+        mov si,-22
+    next_register:
+        mov al,[bp+si]
         out dx,al
+        inc si
         inc dx
-        mov al,[bp-6]
-        and al,bh
-        jnz sector_known
-        inc al
-    sector_known:
-        out dx,al
-        inc dx
-        mov al,[bp-5]
-        out dx,al
-        inc dx
-        mov al,[bp-6]
-        shr al,6
-        out dx,al
-        inc dx
-        mov al,[bp-7]
-        and al,0fh
-        or al,0a0h
-        out dx,al
-        inc dx
+        cmp dx,1f7h
+        jne next_register
         pop ax
     command:
         mov byte ptr [8eh],0

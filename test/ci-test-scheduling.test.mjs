@@ -4,7 +4,7 @@ import {spawnSync} from 'node:child_process';
 import {serialTestCommand,runObservedProcess,resourceTelemetry} from '../scripts/run-ci-tests-serial.mjs';
 test('CI scheduler changes only the heap and file concurrency flags',()=>{
  const script='node --test test/*.test.js test/*.test.mjs test/explicit.test.mjs';
- assert.equal(serialTestCommand(script),'node --max-old-space-size=1024 --test --test-concurrency=2 test/*.test.js test/*.test.mjs test/explicit.test.mjs');
+ assert.equal(serialTestCommand(script),'node --max-old-space-size=1024 --test --test-concurrency=4 test/*.test.js test/*.test.mjs test/explicit.test.mjs');
  assert.throws(()=>serialTestCommand(script+'; exit 0'),/explicit scheduling audit/);
 });
 test('asynchronous CI observer emits heartbeats and preserves nonzero test exit',async()=>{

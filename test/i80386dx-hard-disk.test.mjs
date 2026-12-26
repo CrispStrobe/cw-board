@@ -176,7 +176,99 @@ const services = `
     cmp ax,0aa55h
     jne failed`;
 
+const packet = (count, block, buffer = 0x8000) => `
+    mov word ptr [7002h],${count}
+    mov word ptr [7004h],${buffer}
+    mov word ptr [7008h],${block & 0xffff}
+    mov word ptr [700ah],${block >>> 16}`;
+const service = (ax, value, carry) => `
+    mov ax,${ax}
+    mov dl,80h
+    int 13h
+    ${status(value, carry)}`;
+const packets = `
+    mov ax,0
+    mov ds,ax
+    mov es,ax
+    mov di,7000h
+    mov cx,40
+    cld
+    rep stosw
+    mov byte ptr [7000h],10h
+    mov si,7000h`;
+
+// Each program fits a boot sector.
+const blockServices = {
+    'reading and describing': `${packets}
+        mov bx,55aah
+        ${service(0x4100, 1, false)}
+        cmp bx,0aa55h
+        jne failed
+        cmp cx,1
+        jne failed
+
+        ${packet(3, lba(3, 1, 16))}
+        ${service(0x4200, 0, false)}
+        cmp word ptr [7002h],3
+        jne failed
+        cmp byte ptr [8000h],${byteAt(lba(3, 1, 16), 0)}
+        jne failed
+        cmp byte ptr [85ffh],${byteAt(lba(3, 2, 1), 511)}
+        jne failed
+
+        mov si,7020h
+        mov word ptr [si],19h
+        ${service(0x4800, 1, true)}
+        mov word ptr [si],42h
+        ${service(0x4800, 0, false)}
+        cmp word ptr [7020h],1ah
+        jne failed
+        cmp word ptr [7022h],0ah
+        jne failed
+        cmp word ptr [7024h],20
+        jne failed
+        cmp word ptr [7028h],4
+        jne failed
+        cmp word ptr [702ch],17
+        jne failed
+        cmp word ptr [7030h],${SECTORS}
+        jne failed
+        cmp word ptr [7038h],512
+        jne failed
+        cmp word ptr [703ah],0
+        jne failed`,
+    'writing and refusing': `${packets}
+        ${packet(2, 5)}
+        ${service(0x4200, 0, false)}
+        ${packet(2, 1000)}
+        ${service(0x4301, 0, false)}
+        ${service(0x4400, 0, false)}
+        ${service(0x4700, 0, false)}
+        ${service(0x4302, 1, true)}
+        ${[0x4200, 0x4300, 0x4400].map(ax => `
+        ${packet(4, SECTORS - 2, 0x9000)}
+        ${service(ax, 4, true)}
+        cmp word ptr [7002h],2
+        jne failed`).join('')}
+        ${packet(0x80, 0)}
+        ${service(0x4200, 1, true)}
+        cmp word ptr [7002h],0
+        jne failed
+        ${packet(1, 0x10000000)}
+        ${service(0x4200, 4, true)}
+        mov byte ptr [7000h],0fh
+        ${service(0x4700, 1, true)}`
+};
+
 for (const backend of ['reference', 'compiled']) {
+    for (const [name, program] of Object.entries(blockServices)) test(`${backend}: INT 13h with sector numbers, ${name}`, () => {
+        const board = boot(backend, program);
+        assert.equal(run(board).postByte, 0xa5);
+        const expected = diskImage();
+        if (name.startsWith('writing')) expected.copyWithin(1000 * 512, 5 * 512, 7 * 512);
+        assert.deepEqual(board.exportHardDiskImage(), expected);
+    });
+
     test(`${backend}: INT 13h reads, writes and describes drive 80h`, () => {
         const board = boot(backend, services);
         assert.equal(run(board).postByte, 0xa5);

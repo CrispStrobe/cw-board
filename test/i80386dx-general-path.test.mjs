@@ -338,8 +338,8 @@ function compareWithBareCore(mode, seed, instructions = 8, stats = null, direct 
     const wired = wiredCPU(image.slice(), {direct, waits: seed % 5 ? undefined : () => seed % 4});
     const state = machineState(wired.cpu.saveState(), mode, next);
     // The page before DATA_BASE is present, so code crosses only good pages.
-    const code = breakpoints && seed % 4 ? loopCode(next, state.instruction.segmentCaches[1].default32,
-        mode === 'user' || mode === 'virtual') : randomCode(next);
+    const code = breakpoints && seed % 4 ? loopCode(next, state.instruction.segmentCaches[1].default32, mode) :
+        randomCode(next);
     const start = CODE + state.instruction.eip;
     if (breakpoints) {
         addBreakpoints(state, image, code, next);
@@ -381,8 +381,15 @@ function compareWithBareCore(mode, seed, instructions = 8, stats = null, direct 
     }
 }
 
+// Far calls to a return and flag changes. Without IOPL 3 many of them fault.
+const VIRTUAL_CODE = [
+    [0x0e, 0xe8, 2, 0, 0xeb, 1, 0xcb], [0x9c, 0x0e, 0xe8, 2, 0, 0xeb, 1, 0xcf], [0x9c, 0x9d], [0xfa], [0xfb], [0xfb, 0xfb],
+    [0x9f, 0x9e], [0x33, 0xd2, 0xf7, 0xf3], [0xf7, 0xeb], [0x0e, 0x68, 0, 0, 0x5a, 0x5a], [0x6a, 0x12, 0x8f, 0x07], [0xff, 0x1f]
+];
+
 /** A loop of instructions which mostly end without a fault, around [BX] or [EBX]. */
-function loopCode(next, wide, user) {
+function loopCode(next, wide, mode) {
+    const user = mode === 'user' || mode === 'virtual';
     const code = [], pick = list => list[next(list.length)];
     const register = () => pick([0, 1, 2, 5, 6, 7]);
     const operand = reg => next(3) ? [(reg << 3) | (wide ? 3 : 7)] : [0x40 | (reg << 3) | (wide ? 3 : 7), next(16)];
@@ -396,6 +403,7 @@ function loopCode(next, wide, user) {
         const reg = register();
         if (!next(10)) code.push(0xf0, ...pick([[0xff, ...operand(0)], [0x01, ...operand(reg)], [0x0f, 0xab, ...operand(reg)]]));
         else if (!user && !next(12)) code.push(0x0f, 0x20, 0xd8, 0x0f, 0x22, 0xd8);
+        else if (mode === 'virtual' && !next(5)) code.push(...pick(VIRTUAL_CODE));
         else {
             if (!next(4)) code.push(0x66);
             code.push(...pick([
@@ -422,8 +430,8 @@ function compareBatches(mode, seed, stats, cycleLimit = 600, breakpoints = false
     const batched = wiredCPU(image.slice(), {direct}), pins = wiredCPU(image.slice());
     const state = machineState(batched.cpu.saveState(), mode, next);
     const looping = seed % 4 !== 0;
-    const code = looping ? loopCode(next, state.instruction.segmentCaches[1].default32,
-        mode === 'user' || mode === 'virtual') : randomCode(next);
+    const code = looping ? loopCode(next, state.instruction.segmentCaches[1].default32, mode) :
+        randomCode(next);
     if (looping) {
         state.instruction.ebx = 0x800 + next(0x700);
         if (next(8)) state.instruction.eflags &= ~0x100;
@@ -695,5 +703,41 @@ test('batches run port instructions from their plans', () => {
         while (bare.cpu.cycles < cpu.saveState().cycles) bare.cpu.step();
         assert.deepEqual(wired.ports, bare.ports, mode);
         equal();
+    }
+});
+
+// Virtual-8086 mode with IOPL 3 and a stack on a page without restrictions.
+function ordinaryStack({instruction}) {
+    instruction.ss = instruction.ds;
+    instruction.segmentCaches[2] = {...instruction.segmentCaches[3]};
+    instruction.esp = 0xf00;
+    instruction.eflags |= 0x3000;
+}
+
+test('an interrupt waits for the instruction after STI and enters after POPF and IRET', () => {
+    for (const [code, expected] of [
+        [[0xfb, 0x40, 0x40, 0x40], 0x102], [[0x9d, 0x40, 0x40, 0x40], 0x101], [[0xcf, 0x40, 0x40, 0x40], 0x300]
+    ]) {
+        const {wired} = pair('virtual', code, {direct: () => true, options: {interrupts: true}, change: state => {
+            ordinaryStack(state);
+            state.instruction.eflags &= ~0x200;
+        }});
+        // IP, CS and FLAGS for IRET; FLAGS for POPF.
+        wired.memory.set(code[0] === 0xcf ? [0, 3, CODE >>> 4 & 255, CODE >>> 12, 2, 0x32] : [2, 0x32], DATA_BASE + 0xf00);
+        const {cpu, store} = wired;
+        let entered = null;
+        store.acknowledgeInterrupt = () => {
+            entered = cpu.saveState().instruction?.eip;
+            store.interruptLevel = 0;
+            return 0x21;
+        };
+        store.interruptLevel = 1;
+        for (let turn = 0; turn < 400 && entered === null; turn++) {
+            store.begin();
+            cpu.runMemoryCycles(200, 1, store);
+            // The pins walk the page tables.
+            if (!store.completed) wired.phase();
+        }
+        assert.equal(entered, expected, code[0].toString(16));
     }
 });
