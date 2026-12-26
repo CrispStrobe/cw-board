@@ -263,14 +263,15 @@ function floppyTransferProgram({
     ];
 }
 
-function floppyBootHandoff(destination, unsigned = [0xb0, 0xe1, 0xe6, 0x80, 0xf4]) {
+function floppyBootHandoff(destination, {unsigned = [0xb0, 0xe1, 0xe6, 0x80, 0xf4], interrupts = false} = {}) {
     const signature = destination + 0x1fe;
     return [
         0xe4, 0x08, 0xa8, 0x04, 0x75, 0x05,                      // Require DMA terminal count
         0xb0, 0xe2, 0xe6, 0x80, 0xf4,                            // Report incomplete DMA
         0xa1, signature & 0xff, signature >>> 8,
-        0x3d, 0x55, 0xaa, 0x75, 0x08,                            // Require the 55h AAh signature
+        0x3d, 0x55, 0xaa, 0x75, interrupts ? 0x09 : 0x08,        // Require the 55h AAh signature
         0xba, 0x00, 0x00,                                        // Drive A in DL
+        ...(interrupts ? [0xfb] : []),
         0xea, destination & 0xff, destination >>> 8, 0x00, 0x00, // Far jump to the loaded sector
         ...unsigned                                              // Report an invalid boot signature
     ];
@@ -396,8 +397,8 @@ export function createI80386DXFloppyBootROM({cascade = true, int13 = false, flop
         ] : []),
         ...(hardDisk ? [
             0x9a, WIRED_DISK_SETUP_ENTRY & 0xff, WIRED_DISK_SETUP_ENTRY >>> 8, 0x00, 0xf0,
-            ...(hardDisk.boot ? startHardDisk : floppyBootHandoff(0x7c00, startHardDisk))
-        ] : floppyBootHandoff(0x7c00))
+            ...(hardDisk.boot ? startHardDisk : floppyBootHandoff(0x7c00, {unsigned: startHardDisk, interrupts: keyboard}))
+        ] : floppyBootHandoff(0x7c00, {interrupts: keyboard}))
     ];
     // A PC with every option needs more than the room below the keyboard service.
     const bootstrap = !int13 && !serialTeletype ? 0x100 : 0x800 + program.length <= WIRED_KEYBOARD_ENTRY ? 0x800 : WIRED_LONG_BOOTSTRAP;
