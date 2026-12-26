@@ -194,6 +194,12 @@ virtual-8086 code halved the instructions which the core still runs in that
 boot, from 780,720 to 359,976. The time did not change: 25.8 to 26.9 s without
 them and 26.2 to 26.7 s with them. They were dropped.
 
+Moving the aligned transfers of a repeated MOVS, STOS or SCAS in one loop, up to
+the end of a page, was dropped too. It covered 2.2 million transfers of that
+boot, with the same phases, RAM and state hashes. Three alternating pairs on a
+loaded host took 29.0, 31.0 and 32.0 s without it and 29.5, 31.5 and 30.7 s
+with it.
+
 Some details are approximate:
 
 - Updates of a descriptor's accessed bit and a TSS's busy bit do not assert LOCK#.
