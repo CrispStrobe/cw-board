@@ -105,12 +105,35 @@ const configuration = keyboard => `
         db 0, 0, 0, 0
 `;
 
+const fill = (first, last) => `
+        mov di,${first * 4}
+        mov cx,${last - first + 1}
+        db 66h
+        rep stosw`;
+/**
+ * A program may call an interrupt nobody serves to see whether a driver answers, as with a
+ * debugger's INT 68h, so on an AT these return. User vectors 60h to 66h and vector 79h are
+ * zero, and so are the processor's exceptions and the lines without a device, which stop the board.
+ */
+const VECTORS = `
+        db 66h
+        xor ax,ax
+        ${fill(0, 0xff)}
+        db 66h, 0b8h                ; MOV EAX with the far pointer.
+        dw offset unused_vector, 0f000h
+        mov [14h],ax
+        mov word ptr [16h],0f000h
+        ${fill(0x0f, 0x5f)}
+        ${fill(0x67, 0x78)}
+        ${fill(0x7a, 0xff)}
+        xor ax,ax`;
+
 /**
  * RESET and INT 19h arrive here. A running system leaves segments, floppy controller and head
  * where it used them last, and the bootstrap expects them as after power-on. The controller
  * is reset, drive A goes back to track 0, and the bootstrap then resets the controller again.
  */
-const restart = bootstrap => `
+const restart = (bootstrap, at) => `
         org ${WIRED_RESTART_ENTRY}
         cli
         cld
@@ -119,6 +142,7 @@ const restart = bootstrap => `
         mov es,ax
         mov ss,ax
         mov sp,8000h
+        ${at ? VECTORS : ''}
         mov word ptr [64h],${WIRED_RESTART_ENTRY}
         mov word ptr [66h],0f000h
         mov word ptr [5ch],offset no_printer
@@ -160,6 +184,7 @@ const restart = bootstrap => `
 
     no_printer:                     ; INT 17h: time-out, I/O error and no paper.
         mov ah,29h
+    unused_vector:
         iret
 `;
 
@@ -210,7 +235,7 @@ export function assembleWiredSystemServices({clockEntry, clockFunctions, pit, bo
         jmp refuse
     clock: ${jumpTo(clockEntry)}
         ${pit ? WAIT : ''}
-        ${restart(bootstrap)}
+        ${restart(bootstrap, at)}
     `, WIRED_SYSTEM_ENTRY);
 }
 

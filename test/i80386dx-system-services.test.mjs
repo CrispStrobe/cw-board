@@ -5,7 +5,7 @@ import {
     createI80386DXFloppyBootImage, createI80386DXFloppyBootROM, createI80386DXMemoryBoard
 } from '../src/experimental/i80386dx-memory-board.js';
 
-function run(netBackend, source, options = {}) {
+function run(netBackend, source, options = {}, phases = 20000) {
     const media = createI80386DXFloppyBootImage();
     media.floppyImage.set(assembleRaw(source, 0x7c00));
     const board = createI80386DXMemoryBoard({
@@ -13,7 +13,7 @@ function run(netBackend, source, options = {}) {
         floppyBIOS: true, pic: true, interrupts: true, systemServices: true, ...media, ...options
     });
     board.stepPhase({reset: true});
-    return board.runPhases(20000);
+    return board.runPhases(phases);
 }
 
 // Each call starts with the opposite carry, so the handler has to set it.
@@ -89,6 +89,45 @@ for (const backend of ['reference', 'compiled']) {
             assert.equal(result.postByte, 0x5a);
         }
         assert.equal(run(backend, configuration, {rtc: true}).postByte, 0xff);
+    });
+}
+
+// The second pass finds the vectors which the first one left changed as after power-on.
+const unusedVectors = `
+        xor ax,ax
+        mov ds,ax
+    ${[0x05, 0x0f, 0x18, 0x5f, 0x67, 0x68, 0x78, 0x7a, 0xff].map(vector => `
+        mov ax,0de00h
+        int ${vector}
+        cmp ax,0de00h
+        jne failed`).join('')}
+        jmp installed
+    failed:
+        mov al,0ffh
+    report:
+        out 80h,al
+        hlt
+    installed:
+    ${[0x00, 0x06, 0x0b, 0x60, 0x66, 0x79].map(vector => `
+        mov ax,[${vector * 4}]
+        or ax,[${vector * 4 + 2}]
+        jnz failed
+        mov word ptr [${vector * 4}],1234h`).join('')}
+        mov word ptr [${0x68 * 4 + 2}],0
+        inc word ptr [600h]
+        cmp word ptr [600h],2
+        je passed
+        int 19h
+    passed:
+        mov al,5ah
+        jmp report
+`;
+
+for (const backend of ['reference', 'compiled']) {
+    test(`${backend}: interrupts nobody serves return on an AT`, () => {
+        const result = run(backend, unusedVectors, {rtc: true, atPIC: true}, 200000);
+        assert.equal(result.cpu.status, 'halted');
+        assert.equal(result.postByte, 0x5a);
     });
 }
 
@@ -250,7 +289,7 @@ test('the system services change only the entry jump and vectors and add their h
     const extended = createI80386DXFloppyBootROM({...options, systemServices: true});
     const changed = [...stock.keys()].filter(index => stock[index] !== extended[index]);
     assert.ok(changed.length > 0);
-    assert.ok(changed.every(index => (index >= 0x100 && index < 0x103) || (index >= 0x800 && index < 0xa00) || (index >= 0x1b00 && index < 0x1c80) || (index >= 0x1d80 && index < 0x1e20) || index === 0xfffe));
+    assert.ok(changed.every(index => (index >= 0x100 && index < 0x103) || (index >= 0x800 && index < 0xa00) || (index >= 0x1b00 && index < 0x1d80) || (index >= 0x1d80 && index < 0x1e20) || index === 0xfffe));
     assert.throws(() => run('compiled', 'int 15h\nhlt', {systemServices: false}), {code: 'UNINITIALIZED_BOOT_VECTOR'});
     assert.throws(() => createI80386DXMemoryBoard({enabled: true, systemServices: true}), /systemServices requires/);
 });
