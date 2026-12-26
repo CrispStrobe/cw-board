@@ -490,7 +490,7 @@ export function runDirectInstructions(cpu, store, limit, interruptPending, planF
                 if (cycles < 0) break;
                 eip = cpu.eip | 0;
             } else if (operation === INPUT) {
-                const port = cpu.edx & 0xffff, value = store.pollPort(port);
+                const port = cpu.edx & 0xffff, value = store.pollPort(port, 1, completed + length - store.completed);
                 if (value < 0) break;
                 cpu._setReg8(0, value);
                 eip = next;
@@ -499,7 +499,7 @@ export function runDirectInstructions(cpu, store, limit, interruptPending, planF
                 cycles = 1;
             } else if (operation === OUTPUT) {
                 const port = cpu.edx & 0xffff, value = cpu.eax & 0xff;
-                if (!store.sendPort(port, value)) break;
+                if (!store.sendPort(port, value, 1, completed + length - store.completed)) break;
                 if (store.paused) limit = 0;
                 eip = next;
                 describe(last, 'io-write', port, 1);

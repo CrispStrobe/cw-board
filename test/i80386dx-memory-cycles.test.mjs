@@ -818,6 +818,126 @@ test('a program moves sectors itself when SPECIFY turns DMA off', () => {
     }
 });
 
+// Everything here leaves OUT and INT where they are: counts latched and read, masks and an EOI without a request.
+const quietPorts = secondary => {
+    const pics = secondary ? [0x20, 0xa0] : [0x20];
+    return `
+    ${out(0x43, 0x00)}${seen(0x40)}${seen(0x40)}${seen(0x40)}${seen(0x40)}
+        nop
+    ${out(0x43, 0x80)}${seen(0x42)}${seen(0x42)}
+    ${pics.map(port => seen(port + 1) + out(port + 1, 0xff) + seen(port + 1) + out(port + 1, 0xfb) + seen(port) +
+        out(port, 0x20, 0x62)).join('')}`;
+};
+
+test('timer counts and interrupt masks join a batch at the tick they fall on', () => {
+    for (const atPIC of [false, true]) {
+        const options = {pit: true, speaker: true, pic: true, interrupts: true, com1: true,
+            ...(atPIC && {atPIC: true, refreshTimer: true, rtc: true, atDMA: true, floppy: true, ...createI80386DXFloppyDemoImage()})};
+        const rom = program(`
+            ${out(0x20, atPIC ? 0x11 : 0x13)}${out(0x21, 8, ...(atPIC ? [4] : []), 1, 0xfb)}
+            ${atPIC ? out(0xa0, 0x11) + out(0xa1, 0x70, 2, 1, 0xff) : ''}
+            ${out(0x43, 0x34)}${out(0x40, 0x34, 0x12)}${out(0x43, 0xb6)}${out(0x42, 37, 0)}${atPIC ? out(0x43, 0x54) + out(0x41, 18) : ''}
+            ${out(0x61, 1)}
+            mov cx,12
+        again:
+            ${quietPorts(atPIC)}
+            ${atPIC ? out(0x43, 0x40) + seen(0x41) + seen(0x61) : ''}
+            dec cx
+            jz done
+            jmp near ptr again
+        done:
+            cli
+            hlt
+        `);
+        for (const [stepped, budgets] of [['reference', [1000]], ['compiled', BUDGETS], ['compiled', [4, 9]], ['compiled', [4096]]]) {
+            const {state, direct, polls, sends, checkpoints} = compare({...options, rom}, {limit: 60000, stepped, budgets});
+            assert.equal(state.fault, null);
+            assert.equal(state.cpu.status, 'halted');
+            assert.ok(direct > 600, String(direct));
+            if (stepped === 'compiled' && budgets.length > 1) {
+                assert.ok(polls > 5 && sends > 5, `${polls} reads, ${sends} writes`);
+                assert.ok(checkpoints > 0);
+            }
+        }
+    }
+});
+
+test('protected code reads the timer and sets interrupt masks at the tick it does so', () => {
+    // OUTSB reads its byte before the port cycle, and INSB writes its byte afterwards.
+    const rom = createProtectedModeROM({timerWork: `
+        push dx
+        push cx
+        push si
+        push di
+        push es
+        mov ax,10h
+        mov es,ax
+        mov di,520h
+        mov cx,6
+    count_ports:
+        mov dx,43h
+        mov byte ptr [530h],0
+        mov si,530h
+        db 6eh
+        mov dx,40h
+        db 6ch, 6ch
+        ${quietPorts(false)}
+        ${out(0x21, 0xfe)}
+        dec cx
+        jz counted
+        jmp near ptr count_ports
+    counted:
+        pop es
+        pop di
+        pop si
+        pop cx
+        pop dx
+    `});
+    const options = {pit: true, speaker: true, pic: true, interrupts: true, dma: true, rom};
+    for (const [stepped, budgets] of [['compiled', BUDGETS], ['compiled', [11, 97, 503]], ['compiled', [4096]], ['reference', [1000]]]) {
+        const {state, direct, polls, sends, batched} = compare(options, {limit: 150000, stepped, budgets});
+        assert.equal(state.fault, null);
+        assert.equal(state.postByte, PROTECTED.exitPost);
+        assert.ok(new Set(sram(batched, 0x520, 12)).size > 4);
+        assert.ok(direct > 3000, String(direct));
+        if (budgets === BUDGETS) assert.ok(polls > 10 && sends > 10, `${polls} reads, ${sends} writes`);
+    }
+});
+
+test('masks and EOIs beside waiting requests change INTR on the same phase', () => {
+    // The timer asks every few instructions, so each access meets IRR both empty and set.
+    const handler = `
+        push ax
+        push dx
+        ${out(0x21, 0xff)}${seen(0x40)}${out(0x20, 0x20)}${seen(0x21)}${out(0x21, 0xfe)}
+        pop dx
+        pop ax
+        iret
+    `;
+    const rom = program(`
+        xor ax,ax
+        mov ds,ax
+        mov ss,ax
+        mov sp,8000h
+        mov word ptr [20h],200h
+        mov word ptr [22h],0f000h
+        ${out(0x20, 0x13)}${out(0x21, 8, 1, 0xfe)}${out(0x43, 0x34)}${out(0x40, 90, 0)}
+    again:
+        sti
+        ${out(0x21, 0xff)}${out(0x43, 0)}${seen(0x40)}${seen(0x40)}${out(0x21, 0xfe)}
+        cli
+        ${seen(0x21)}${out(0x21, 0xff, 0xfe)}
+        jmp near ptr again
+    `);
+    rom.set(assembleRaw(handler, 0x200), 0x200);
+    for (const [stepped, budgets] of [['reference', [1000]], ['compiled', BUDGETS], ['compiled', [13, 250]], ['compiled', [4096]]]) {
+        const {state, direct} = compare({pit: true, pic: true, interrupts: true, rom}, {limit: 30000, stepped, budgets});
+        assert.equal(state.fault, null);
+        assert.ok(state.cpu.interruptCount > 10, String(state.cpu.interruptCount));
+        assert.ok(direct > 500, String(direct));
+    }
+});
+
 test('an EOI with another interrupt waiting raises INTR on the same phase', () => {
     // COM1's handler polls until the timer has also asked, then ends its own service.
     const source = `

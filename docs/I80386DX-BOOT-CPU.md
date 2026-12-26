@@ -2878,6 +2878,11 @@ registered models completes ordinary work without settling each phase in between
 - Floppy command bytes before the last, quiet reads of the floppy controller,
   setup of a DMA channel that is not waiting to transfer, and an EOI with no
   other request stay in the batch too.
+- So do counter latch commands and counter reads, which first count the timer
+  up to the cycle that reads it, and reads of the disk's status while it asks
+  for no interrupt.
+- Interrupt mask reads and writes stay in the batch while no unmasked request
+  waits under the old or the new mask.
 - An interrupt runs both acknowledge beats and its frame in the batch, if the
   vector table and the whole frame are ordinary real-mode memory.
 - Settled halted phases are skipped in one step.
@@ -3072,6 +3077,16 @@ were mostly within noise. Digests matched in every run. A short path for plain
 branches and moving the byte that ends a sector gave no repeatable gain in
 both cold boots and were dropped.
 [Device batch receipt](receipts/2026-12-23-wired-device-batches.json)
+
+Reading the timer, the disk status and the interrupt masks in a batch mostly
+helps 32-bit systems, which do all three around each disk or clock interrupt.
+Runs alternated between `88a47ed9` and the change on a shared host, and each
+pair ended with identical snapshots:
+
+| Workload | Phases | Before | After | Pairs |
+| --- | ---: | ---: | ---: | ---: |
+| Minix 2.0.4 `setup` preparing a hard disk, wall time | 400 million | 43.6 s | 16.0 s | 3/3 |
+| Linux 2.0.30, reset to a root shell and `ls`, host CPU | 4,501 million | 64.5 s | 53.6 s | 2/2 |
 
 Much of a short boot is the JavaScript engine's own warm-up: four identical
 shell-only boots in one process took 3.3 s, 2.3 s, 1.9 s and 1.6 s. V8

@@ -147,7 +147,10 @@ export class Wired386DXATA {
     #movesOn(direction, width) { return width === 2 && this.#offers(direction) && this.#disk.wordIndex < SECTOR_WORDS - 1; }
 
     /** Whether a read leaves INTRQ and the status as they are. */
-    readsQuietly(register, width) { return register === 0 ? this.#movesOn('read', width) : register !== STATUS; }
+    readsQuietly(register, width) {
+        if (register === 0) return this.#movesOn('read', width);
+        return register !== STATUS || !(this.#disk._irqPending || this.#disk._irqOutput);
+    }
     writesQuietly(width) { return this.#movesOn('write', width); }
 
     inspect() {
