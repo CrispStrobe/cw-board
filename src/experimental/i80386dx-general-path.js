@@ -572,7 +572,8 @@ export class I80386DXGeneralPath {
                 let done = false;
                 try {
                     cpu.step();
-                    done = store.completed + entry.length + this.#cycles <= limit;
+                    // The ordinary path reports an empty vector at the instruction which met it.
+                    done = (cpu.eip !== 0 || cpu.cs !== 0) && store.completed + entry.length + this.#cycles <= limit;
                 } catch (error) {
                     if (error !== BLOCKED && !(error instanceof I80386Fault) && !(error instanceof UnsupportedI80386)) throw error;
                 }

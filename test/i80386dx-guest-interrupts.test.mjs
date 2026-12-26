@@ -111,8 +111,12 @@ test('compiled: real mode with a 32-bit stack segment runs in batches and leaves
 });
 
 test('compiled: real mode with a 32-bit stack segment stops at a vector without a handler', () => {
-    const board = boot('compiled', wideStack('int 60h'));
-    assert.throws(() => board.runPhases(30000), {code: 'UNINITIALIZED_BOOT_VECTOR'});
-    const {cs, eip, sp} = board.snapshot().cpu;
-    assert.deepEqual({cs, eip, sp}, {cs: 0, eip: 0, sp: 0x7ffa});
+    const stepped = boot('compiled', wideStack('int 60h'));
+    const batched = boot('compiled', wideStack('int 60h'));
+    assert.throws(() => batched.runPhases(30000), {code: 'UNINITIALIZED_BOOT_VECTOR'});
+    assert.throws(() => { for (let i = 0; i < 30000; i++) stepped.stepPhase(); }, {code: 'UNINITIALIZED_BOOT_VECTOR'});
+    const {cpu} = batched.snapshot();
+    assert.deepEqual(cpu, stepped.snapshot().cpu);
+    const code = address => batched.inspectMemory(`ram${address & 3}`).bytes[address >>> 2];
+    assert.deepEqual([code(cpu.csBase + cpu.eip), code(cpu.csBase + cpu.eip + 1)], [0xcd, 0x60]);
 });
