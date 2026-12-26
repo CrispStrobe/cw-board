@@ -891,3 +891,84 @@ export function assembleWiredCGA(next) {
         ret
     `, WIRED_CGA_SETUP_ENTRY, {longJumps: true});
 }
+
+/**
+ * A program for a board with only memory and the card: colored rings in mode 4, one line after
+ * the other. It ends with C6h in the POST latch.
+ */
+export function assembleCGARings(origin) {
+    return assembleRaw(`
+        cld
+        mov ax,cs
+        mov ds,ax
+        mov ax,0b800h
+        mov es,ax
+        mov si,offset registers
+        xor bx,bx
+    next_register:
+        mov dx,3d4h
+        mov al,bl
+        out dx,al
+        inc dx
+        lodsb
+        out dx,al
+        inc bx
+        cmp bx,16
+        jb next_register
+        xor ax,ax
+        xor di,di
+        mov cx,2000h
+        rep stosw
+        mov dx,3d9h
+        mov al,30h                  ; Bright cyan, magenta and white on black
+        out dx,al
+        dec dx
+        mov al,0ah                  ; 320 x 200 pixels, video on
+        out dx,al
+
+        xor bp,bp
+        mov bx,35600                ; Square of the distance from the center, 160 and 100 away
+    next_line:
+        mov ax,bp
+        shr ax,1
+        mov cl,80
+        mul cl
+        test bp,1
+        jz even_line
+        add ax,2000h                ; Odd lines are in the second bank
+    even_line:
+        mov di,ax
+        mov dx,bx
+        mov si,-319                 ; From one square to the next
+        mov cl,80
+    next_byte:
+        mov ch,4
+    next_pixel:
+        mov ah,dh
+        shr ah,1
+        shr ah,1
+        and ah,3
+        shl al,1
+        shl al,1
+        or al,ah
+        add dx,si
+        add si,2
+        dec ch
+        jnz next_pixel
+        stosb
+        dec cl
+        jnz next_byte
+        mov ax,bp
+        add ax,ax
+        sub ax,199
+        add bx,ax
+        inc bp
+        cmp bp,200
+        jb next_line
+        mov al,0c6h
+        out 80h,al
+        hlt
+    registers:
+        ${bytes([0x38, 0x28, 0x2d, 0x0a, 0x7f, 0x06, 0x64, 0x70, 0x02, 0x01, 0x06, 0x07, 0, 0, 0, 0])}
+    `, origin, {longJumps: true});
+}

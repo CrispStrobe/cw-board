@@ -4,7 +4,7 @@ import {createHash} from 'node:crypto';
 import {assembleRaw} from '../src/i8086-asm.js';
 import {createI80386DXCircuitBoard} from '../src/experimental/i80386dx-circuit.js';
 import {createWiredCGAFont} from '../src/experimental/i80386dx-cga-rom.js';
-import {createI80386DXBootROM, createI80386DXFloppyBootImage, createI80386DXMemoryBoard} from '../src/experimental/i80386dx-memory-board.js';
+import {createI80386DXBootROM, createI80386DXCGARingsROM, createI80386DXFloppyBootImage, createI80386DXMemoryBoard} from '../src/experimental/i80386dx-memory-board.js';
 import {RTC_PHASES_PER_SECOND} from '../src/experimental/i80386dx-rtc.js';
 import {draw386Board} from './helpers/draw-i80386dx.mjs';
 
@@ -427,6 +427,30 @@ test('both solvers drive the ports and the memory of the card alike, without a B
     assert.deepEqual(compiled, reference);
     assert.deepEqual(direct, reference);
     assert.equal(hex(boards[2].renderDisplay().rgba.subarray(0, 16)), 'ff ff ff ff ff 55 ff ff 55 ff ff ff 00 00 aa ff');
+});
+
+test('the rings ROM draws on a board of memory and the card, also from a drawing', () => {
+    const settings = {enabled: true, cpuPackage: 'pga132', netBackend: 'compiled', cga: true};
+    const rom = createI80386DXCGARingsROM();
+    const stock = createI80386DXMemoryBoard({...settings, rom});
+    const drawn = createI80386DXCircuitBoard(draw386Board(settings).document, {rom});
+    assert.equal(drawn.options.cga, true);
+    for (const wired of [stock, drawn.board]) {
+        wired.stepPhase({reset: true});
+        runTo(wired, 0xc6);
+        assert.equal(wired.snapshot().cpu.status, 'halted');
+    }
+    assert.deepEqual(drawn.board.snapshot(), stock.snapshot());
+    assert.deepEqual(pictureOf(drawn.board), pictureOf(stock));
+    const {mode: number, width, height, rgba} = stock.renderDisplay();
+    assert.deepEqual([number, width, height], [4, 320, 200]);
+    const colors = ['0 0 0', '85 255 255', '255 85 255', '255 255 255'];
+    const wrong = [];
+    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+        const at = (y * width + x) * 4, ring = ((x - 160) ** 2 + (y - 100) ** 2) >> 10 & 3;
+        if (rgba.subarray(at, at + 3).join(' ') !== colors[ring]) wrong.push([x, y]);
+    }
+    assert.deepEqual(wrong.slice(0, 5), []);
 });
 
 test('batches of every length agree, also across a checkpoint', () => {

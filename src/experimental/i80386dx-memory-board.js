@@ -54,7 +54,7 @@ import {NPX_PORT_BASE, NPX_PORT_IRQ, Wired386DXNPXPort} from './i80386dx-npx-por
 import {RESET_PORT_BASE, Wired386DXResetPort} from './i80386dx-reset-port.js';
 import {Wired386DXKeyboardPort} from './i80386dx-keyboard-port.js';
 import {CGA_MEMORY_BYTES, CGA_PORT_BASE, CGA_PORT_COUNT, Wired386DXCGA} from './i80386dx-cga.js';
-import {assembleWiredCGA, createWiredCGAFont, WIRED_CGA_FONT, WIRED_CGA_SETUP_ENTRY} from './i80386dx-cga-rom.js';
+import {assembleCGARings, assembleWiredCGA, createWiredCGAFont, WIRED_CGA_FONT, WIRED_CGA_SETUP_ENTRY} from './i80386dx-cga-rom.js';
 import {assembleWiredMouse, WIRED_MOUSE_SETUP_ENTRY} from './i80386dx-mouse-rom.js';
 import {assembleWiredScan, WIRED_SCAN_SETUP_ENTRY} from './i80386dx-scan-rom.js';
 import {RTC_BASE, Wired386DXRTC} from './i80386dx-rtc.js';
@@ -599,6 +599,13 @@ export function createI80386DXTimerInterruptROM() {
         0xb0, 0x20, 0xe6, 0x20,       // PIC nonspecific EOI
         0xcf                          // IRET
     ], 0x200);
+    return rom;
+}
+
+/** Draws rings on the `cga` card of a board without a BIOS. */
+export function createI80386DXCGARingsROM() {
+    const rom = createI80386DXBootROM();
+    rom.set(assembleCGARings(0x100), 0x100);
     return rom;
 }
 

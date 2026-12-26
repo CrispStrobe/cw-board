@@ -1772,6 +1772,9 @@ scrolling, characters, strings, pixels, palette and teletype. INT 1Fh points to
 the upper half of its 8 by 8 font, and the lower half is at F000:FA6E. The
 80-column text modes keep their copy on COM1; the others only go to the card.
 
+`createI80386DXCGARingsROM()` is a small program for a board of only memory and
+the card. It draws colored rings in mode 4 and halts with C6h in the POST latch.
+
 On the command line the card is `--cga`, with `--system-services`.
 `--save-picture=path.ppm` writes the picture at the end of the run to a new file.
 
