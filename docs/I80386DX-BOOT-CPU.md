@@ -165,8 +165,9 @@ or the debug state, so a run of them tests these once. That took
 session. The Lua script did not change measurably.
 
 16-bit protected and virtual-8086 code have such plans too, which DOS needs once
-a memory manager runs it in virtual-8086 mode. Loads of segment registers are
-planned in virtual-8086 mode only. An instruction whose bytes have not changed
+a memory manager runs it in virtual-8086 mode, and so does real mode while CS or SS
+keeps a 32-bit segment from protected mode, as BSD's boot loaders leave it. Loads of
+segment registers are planned in virtual-8086 and real mode only. An instruction whose bytes have not changed
 keeps its plan when something is written next to it. Starting the installed
 FreeDOS 1.4 from the hard disk and running `DIR` takes
 1,000,001,049 phases. Its host CPU time fell from 67.1 to 72.1 s to 44.2 to
@@ -624,7 +625,13 @@ seven controller result bytes at `0x0510`, and stores the PIC IRQ6
 poll result `0x86` at `0x0518`. The CLI verifies the whole sector and
 POST `0x5A`. Controller setup, READ ID and DMA READ DATA are supported.
 READ ID names the sectors of a track in turn, and an opcode the uPD765
-does not have returns the status 80h without an interrupt. READ TRACK, the
+does not have returns the status 80h without an interrupt. The end of a seek
+discards reset statuses which SENSE INTERRUPT has not fetched, as in
+[QEMU's controller](https://github.com/qemu/qemu/blob/master/hw/block/fdc.c). RECALIBRATE
+gives up after 77 steps like a uPD765; with `systemServices` it makes 80, the
+number of the later [Intel 82078](https://bitsavers.trailing-edge.com/components/intel/_dataSheets/82078_CHMOS_Single-Chip_Floppy_Disk_Controller_Jan94.pdf),
+because NetBSD 1.1 finds no drive when the head stands on the last cylinders.
+Drives 1 to 3 do not exist and never reach track 0. READ TRACK, the
 deleted data and scan commands and drive timing remain separate work.
 
 When SPECIFY turns DMA off, the program moves each byte of a sector through
@@ -1747,7 +1754,8 @@ keyboard and a color display. Any other command does nothing, which is this
 board's choice, as the [list](https://aeb.win.tue.nl/linux/kbd/scancodes-11.html)
 it follows does not say what a controller does with commands it lacks. It always
 translates to scan codes of set 1, so a command byte without that bit faults. The keyboard
-answers EDh, EEh, F2h to F6h, FEh and FFh. Its lights and repeat rate have no
+answers EDh, EEh, F0h, F2h to F6h, FEh and FFh. It has scan code set 2 alone and
+asks for a repetition when F0h selects another. Its lights and repeat rate have no
 effect, and a key which is held down only repeats if the sender repeats it.
 
 The ROM's INT 9 handler fills the queue of INT 16h and keeps the shift state
@@ -2125,7 +2133,8 @@ A divider reset, codes 6 and 7 in bits 4 to 6 of register A, stops the clock;
 its next second begins half a second after the release. Linux sets the time this
 way: 1.0.9 and 2.0.30 boot to a shell on a board with 4 MiB of extended memory
 and a hard disk, and 1.0.9 partitions, formats and swaps to a second disk. It
-reads the year 00 as 1900. The other divider codes, daylight saving, the square
+reads the year 00 as 1900. NetBSD 1.1 writes the year 2000 as 100, in BCD A0h.
+The data sheet does not define that, and this board keeps the last two digits. The other divider codes, daylight saving, the square
 wave and invalid dates fault. Without the option the board has neither the part
 nor the ports, and its ROM and checkpoints are unchanged.
 
@@ -3094,6 +3103,11 @@ pair ended with identical snapshots:
 | --- | ---: | ---: | ---: | ---: |
 | Minix 2.0.4 `setup` preparing a hard disk, wall time | 400 million | 43.6 s | 16.0 s | 3/3 |
 | Linux 2.0.30, reset to a root shell and `ls`, host CPU | 4,501 million | 64.5 s | 53.6 s | 2/2 |
+
+BSD's boot loaders return to real mode with a 32-bit stack segment, which used to
+take the slow path for every instruction. Loading NetBSD 1.1's kernel from its
+diskette, 330 million phases, fell from 42.5 and 41.7 s to 17.2 and 17.6 s of host CPU
+in two pairs, against `3c7a708f`, with identical snapshots.
 
 Much of a short boot is the JavaScript engine's own warm-up: four identical
 shell-only boots in one process took 3.3 s, 2.3 s, 1.9 s and 1.6 s. V8

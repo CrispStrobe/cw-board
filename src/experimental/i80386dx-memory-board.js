@@ -824,7 +824,7 @@ export function createI80386DXMemoryBoard({
     const serialTeletype = floppyBIOS && com1 === true;
     if (keyboard && floppyBIOS && !serialTeletype) throw new RangeError('keyboard with floppyBIOS requires COM1 for its text service');
     if (cga && floppyBIOS && !serialTeletype) throw new RangeError('cga with floppyBIOS requires COM1 for its text service');
-    const diskette = floppy ? new Wired386DXFloppy(floppyImage, floppyGeometry, floppyWritable) : null;
+    const diskette = floppy ? new Wired386DXFloppy(floppyImage, floppyGeometry, floppyWritable, {recalibratesFully: systemServices}) : null;
     if (rom === undefined) {
         rom = floppyBIOS
             ? createI80386DXFloppyBootROM({cascade: atDMA, int13: true, floppyGeometry: diskette.geometry, serialTeletype, sramBytes, pit, refreshTimer, rtc, atPIC, npx, npxPort, systemServices, resetPort, keyboardIRQ, keyboard, mouse, cga, extendedMemory, hardDisk: diskGeometry})

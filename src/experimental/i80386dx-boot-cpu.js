@@ -900,6 +900,8 @@ export class I80386DXBootCPU {
         const cpu = this.#cpu, {operation, softwareInterrupts} = this.#general;
         if (this.#bus.locked) this.#bus.releaseLock();
         if (this.#projectBIOS && cpu.cs === 0 && cpu.eip === 0 && !cpu.protectedMode) {
+            // A batch has not shown its last instruction yet.
+            this.#publish();
             throw new CircuitFault('UNINITIALIZED_BOOT_VECTOR', 'interrupt or exception without a handler');
         }
         if (operation.type === 'interrupt') {

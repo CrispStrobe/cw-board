@@ -1,4 +1,4 @@
-import {DOR, imageSize, resolveGeometry} from '../upd765.js';
+import {DOR, ST0, imageSize, resolveGeometry} from '../upd765.js';
 import {CircuitFault} from './digital-circuit.js';
 import {PinTransferFDC} from './pin-transfer-fdc.js';
 
@@ -12,18 +12,45 @@ const MISSING_OPCODES = [2, 9, 0x0c, 0x11, 0x19, 0x1d];
 const isInvalidCommand = value => !MISSING_OPCODES.includes(value & 0x1f) &&
     !CONTROL_COMMANDS.some(command => (command & 0x1f) === (value & 0x1f));
 
+// The interrupt code of a status which only says that the controller left its reset.
+const READY_CHANGED = 0xc0;
+// How far RECALIBRATE steps: 77 cylinders on a uPD765, and 80 on an Intel 82078.
+const SHORT_RECALIBRATE = 77, LONG_RECALIBRATE = 80;
+
 /** Diskette adapter for the wired 386DX board. */
 export class Wired386DXFloppy extends PinTransferFDC {
     #mediaGeometry;
+    #recalibratesFully;
 
-    constructor(image, geometry, writable) {
+    constructor(image, geometry, writable, {recalibratesFully = false} = {}) {
         super();
+        this.#recalibratesFully = recalibratesFully;
         this.#mediaGeometry = geometry === undefined ? undefined : resolveGeometry(geometry);
         if (image !== undefined) this.replaceImage(image, writable);
     }
 
     get mediaIdle() {
         return this.phase === 'command' && this.cmdBuf.length === 0 && this.driveBusy === 0;
+    }
+
+    /**
+     * With `recalibratesFully`, one RECALIBRATE brings the head home from any of 80 cylinders.
+     * The board has one drive, and nobody else reports a track 0.
+     */
+    _recalibrate() {
+        const unit = this.cmdBuf[1] & 3, drive = this.drives[unit];
+        if (unit) {
+            this._completeSeek(unit, ST0.SE | ST0.EC | ST0.IC_ABNORMAL | unit);
+            return;
+        }
+        if (this.#recalibratesFully && drive.track <= LONG_RECALIBRATE) drive.track = Math.min(drive.track, SHORT_RECALIBRATE);
+        super._recalibrate();
+    }
+
+    /** The end of a seek takes the place of reset statuses which nobody has asked for. */
+    _completeSeek(drive, status) {
+        this.pendingInt = this.pendingInt.filter(({st0}) => (st0 & READY_CHANGED) !== READY_CHANGED);
+        super._completeSeek(drive, status);
     }
 
     replaceImage(image, writable) {

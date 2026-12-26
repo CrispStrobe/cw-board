@@ -17,6 +17,7 @@ const INTERRUPT = 0x01, MOUSE_INTERRUPT = 0x02, SYSTEM = 0x04, DISABLED = 0x10, 
 const STATUS_FULL = 0x01, STATUS_COMMAND = 0x08, STATUS_UNLOCKED = 0x10, STATUS_MOUSE = 0x20;
 // Where the byte in the output buffer came from.
 const CONTROLLER = 0, KEYBOARD = 1, MOUSE = 2;
+const SELECT_SET = 0xf0;
 const ACKNOWLEDGE = 0xfa, RESEND = 0xfe, TEST_PASSED = 0xaa;
 /** Eleven bits on the keyboard's cable, about 0.86 ms. */
 export const KEYBOARD_BYTE_PHASES = 8192;
@@ -145,6 +146,13 @@ export class Wired386DXKeyboardPort extends Wired386DXResetPort {
 
     /** A byte for the keyboard itself. */
     #instruct(value) {
+        if (this.#parameterOf === SELECT_SET && value < 0x80) {
+            // The keyboard only has set 2, whose number the controller translates as well.
+            this.#parameterOf = 0;
+            this.#replies.push(value === 0 || value === 2 ? ACKNOWLEDGE : RESEND);
+            if (value === 0) this.#replies.push(0x41);
+            return;
+        }
         if (this.#parameterOf && value < 0x80) {
             // Lights and the repeat rate, which only a person would notice.
             this.#parameterOf = 0;
@@ -160,7 +168,7 @@ export class Wired386DXKeyboardPort extends Wired386DXResetPort {
             this.#replies.push(value);
             return;
         }
-        if (value === 0xed || value === 0xf3) this.#parameterOf = value;
+        if (value === 0xed || value === 0xf3 || value === SELECT_SET) this.#parameterOf = value;
         else if ([0xf4, 0xf5, 0xf6, 0xff].includes(value)) {
             this.#keys = [];
             this.#scanning = value !== 0xf5;
