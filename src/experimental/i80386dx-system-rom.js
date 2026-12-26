@@ -308,7 +308,7 @@ export function assembleWiredSystemVideo() {
  * source and the destination. The move runs in protected mode with interrupts off. It opens the
  * A20 gate and leaves it as it was.
  */
-export function assembleWiredExtendedServices(extendedBytes) {
+export function assembleWiredExtendedServices(extendedBytes, {keyboard = false} = {}) {
     return assembleRaw(`
         cmp ah,88h
         je memory_size
@@ -342,15 +342,29 @@ export function assembleWiredExtendedServices(extendedBytes) {
         add al,al
         out 92h,al
         shr al,1
-        mov ah,0
+${keyboard ? `        jnz a20_opened              ; Closing takes both lines to the gate.
+        mov al,0d1h
+        out 64h,al
+        mov al,0ddh
+        out 60h,al
+        mov al,0
+    a20_opened:
+` : ''}        mov ah,0
         jmp succeed
     a20_state:
+${keyboard ? `        mov al,0d0h                 ; Either line opens the gate.
+        out 64h,al
+        in al,60h
+        mov ah,al
         in al,92h
-        shr al,1
+        or al,ah
+        and al,2
+` : `        in al,92h
+`}        shr al,1
         mov ah,0
         jmp succeed
     a20_support:
-        mov bx,2                    ; Port 92h, no keyboard controller.
+        mov bx,${keyboard ? '3                    ; The keyboard controller and port 92h.' : '2                    ; Port 92h, no keyboard controller.'}
         mov ah,0
         jmp succeed
 

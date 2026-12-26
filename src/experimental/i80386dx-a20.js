@@ -47,12 +47,15 @@ export class Wired386DXA20Port {
     setState({latch}) { this.#latch = latch; }
 }
 
-/** The AND gate between A20 of the CPU and the memory. */
-export function createA20Gate() {
+/**
+ * The AND gate between A20 of the CPU and the memory. With a keyboard
+ * controller, either of two lines opens it, and the controller's has a pull-down.
+ */
+export function createA20Gate({keyboard = false} = {}) {
     return {
-        id: 'a20_gate', pins: ['a20', 'a20_open', 'a20_gated'], outputs: ['a20_gated'],
+        id: 'a20_gate', pins: ['a20', 'a20_open', ...(keyboard ? ['a20_keyboard'] : []), 'a20_gated'], outputs: ['a20_gated'],
         evaluate(read) {
-            const open = read('a20_open'), level = read('a20');
+            const open = keyboard && read('a20_keyboard') === 1 ? 1 : read('a20_open'), level = read('a20');
             if (open === 0 || level === 0) return {a20_gated: 0};
             return {a20_gated: open === 1 && level === 1 ? 1 : 'X'};
         }
