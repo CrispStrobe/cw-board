@@ -829,7 +829,7 @@ export function createI80386DXMemoryBoard({
     const dateClock = !rtc ? null : new Wired386DXRTC({
         seconds: rtcSeconds, interrupts: atPIC, memoryKiB: sramBytes >>> 10, extendedKiB: extendedBytes >>> 10,
         disketteType: floppyBIOS ? wiredDisketteParameters(diskette.geometry).type : 0,
-        equipment: (diskette ? 0x01 : 0) | (npx ? 0x02 : 0), hardDisk: hardDisk !== null
+        equipment: (diskette ? 0x01 : 0) | (npx ? 0x02 : 0), hardDisks: !hardDisk ? 0 : diskGeometry.second ? 2 : 1
     });
     const coprocessor = npx ? new Wired386DXNPX() : null;
     const coprocessorPort = npxPort ? new Wired386DXNPXPort() : null;
@@ -3143,7 +3143,7 @@ export function createI80386DXMemoryBoard({
             return Array.from({length: TEXT_ROWS}, (_, row) => Array.from({length: TEXT_COLUMNS}, (__, column) =>
                 CP437_GLYPHS[cellAt((row * TEXT_COLUMNS + column) * 2)]).join('').trimEnd());
         },
-        exportHardDiskImage() { return ata?.exportImage() ?? null; },
+        exportHardDiskImage(drive = 0) { return ata?.exportImage(drive) ?? null; },
         exportFloppyImage() { return diskette?.exportImage() ?? null; },
         requestDMA({kind, address, width, value = 0}) {
             if (!dma || isaDMA || dmaJob || fault) return false;

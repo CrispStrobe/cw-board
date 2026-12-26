@@ -655,11 +655,39 @@ test('raw floppy CLI attaches, saves and boots a hard-disk image', context => {
     assert.equal(booted.status, 0);
     assert.equal(booted.report.postByte, 0x80);
 
+    // The boot sector of the saved disk goes to a second, smaller disk.
+    const second = join(directory, 'second.img'), savedSecond = join(directory, 'saved-second.img');
+    writeFileSync(second, Buffer.alloc(3 * 2 * 9 * 512, 0x5a));
+    const copied = runImage(context, image => image.set(assembleRaw(`
+        xor ax,ax
+        mov es,ax
+        mov ax,201h
+        mov bx,8000h
+        mov cx,309h
+        mov dx,180h
+        int 13h
+        mov ax,301h
+        mov cx,209h
+        mov dx,181h
+        int 13h
+        mov al,ah
+        out 80h,al
+        cli
+        hlt
+    `, 0x7c00)), ...attach(saved, `--second-hard-disk=${second}`, '--second-hard-disk-chs=3,2,9', `--save-second-hard-disk=${savedSecond}`));
+    assert.equal(copied.status, 0);
+    assert.equal(copied.report.postByte, 0);
+    assert.equal(copied.report.savedSecondHardDisk, savedSecond);
+    const expected = readFileSync(second);
+    written.copy(expected, expected.length - 512, written.length - 512);
+    assert.deepEqual(readFileSync(savedSecond), expected);
+
     const refuse = (message, ...flags) => {
         const result = spawnSync(process.execPath, [cli, '--experimental', '--pga', '--compiled', ...flags], {encoding: 'utf8'});
         assert.equal(result.status, 1);
         assert.match(result.stderr, message);
     };
+    refuse(/Use one --second-hard-disk=path/, '--floppy-image=boot.img', `--second-hard-disk=${second}`);
     refuse(/Use one --hard-disk=path/, '--floppy-image=boot.img', `--hard-disk=${source}`);
     refuse(/with --hard-disk\./, '--floppy-image=boot.img', '--boot-hard-disk');
     const floppy = join(directory, 'boot.img');

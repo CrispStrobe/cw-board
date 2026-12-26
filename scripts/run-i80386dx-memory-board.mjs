@@ -109,6 +109,9 @@ if (!process.argv.includes('--experimental')) {
     const saveDiskOptions = process.argv.filter(arg => arg === '--save-hard-disk' || arg.startsWith('--save-hard-disk='));
     const saveHardDisk = saveDiskOptions[0]?.slice('--save-hard-disk='.length);
     const bootHardDisk = process.argv.includes('--boot-hard-disk');
+    const [secondDiskOptions, secondGeometryOptions, saveSecondOptions] = ['--second-hard-disk', '--second-hard-disk-chs', '--save-second-hard-disk']
+        .map(name => process.argv.filter(arg => arg === name || arg.startsWith(`${name}=`)).map(arg => arg.slice(name.length + 1)));
+    const [secondDiskPath] = secondDiskOptions, [secondDiskCHS] = secondGeometryOptions, [saveSecondDisk] = saveSecondOptions;
     const checkpointOutput = process.argv.filter(arg => arg === '--save-checkpoint' || arg.startsWith('--save-checkpoint='));
     const checkpointInput = process.argv.filter(arg => arg === '--resume-checkpoint' || arg.startsWith('--resume-checkpoint='));
     const saveCheckpoint = checkpointOutput[0]?.slice('--save-checkpoint='.length);
@@ -179,6 +182,11 @@ if (!process.argv.includes('--experimental')) {
         geometryOptions.length > 1 || (geometryOptions.length && !/^\d+,\d+,\d+$/.test(hardDiskCHS)) ||
         saveDiskOptions.length > 1 || (saveDiskOptions.length && !saveHardDisk))) {
         console.error('Use --hard-disk-chs=cylinders,heads,sectors, --save-hard-disk=path and --boot-hard-disk with --hard-disk.');
+        process.exitCode = 1;
+    } else if ((secondDiskOptions.length || secondGeometryOptions.length || saveSecondOptions.length) && (!hardDiskPath || !secondDiskPath ||
+        secondDiskOptions.length > 1 || secondGeometryOptions.length > 1 || saveSecondOptions.length > 1 ||
+        (secondGeometryOptions.length && !/^\d+,\d+,\d+$/.test(secondDiskCHS)) || (saveSecondOptions.length && !saveSecondDisk))) {
+        console.error('Use one --second-hard-disk=path with --hard-disk, and with it --second-hard-disk-chs=cylinders,heads,sectors and --save-second-hard-disk=path.');
         process.exitCode = 1;
     } else if ((checkpointInput.length || checkpointOutput.length) &&
         (!imagePath || checkpointInput.length > 1 || checkpointOutput.length > 1 ||
@@ -257,7 +265,7 @@ if (!process.argv.includes('--experimental')) {
     }
     else if (imagePath) await runFloppyImage(netBackend, cpuPackage, imagePath, {
         phaseBudget, ramKiB, timing, serialReplies, serialUntil, serialMatch, saveFloppy, progressPhases, freedosShell,
-        nextFloppyPaths, hardDiskPath, hardDiskCHS, saveHardDisk, bootHardDisk,
+        nextFloppyPaths, hardDiskPath, hardDiskCHS, saveHardDisk, bootHardDisk, secondDiskPath, secondDiskCHS, saveSecondDisk,
         saveCheckpoint, resumeCheckpoint, nativeBusPath, nativeUARTPath, nativePITPath, speaker, rtc, rtcSeconds, atPIC, npx, systemServices, extendedMemory, openBus, textScreen, terminal, terminalBudget: budgetOptions.length ? phaseBudget : Infinity
     });
     else if (floppyWrite || floppyBIOSWrite) runFloppyWrite(netBackend, cpuPackage, floppyBIOSWrite);
@@ -319,19 +327,19 @@ async function runFloppyTerminal(board, sendInput, initial, budget, replay, capt
 }
 
 // INT 13h addresses at most 1,024 cylinders of 16 heads and 63 sectors.
-function readHardDisk(path, chs, boot) {
+function readHardDisk(path, chs, option = '--hard-disk-chs') {
     const info = statSync(path);
     if (!info.isFile()) throw new Error('expected a regular file');
     const [cylinders, heads, sectors] = chs ? chs.split(',').map(Number) : [info.size / (16 * 63 * 512), 16, 63];
     if (!chs && !Number.isInteger(cylinders)) {
-        throw new Error('its size is no whole number of cylinders with 16 heads and 63 sectors; add --hard-disk-chs');
+        throw new Error(`its size is no whole number of cylinders with 16 heads and 63 sectors; add ${option}`);
     }
     if (cylinders < 1 || cylinders > 1024 || cylinders * heads * sectors * 512 !== info.size) {
         throw new Error('its size does not match 1 to 1,024 cylinders of this geometry');
     }
     const image = Uint8Array.from(readFileSync(path));
     if (image.length !== info.size) throw new Error('hard-disk size changed while reading');
-    return {image, cylinders, heads, sectors, boot};
+    return {image, cylinders, heads, sectors};
 }
 
 function writeNewFile(path, bytes) {
@@ -347,7 +355,7 @@ function writeNewFile(path, bytes) {
 
 async function runFloppyImage(netBackend, cpuPackage, path, {
     phaseBudget, ramKiB, timing, serialReplies, serialUntil, serialMatch, saveFloppy, progressPhases, freedosShell,
-    nextFloppyPaths, hardDiskPath, hardDiskCHS, saveHardDisk, bootHardDisk,
+    nextFloppyPaths, hardDiskPath, hardDiskCHS, saveHardDisk, bootHardDisk, secondDiskPath, secondDiskCHS, saveSecondDisk,
     saveCheckpoint, resumeCheckpoint, nativeBusPath, nativeUARTPath, nativePITPath, speaker, rtc, rtcSeconds, atPIC, npx, systemServices, extendedMemory, openBus, textScreen, terminal, terminalBudget
 }) {
     const startup = timing ? performance.now() : 0;
@@ -377,7 +385,8 @@ async function runFloppyImage(netBackend, cpuPackage, path, {
     }
     let hardDisk = null;
     try {
-        if (hardDiskPath) hardDisk = readHardDisk(hardDiskPath, hardDiskCHS, bootHardDisk);
+        if (hardDiskPath) hardDisk = {...readHardDisk(hardDiskPath, hardDiskCHS), boot: bootHardDisk};
+        if (secondDiskPath) hardDisk.second = readHardDisk(secondDiskPath, secondDiskCHS, '--second-hard-disk-chs');
     } catch (error) {
         console.error(`Could not read the raw hard-disk image: ${error.message}`);
         process.exitCode = 1;
@@ -385,8 +394,8 @@ async function runFloppyImage(netBackend, cpuPackage, path, {
     }
     let board, restored;
     try {
-        if (resumeCheckpoint && statSync(resumeCheckpoint).size > 8 * 1024 * 1024 + (hardDisk?.image.length ?? 0)) {
-            throw new RangeError(`wired checkpoint exceeds 8 MiB${hardDisk ? ' and the hard-disk image' : ''}`);
+        if (resumeCheckpoint && statSync(resumeCheckpoint).size > 8 * 1024 * 1024 + (hardDisk?.image.length ?? 0) + (hardDisk?.second?.image.length ?? 0)) {
+            throw new RangeError(`wired checkpoint exceeds 8 MiB${hardDisk ? ' and the hard-disk images' : ''}`);
         }
         restored = resumeCheckpoint ? deserialize(readFileSync(resumeCheckpoint)) : undefined;
         const modules = new Map();
@@ -545,11 +554,12 @@ async function runFloppyImage(netBackend, cpuPackage, path, {
             process.exitCode = 1;
         }
     }
-    if (succeeded && saveHardDisk !== undefined) {
+    for (const [drive, path, name] of [[0, saveHardDisk, 'savedHardDisk'], [1, saveSecondDisk, 'savedSecondHardDisk']]) {
+        if (!succeeded || path === undefined) continue;
         try {
-            if (result.hardDisk.status & 0x88) throw new Error('hard-disk transfer is still in progress');
-            writeNewFile(saveHardDisk, board.exportHardDiskImage());
-            report.savedHardDisk = saveHardDisk;
+            if ((drive ? result.hardDisk.second : result.hardDisk).status & 0x88) throw new Error('hard-disk transfer is still in progress');
+            writeNewFile(path, board.exportHardDiskImage(drive));
+            report[name] = path;
         } catch (error) {
             console.error(`Could not save the raw hard-disk image: ${error.message}`);
             process.exitCode = 1;

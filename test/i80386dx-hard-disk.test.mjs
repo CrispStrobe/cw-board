@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {assembleRaw} from '../src/i8086-asm.js';
-import {Wired386DXATA} from '../src/experimental/i80386dx-ata.js';
+import {ATA_CONTROL_REGISTER, Wired386DXATA} from '../src/experimental/i80386dx-ata.js';
 import {createI80386DXCircuitBoard} from '../src/experimental/i80386dx-circuit.js';
 import {createI80386DXBootROM, createI80386DXMemoryBoard} from '../src/experimental/i80386dx-memory-board.js';
 import {draw386Board} from './helpers/draw-i80386dx.mjs';
@@ -396,6 +396,173 @@ test('a checkpoint continues inside a transfer and carries the changed disk', ()
         /CHECKPOINT_MISMATCH/);
 });
 
+const SMALL = {cylinders: 9, heads: 2, sectors: 11};
+const secondImage = () => Uint8Array.from({length: 9 * 2 * 11 * 512}, (_, i) => byteAt((i >> 9) + 100, i & 511));
+const pair = () => ({second: {image: secondImage(), ...SMALL}});
+// Sector 2/1/5 of drive 81h to 19/3/1 of drive 80h, then 3/1/2 of drive 80h to 8/1/11 of drive 81h.
+const smallLBA = (cylinder, head, sector) => (cylinder * 2 + head) * 11 + sector - 1;
+const between = `
+    mov ax,0
+    mov es,ax
+    mov bx,8000h
+    ${[[0x201, 0x205, 0x181], [0x301, 0x1301, 0x380], [0x201, 0x302, 0x180], [0x301, 0x80b, 0x181]].map(([ax, cx, dx]) => `
+    mov ax,${ax}
+    mov cx,${cx}
+    mov dx,${dx}
+    int 13h
+    ${status(0, false)}`).join('')}`;
+const betweenDisks = () => {
+    const first = diskImage(), second = secondImage();
+    const sector = (image, at) => image.slice(at * 512, at * 512 + 512);
+    first.set(sector(second, smallLBA(2, 1, 5)), lba(19, 3, 1) * 512);
+    second.set(sector(first, lba(3, 1, 2)), smallLBA(8, 1, 11) * 512);
+    return [first, second];
+};
+const imagesOf = board => [board.exportHardDiskImage(), board.exportHardDiskImage(1)];
+
+for (const backend of ['reference', 'compiled']) {
+    test(`${backend}: INT 13h copies between two disks of different sizes`, () => {
+        const board = boot(backend, between, {hardDisk: pair()});
+        assert.equal(run(board).postByte, 0xa5);
+        assert.deepEqual(imagesOf(board), betweenDisks());
+    });
+
+    test(`${backend}: INT 13h describes and checks drive 81h`, () => {
+        const board = boot(backend, `
+            cmp byte ptr [475h],2
+            jne failed
+            les bx,[118h]               ; INT 46h
+            cmp word ptr es:[bx],9
+            jne failed
+            cmp byte ptr es:[bx+14],11
+            jne failed
+            mov ah,8
+            mov dl,81h
+            int 13h
+            ${status(0, false)}
+            cmp cx,80bh
+            jne failed
+            cmp dx,102h
+            jne failed
+            mov ah,8
+            mov dl,80h
+            int 13h
+            cmp cx,1311h
+            jne failed
+            cmp dx,302h
+            jne failed
+            mov ah,15h
+            mov dl,81h
+            int 13h
+            ${status(3, false)}
+            cmp dx,${9 * 2 * 11}
+            jne failed
+            mov si,7020h
+            mov word ptr [si],1ah
+            mov ah,48h
+            mov dl,81h
+            int 13h
+            ${status(0, false)}
+            cmp word ptr [7030h],${9 * 2 * 11}
+            jne failed
+            ${[0x00, 0x09, 0x0d, 0x10, 0x11, 0x14, 0x10].map(name => `
+            mov ah,${name}h
+            mov dl,81h
+            int 13h
+            ${status(0, false)}`.replace(`${name}h`, `${name}`)).join('')}
+            mov ah,8
+            mov dl,82h
+            int 13h
+            ${status(7, true)}`, {hardDisk: pair()});
+        assert.equal(run(board).postByte, 0xa5);
+        assert.deepEqual(imagesOf(board), [diskImage(), secondImage()]);
+    });
+
+    test(`${backend}: the sector-number calls reach both disks`, () => {
+        const other = (ax, value, carry) => service(ax, value, carry).replace('dl,80h', 'dl,81h');
+        const board = boot(backend, `${packets}
+            ${packet(2, 7)}
+            ${other(0x4200, 0, false)}
+            ${packet(2, 1000)}
+            ${service(0x4300, 0, false)}
+            ${packet(2, 9 * 2 * 11 - 1)}
+            ${other(0x4200, 4, true)}
+            cmp word ptr [7002h],1
+            jne failed
+            ${packet(1, 2)}
+            ${service(0x4200, 0, false)}
+            ${packet(1, 3)}
+            ${other(0x4301, 0, false)}`, {hardDisk: pair()});
+        assert.equal(run(board).postByte, 0xa5);
+        const first = diskImage(), second = secondImage();
+        first.set(second.slice(7 * 512, 9 * 512), 1000 * 512);
+        second.set(first.slice(2 * 512, 3 * 512), 3 * 512);
+        assert.deepEqual(imagesOf(board), [first, second]);
+    });
+}
+
+test('two disks give the same in batches, single phases and after checkpoints', () => {
+    const options = () => ({hardDisk: pair()});
+    const batched = boot('compiled', between, options()), single = boot('compiled', between, options());
+    let state;
+    do {
+        state = batched.runPhases(1999);
+        while (single.snapshot().phases < state.phases) single.stepPhase();
+        assert.deepEqual(single.snapshot(), state);
+    } while (state.postByte === null || state.cpu.status !== 'halted');
+    assert.equal(state.postByte, 0xa5);
+    const board = boot('compiled', between, options());
+    const directions = new Set();
+    while (board.snapshot().phases < state.phases - 4000) {
+        board.runPhases(1009);
+        while (!board.canCheckpoint()) board.stepPhase();
+        const checkpoint = board.saveCheckpoint(), {direction} = checkpoint.hardDisk.second.disk;
+        if (direction === null || directions.has(direction)) continue;
+        directions.add(direction);
+        const later = boot('compiled', between, {...options(), checkpoint});
+        assert.deepEqual(run(later).cpu, state.cpu);
+        assert.deepEqual(imagesOf(later), betweenDisks());
+    }
+    assert.equal(directions.size, 2);
+    assert.throws(() => boot('compiled', between, {checkpoint: board.saveCheckpoint()}), /CHECKPOINT_MISMATCH/);
+});
+
+test('only the selected drive answers, and a reset selects the first', () => {
+    const disk = new Wired386DXATA({image: diskImage(), ...GEOMETRY, ...pair()});
+    let phase = 0;
+    const later = () => disk.sync(phase += 100);
+    const word = () => { later(); return disk.peek(0); };
+    disk.write(3, 1);
+    disk.write(6, 0xb0);
+    assert.equal(disk.peek(6), 0xb0);
+    disk.write(7, 0x20);
+    later();
+    assert.equal(disk.interruptLevel, 1);
+    assert.equal(word(), byteAt(100, 0) | byteAt(100, 1) << 8);
+    // The other drive took the address as well, but neither the command nor its interrupt.
+    disk.write(6, 0xa0);
+    assert.equal(disk.interruptLevel, 0);
+    assert.equal(disk.peek(3), 1);
+    assert.equal(disk.peek(7), 0x50);
+    disk.write(7, 0x20);
+    assert.equal(word(), byteAt(0, 0) | byteAt(0, 1) << 8);
+    // Drive diagnostics and both kinds of reset end with the first drive.
+    for (const restart of [() => disk.write(7, 0x90), () => disk.reset(phase),
+        () => { disk.write(ATA_CONTROL_REGISTER, 4); assert.equal(disk.peek(7), 0x80); disk.write(ATA_CONTROL_REGISTER, 0); }]) {
+        disk.write(6, 0xb0);
+        assert.equal(disk.peek(6), 0xb0);
+        restart();
+        later();
+        assert.equal(disk.peek(6) & 0x10, 0);
+        assert.equal(disk.peek(1), 1);
+        disk.write(6, 0xb0);
+        assert.equal(disk.peek(6), 0xb0);
+        assert.equal(disk.peek(7), 0x50);
+        assert.equal(disk.interruptLevel, 0);
+        disk.write(7, 0x20);
+    }
+});
+
 test('a new command drops INTRQ long enough for another edge', () => {
     const disk = new Wired386DXATA({image: diskImage(), ...GEOMETRY});
     disk.sync(100);
@@ -425,6 +592,8 @@ test('the option refuses other geometries and boards', () => {
     assert.throws(make({image, ...GEOMETRY, cylinders: 1025}), /cylinders/);
     assert.throws(make({image, ...GEOMETRY, sectors: 64}), /sectors/);
     assert.throws(make({image: [], ...GEOMETRY}), TypeError);
+    assert.throws(make({image, ...GEOMETRY, second: {image, ...GEOMETRY, heads: 5}}), /hardDisk\.second\.image does not match/);
+    assert.throws(make({image, ...GEOMETRY, second: image}), /hardDisk\.second/);
     assert.throws(make({image, ...GEOMETRY}, {atPIC: false}), /atPIC/);
     assert.throws(make({image, ...GEOMETRY, boot: true}), /floppyBIOS/);
     assert.throws(make({image, ...GEOMETRY}, {floppyBIOS: true}), /systemServices/);
