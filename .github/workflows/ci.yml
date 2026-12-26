@@ -166,6 +166,32 @@ jobs:
       - name: Mark the emulator build as CommonJS
         run: echo '{"type":"commonjs"}' > emu8051-stc/package.json
 
+      # THE EXAMPLE CORPORA two groups of suites read. Neither was here, so both
+      # skipped on every run: the stc12c5a60s2-lab bundles (example-bundles,
+      # -dimmer, -manifest, -pwm-preview, -seven-segment, -shift-register: 55
+      # tests, measured green against this pin) and sb3-creator's STC15 benches
+      # (stc15-bench-load: 131 benches, measured green). Pinned, so this repo's
+      # verdict does not float with another repo's HEAD; the benches are fetched
+      # sparse, one JSON per example.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: CrispStrobe/stc12c5a60s2-lab
+          ref: ef70873049e7ad1b545ee82a8e894a64bb077630
+          path: stc
+          persist-credentials: false
+      - name: Fetch pinned sb3-creator STC15 benches
+        shell: bash
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/sb3-creator"
+          git init --quiet "$dir"
+          git -C "$dir" remote add origin https://github.com/CrispStrobe/sb3-creator.git
+          git -C "$dir" sparse-checkout set --no-cone '/examples/*/circuit.stc15f2k60s2.json'
+          git -C "$dir" fetch --quiet --depth 1 --filter=blob:none origin 736ca0dc664253929edbadc1c45315523790cb9b
+          git -C "$dir" checkout --quiet --detach FETCH_HEAD
+          test "$(ls "$dir"/examples/*/circuit.stc15f2k60s2.json | wc -l)" -ge 95
+          printf 'STC15_BENCH_DIR=%s/examples\n' "$dir" >> "$GITHUB_ENV"
+
       # THE BLINKENROCKET FIRMWARE, for the one end-to-end test that runs real
       # third-party firmware: encodeTextMessage("Hi") becomes PCM, the PCM
       # drives the ATtiny88's ADC, the firmware demodulates it, and the

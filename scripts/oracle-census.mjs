@@ -446,6 +446,8 @@ export const INPUTS = [
     },
     {
         id: 'stc-examples', kind: 'fixture',
+        repository: 'CrispStrobe/stc12c5a60s2-lab',
+        ciCadence: 'push',   // the `test` job
         what: 'The stc example set — one NN-name directory per example, each with a '
             + 'pins.json the netlist inference is checked against, plus a manifest.',
         // NO ENV VAR, and that is a statement rather than an omission: every gate
@@ -456,9 +458,9 @@ export const INPUTS = [
         paths: [join(ROOT, 'stc', 'examples'), join(HOME, 'code', 'stc', 'examples'),
             '/mnt/volume1/code/stc/examples'],
         gates: ['test/example-manifest.test.js'],
-        obtain: 'git clone https://github.com/CrispStrobe/stc and build its examples',
-        ciAvailable: false,
-        ci: 'no — the `test` job checks out emu8051-stc only',
+        obtain: 'git clone https://github.com/CrispStrobe/stc12c5a60s2-lab stc',
+        ciAvailable: true,
+        ci: 'yes — the `test` job checks it out into stc/ at a pinned ref',
     },
     {
         id: 'labwired-wasm', kind: 'oracle',

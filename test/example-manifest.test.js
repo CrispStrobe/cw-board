@@ -35,8 +35,8 @@ const MANIFEST_PATH = `${EXAMPLES_DIR}/manifest.json`;
  * there, and every case carries the same named skip.
  */
 const SKIP = existsSync(MANIFEST_PATH) ? false
-  : `no example manifest at ${MANIFEST_PATH} — check out CrispStrobe/stc beside this `
-    + 'repo and build its examples; CI does not carry them';
+  : `no example manifest at ${MANIFEST_PATH} — check out CrispStrobe/stc12c5a60s2-lab `
+    + 'as `stc` beside this repo; CI checks it out at a pinned revision';
 
 describe('example manifest: all bundles valid', () => {
   const manifest = SKIP ? {} : JSON.parse(readFileSync(MANIFEST_PATH, 'utf-8'));
