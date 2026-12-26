@@ -1842,7 +1842,8 @@ its boot sector uses them on a type 06h partition too. With `rtc`, the setup byt
 signature, or with `boot: true`, the hard disk does. Seeks take no time, and
 the pause between sectors is the disk model's, so its speed says nothing about
 a real drive. How this board splits a doubleword at 1F0h, the width signal and
-some register details have not been checked against the ATA standard. A
+some register details have not been checked against the ATA standard. IDENTIFY
+names the drive `WIRED 386DX ATA DISK`. A
 [drawn circuit](I80386DX-CIRCUIT.md) can have the disk as well.
 
 `hardDisk.second` adds another disk on the same cable, as drive 81h. It takes

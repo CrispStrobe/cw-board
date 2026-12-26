@@ -9,6 +9,7 @@ const DRIVE = 6;
 const STATUS = 7;
 const SECOND_DRIVE = 0x10;
 const DIAGNOSE = 0x90;
+const IDENTIFY = 0xec;
 const DRQ = 0x08;
 const BUSY = 0x80;
 // INTRQ is low at least this long after a command, so that the next interrupt is an edge.
@@ -17,6 +18,17 @@ const SECTOR_BYTES = 512;
 const SECTOR_WORDS = SECTOR_BYTES / 2;
 const STATE = ['error', 'features', 'sectorCount', 'sectorNumber', 'cylinderLow', 'cylinderHigh', 'driveHead', 'status',
     'command', 'control', 'buffer', 'wordIndex', 'direction', '_intersector', '_intersectorRemaining', '_irqPending', '_irqOutput'];
+
+// The words of the drive's own description which hold text, and how long it is.
+const NAMES = [[10, 20, 'serial'], [23, 8, 'revision'], [27, 40, 'model']];
+
+/** Texts are padded with blanks, and the first character of each pair is in the high byte. */
+function describe(buffer, names) {
+    for (const [word, length, name] of NAMES) {
+        const text = names[name].padEnd(length);
+        for (let at = 0; at < length; at++) buffer[word * 2 + (at ^ 1)] = text.charCodeAt(at);
+    }
+}
 
 function driveGeometry(option, path) {
     if (option === null || typeof option !== 'object') throw new TypeError(`${path} must hold an image and its geometry`);
@@ -123,15 +135,23 @@ export class Wired386DXATA {
     }
 
     #writeRegister(register, value) {
+        this.#passOn(register, value);
+        // The disk model leaves its names empty.
+        if (register !== STATUS || value !== IDENTIFY || !this.#offers('read')) return;
+        const number = this.#disks.indexOf(this.#disk) + 1;
+        describe(this.#disk.buffer, {serial: `WIRED386-${number}`, revision: '1.0', model: 'WIRED 386DX ATA DISK'});
+    }
+
+    #passOn(register, value) {
         const [first, second] = this.#disks;
         if (!second) return first.writeRegister(register, value);
         if (this.#disk.status & BUSY || this.#disk.control & 4) return;
         // Both drives run the diagnostics, and the first one reports for both.
         if (register === STATUS && value === DIAGNOSE) {
-            this.#writeRegister(DRIVE, first.driveHead | SECOND_DRIVE);
+            this.#passOn(DRIVE, first.driveHead | SECOND_DRIVE);
             second.writeRegister(STATUS, value);
             second.readRegister(STATUS); // It raises no interrupt of its own.
-            this.#writeRegister(DRIVE, first.driveHead & ~SECOND_DRIVE);
+            this.#passOn(DRIVE, first.driveHead & ~SECOND_DRIVE);
         }
         first.writeRegister(register, value);
         second.writeRegister(register, register === DRIVE ? value ^ SECOND_DRIVE : value);
