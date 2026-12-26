@@ -774,3 +774,43 @@ test('raw floppy CLI changes diskettes on byte 1Ch of the input', context => {
     writeFileSync(short, image.subarray(0, 512));
     refuse(/size differs/, `--floppy-image=${next}`, `--next-floppy=${short}`, '--serial-input=x');
 });
+
+test('raw floppy CLI sends terminal input through the keyboard', context => {
+    const {status, report} = runImage(context, raw => raw.set(assembleRaw(`
+        sti
+        mov ax,0e3eh
+        int 10h
+        xor ax,ax
+        int 16h
+        cmp ax,1e41h
+        jne failed
+        xor ax,ax
+        int 16h
+        cmp ax,2100h
+        jne failed
+        ; Alt is still down when the program takes the key.
+        mov ah,2
+        int 16h
+        cmp al,8
+        jne failed
+        xor ax,ax
+        int 16h
+        cmp ax,4800h
+        jne failed
+        mov al,5ah
+        out 80h,al
+        cli
+        hlt
+    failed:
+        mov al,0ffh
+        out 80h,al
+        cli
+        hlt
+    `, 0x7c00)), '--system-services', '--keyboard', '--serial-after=>', '--serial-input=A\x1bf\x1b[A', '--phase-budget=4000000');
+    assert.equal(status, 0);
+    assert.equal(report.postByte, 0x5a);
+    const result = spawnSync(process.execPath, [cli, '--experimental', '--pga', '--compiled', '--floppy-image=boot.img', '--keyboard'],
+        {encoding: 'utf8'});
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /Use --keyboard with --system-services/);
+});

@@ -1628,8 +1628,8 @@ I/O error and no paper, because there is no printer. DOS then shows its usual er
 restart the machine. Command FEh at port 64h raises RESET of the CPU and its
 387 for 64 phases. The other devices keep their state, so the ROM needs
 `systemServices` to boot again. `FDAPM COLDBOOT` then returns to the prompt.
-A read of port 64h shows both buffers empty, any other command faults, and
-there is no keyboard behind it. `extendedMemory` adds the commands for the A20
+Without `keyboard`, a read of port 64h shows both buffers empty, any other
+command faults, and there is no keyboard behind it. `extendedMemory` adds the commands for the A20
 gate, described below. The option needs the JavaScript bus.
 `--system-services` includes it on that bus. The pulse length is this board's
 choice, not a figure from a datasheet.
@@ -1711,6 +1711,36 @@ binary data through it should use a board without this option.
 At the FreeDOS prompt the arrow keys recall and edit a command line.
 They also move the bar in `VCHOICE`, which draws the FreeDOS installer menus.
 `--system-services` includes `keyboardIRQ` on the JavaScript bus.
+
+`keyboard` puts an AT keyboard behind the controller of `resetPort`, with its
+request wired to IRQ1. It needs the PIC, the JavaScript bus and, with the floppy
+BIOS, COM1 for the text service. Port 60h holds one byte at a time and IRQ1
+stays up until it is read. The next byte arrives 8,192 phases later, about 0.86 ms,
+which is this board's choice. The controller takes 20h, 60h, AAh, ABh, ADh, AEh
+and D0h, D1h, FEh and FFh, and other commands fault. It always translates to
+scan codes of set 1, so a command byte without that bit faults. The keyboard
+answers EDh, EEh, F2h to F6h, FEh and FFh. Its lights and repeat rate have no
+effect, and a key which is held down only repeats if the sender repeats it.
+
+The ROM's INT 9 handler fills the queue of INT 16h and keeps the shift state
+in the data area for AH=02h and 12h. It has Caps Lock, Num Lock, character codes
+typed with Alt on the number pad, Pause, Ctrl-Break through INT 1Bh and
+Ctrl-Alt-Del. With `systemServices` it offers each code to INT 15h AH=4Fh first.
+Print Screen and SysRq do nothing. `keyboardIn(codes)` sends the scan codes of
+one key, and with `{waitForRoom: true}` it refuses them until the key before is
+read and the BIOS queue has room. Programs which read port 60h or hook INT 9
+work with it. On an installed FreeDOS 1.4, `KEYB GR` swaps Y and Z, Alt+F opens
+the menu of `EDIT`, which it does not with keys from COM1, and
+Ctrl-Alt-Del restarts from JemmEx's virtual 8086 mode.
+
+On the command line `--keyboard`, with `--system-services`, sends the terminal's
+input this way. Characters become the keys of a US keyboard, and the `ESC [`
+sequences become arrow and function keys. Keys with Ctrl or Alt take about
+0.1 s, since `EDIT` misses Alt when the letter follows at once. Output still goes
+to COM1. The scan codes and queue words follow HelpPC's
+[table](https://stanislavs.org/helppc/scan_codes.html). A few words for the gray
+keys, the byte time and the command byte after power-on have not been checked
+against a real AT.
 
 `hardDisk` adds an IDE hard disk as drive 80h, with ports 1F0h to 1F7h and 3F6h
 and its interrupt on IRQ14. It takes a raw image with its geometry, as in

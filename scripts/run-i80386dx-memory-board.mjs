@@ -8,6 +8,7 @@ import {deserialize, serialize} from 'node:v8';
 import {setImmediate as yieldPhaseBatch} from 'node:timers/promises';
 import {once} from 'node:events';
 import {CircuitFault} from '../src/experimental/digital-circuit.js';
+import {terminalKeystrokes} from '../src/experimental/i80386dx-keystrokes.js';
 import {
     createI80386DX8237ROM, createI80386DX8237WordROM, createI80386DX8237WordWrapROM, createI80386DXFloppyDemoImage, createI80386DXFloppyROM,
     createI80386DXFloppyBootImage, createI80386DXFloppyBootROM, createI80386DXFloppyStage2Image, createI80386DXFloppyWriteImage, createI80386DXFloppyWriteROM, createI80386DXFloppyBIOSWriteImage, createI80386DXCOM1EchoROM, createI80386DXCOM1InterruptROM, createI80386DXBootROM, createI80386DXMemoryBoard, createI80386DXNMIROM,
@@ -129,6 +130,7 @@ if (!process.argv.includes('--experimental')) {
     const phaseBudget = budgetOptions.length ? Number(budgetOptions[0].slice('--phase-budget='.length)) : 24000;
     const speaker = process.argv.includes('--speaker');
     const refreshTimer = process.argv.includes('--refresh-timer');
+    const keyboard = process.argv.includes('--keyboard');
     const atPIC = process.argv.includes('--at-pic');
     const npx = process.argv.includes('--npx');
     const systemServices = process.argv.includes('--system-services');
@@ -223,6 +225,9 @@ if (!process.argv.includes('--experimental')) {
     } else if (refreshTimer && !speaker) {
         console.error('Use --refresh-timer with --speaker.');
         process.exitCode = 1;
+    } else if (keyboard && (!systemServices || nativeBusPath !== undefined)) {
+        console.error('Use --keyboard with --system-services and the JavaScript bus.');
+        process.exitCode = 1;
     } else if (rtc && (!imagePath || rtcOptions.length !== 1 ||
         (rtcSeconds !== undefined && !Number.isSafeInteger(rtcSeconds)))) {
         console.error('Use one --rtc or --rtc=YYYY-MM-DDTHH:MM:SS with --floppy-image.');
@@ -270,7 +275,7 @@ if (!process.argv.includes('--experimental')) {
     else if (imagePath) await runFloppyImage(netBackend, cpuPackage, imagePath, {
         phaseBudget, ramKiB, timing, serialReplies, serialUntil, serialMatch, saveFloppy, progressPhases, freedosShell,
         nextFloppyPaths, hardDiskPath, hardDiskCHS, saveHardDisk, bootHardDisk, secondDiskPath, secondDiskCHS, saveSecondDisk,
-        saveCheckpoint, resumeCheckpoint, nativeBusPath, nativeUARTPath, nativePITPath, speaker, refreshTimer, rtc, rtcSeconds, atPIC, npx, systemServices, extendedMemory, openBus, textScreen, terminal, terminalBudget: budgetOptions.length ? phaseBudget : Infinity
+        saveCheckpoint, resumeCheckpoint, nativeBusPath, nativeUARTPath, nativePITPath, speaker, refreshTimer, keyboard, rtc, rtcSeconds, atPIC, npx, systemServices, extendedMemory, openBus, textScreen, terminal, terminalBudget: budgetOptions.length ? phaseBudget : Infinity
     });
     else if (floppyWrite || floppyBIOSWrite) runFloppyWrite(netBackend, cpuPackage, floppyBIOSWrite);
     else if (floppyBoot) runFloppyBoot(netBackend, cpuPackage);
@@ -282,17 +287,19 @@ if (!process.argv.includes('--experimental')) {
     else runPOST(netBackend, cpuPackage, hold);
 }
 
-async function runFloppyTerminal(board, sendInput, initial, budget, replay, capture) {
+async function runFloppyTerminal(board, {sendInput, inputItems}, initial, budget, replay, capture) {
     const queue = [];
     const transcript = [];
     let closed = stdin.readableEnded;
     let interrupted = false, consumed = 0, previousCR = false;
     const onData = chunk => {
+        const bytes = [];
         for (const byte of chunk) {
-            if (byte !== 10 || !previousCR) queue.push(byte === 10 ? 13 : byte);
+            if (byte !== 10 || !previousCR) bytes.push(byte === 10 ? 13 : byte);
             previousCR = byte === 13;
         }
-        // Large pastes should block the producer until COM1 has room.
+        for (const item of inputItems(Buffer.from(bytes))) queue.push(item);
+        // Large pastes should block the producer until COM1 or the keyboard has room.
         if (queue.length - consumed >= 4096) stdin.pause();
     };
     const onEnd = () => { closed = true; };
@@ -360,7 +367,7 @@ function writeNewFile(path, bytes) {
 async function runFloppyImage(netBackend, cpuPackage, path, {
     phaseBudget, ramKiB, timing, serialReplies, serialUntil, serialMatch, saveFloppy, progressPhases, freedosShell,
     nextFloppyPaths, hardDiskPath, hardDiskCHS, saveHardDisk, bootHardDisk, secondDiskPath, secondDiskCHS, saveSecondDisk,
-    saveCheckpoint, resumeCheckpoint, nativeBusPath, nativeUARTPath, nativePITPath, speaker, refreshTimer, rtc, rtcSeconds, atPIC, npx, systemServices, extendedMemory, openBus, textScreen, terminal, terminalBudget
+    saveCheckpoint, resumeCheckpoint, nativeBusPath, nativeUARTPath, nativePITPath, speaker, refreshTimer, keyboard, rtc, rtcSeconds, atPIC, npx, systemServices, extendedMemory, openBus, textScreen, terminal, terminalBudget
 }) {
     const startup = timing ? performance.now() : 0;
     let floppyImage, floppyGeometry;
@@ -410,7 +417,7 @@ async function runFloppyImage(netBackend, cpuPackage, path, {
         };
         board = createI80386DXMemoryBoard({
             enabled: true, netBackend, cpuPackage, sramBytes: ramKiB * 1024, atDMA: true, floppy: true, pit: true, speaker, refreshTimer, rtc, rtcSeconds, atPIC, npx, systemServices, extendedMemory, openBus, resetPort: systemServices && nativeBusPath === undefined,
-            keyboardIRQ: systemServices && nativeBusPath === undefined,
+            keyboard, keyboardIRQ: systemServices && nativeBusPath === undefined,
             pic: true, interrupts: true, com1: true, floppyBIOS: true, floppyImage, floppyGeometry,
             floppyWritable: saveFloppy !== undefined, hardDisk, checkpoint: restored,
             nativeBusModule: loadKernel(nativeBusPath),
@@ -446,13 +453,33 @@ async function runFloppyImage(netBackend, cpuPackage, path, {
         };
     };
     // Byte 1Ch (Ctrl-\) puts the next diskette in the drive. The one it replaces goes to the end of the row.
-    const sendInput = byte => {
-        if (byte !== 0x1c || !nextFloppies.length) return board.serialIn(byte, {waitForRoom: true});
+    // With --keyboard the rest are lists of scan codes.
+    let keyAt = 0;
+    const sendInput = item => {
+        if (typeof item === 'object') {
+            const {phases} = board.snapshot();
+            if (phases < keyAt + item.wait || !board.keyboardIn(item.codes, {waitForRoom: true})) return false;
+            keyAt = phases;
+            return true;
+        }
+        if (item !== 0x1c || !nextFloppies.length) return board.serialIn(item, {waitForRoom: true});
         const removed = board.exportFloppyImage();
         if (!board.replaceFloppy(nextFloppies[0], {writable: saveFloppy !== undefined})) return false;
         nextFloppies.shift();
         nextFloppies.push(removed);
         return true;
+    };
+    const inputItems = bytes => {
+        if (!keyboard) return bytes;
+        if (!nextFloppies.length) return terminalKeystrokes(bytes);
+        const items = [];
+        for (let start = 0; start <= bytes.length;) {
+            const change = bytes.indexOf(0x1c, start), end = change < 0 ? bytes.length : change;
+            items.push(...terminalKeystrokes(bytes.subarray(start, end)));
+            if (change >= 0) items.push(0x1c);
+            start = end + 1;
+        }
+        return items;
     };
     let result;
     let serial = '', serialInputBytes = 0, serialMarkerReached = false;
@@ -460,11 +487,11 @@ async function runFloppyImage(netBackend, cpuPackage, path, {
         const serialControl = serialReplies.length > 0 || serialUntil !== undefined;
         if (terminal) {
             ({result, serial} = await runFloppyTerminal(
-                board, sendInput, initial, terminalBudget, restored?.consoleReplay, Boolean(saveCheckpoint)));
+                board, {sendInput, inputItems}, initial, terminalBudget, restored?.consoleReplay, Boolean(saveCheckpoint)));
         } else if (!serialControl && progressPhases === undefined) result = board.runPhases(phaseBudget);
         else {
             const replies = serialReplies.map(({input, after}) => ({
-                input: Buffer.from(input), marker: Buffer.from(after).toString('latin1')
+                input: inputItems(Buffer.from(input)), marker: Buffer.from(after).toString('latin1')
             }));
             const endMarker = Buffer.from(serialUntil ?? '').toString('latin1');
             // The serial BIOS emits CSI commands and ESC 7/8 around individual cells.
