@@ -379,13 +379,85 @@ test('the information services describe the mode', () => {
         ${mode(0x12)}
         ${bios(0x1b00)}
         ${keep('ax')}
-        ${bios(0x1c00)}
+        ${bios(0x1d00)}
         ${keep('ax')}`);
     // AH=1Bh fills 64 bytes and leaves DI alone, so the answer in AX overwrites the first two.
     const table = bytes(wired, WORDS, 64);
-    assert.deepEqual(words(wired, 2), [0x1b1b, 0x1c00]);
+    assert.deepEqual(words(wired, 2), [0x1b1b, 0x1d00]);
     assert.equal(table[4], 0x12);
     assert.deepEqual([table[5], table[0x22], table[0x23], table[0x25], table[0x27], table[0x29], table[0x2a], table[0x31]], [80, 29, 16, 8, 16, 1, 3, 3]);
+});
+
+test('the CMOS RAM leaves the display type to the card, as systems expect of a VGA', () => {
+    for (const [card, display] of [[{}, 0], [{vga: false, cga: true}, 0x20]]) {
+        const wired = run(`
+            mov al,14h
+            out 70h,al
+            in al,71h
+            stosb
+            mov al,[410h]
+            stosb`, {rtc: true, ...card});
+        assert.deepEqual(bytes(wired, WORDS, 2).map(value => value & 0x30), [display, 0x20]);
+    }
+});
+
+test('the state of the card comes back after another mode', () => {
+    const state = (action, address, parts = 7) => bios(0x1c00 | action, {bx: address, cx: parts});
+    const PARTS = [1, 2, 4, 7];
+    const wired = run(`
+        ${PARTS.map(parts => state(0, 0x1234, parts) + keep('ax', 'bx')).join('')}
+        ${state(0, 0x1234, 8)}
+        ${keep('ax', 'bx')}
+        ${state(3, 0x1234)}
+        ${keep('ax', 'bx')}
+        ${mode(0x12)}
+        ${bios(0x1000, {bx: 0x0905})}
+        ${bios(0x1010, {bx: 0x09, cx: 0x2a15, dx: 0x3f00})}
+        ${bios(0x1010, {bx: 0xff, cx: 0x0102, dx: 0x0300})}
+        ${at(7, 9)}
+        mov dx,3c4h
+        mov al,2
+        out dx,al
+        mov dx,3ceh
+        mov al,8
+        out dx,al
+        ${state(1, 0x8000)}
+        ${keep('ax', 'bx')}
+        ${mode(3)}
+        ${bios(0x1112)}
+        ${bios(0x1010, {bx: 0x09})}
+        ${state(2, 0x8000)}
+        ${keep('ax', 'bx')}
+        mov dx,3c4h
+        in al,dx
+        mov ah,al
+        mov dx,3ceh
+        in al,dx
+        stosw
+        ${state(1, 0x8400)}
+        ${bios(0x0f00)}
+        ${keep('ax')}
+        ${bios(0x0300)}
+        ${keep('dx')}
+        ; A mode 12h with an empty screen, as the text left its characters there
+        ${bios(0x0600, {dx: 0x1d4f})}
+        ${bios(0x0c05, {cx: 100, dx: 470})}`, FULL);
+    assert.deepEqual(words(wired, 19), [
+        0x1c1c, 2, 0x1c1c, 1, 0x1c1c, 13, 0x1c1c, 14, 0x1c00, 0x1234, 0x1c03, 0x1234, 0x1c1c, 0x8000, 0x1c1c, 0x8000, 0x0208, 0x5012, 0x0709
+    ]);
+    const saved = bytes(wired, 0x8000, 891);
+    assert.deepEqual(bytes(wired, 0x8400, 891), saved);
+    assert.deepEqual(bytes(wired, 0x8000 + 891, 5), [0, 0, 0, 0, 0]);
+    // The graphics registers follow 6 indexes, 5 sequencer and 25 CRTC registers; the colors come last.
+    assert.equal(saved[5], 0x20);
+    assert.deepEqual(saved.slice(36, 45), [0, 0, 0, 0, 0, 0, 5, 0x0f, 0xff]);
+    assert.equal(saved[45 + 5], 9);
+    assert.deepEqual(saved.slice(119 + 3 + 9 * 3, 119 + 3 + 10 * 3), [0x3f, 0x2a, 0x15]);
+    assert.deepEqual(saved.slice(119 + 3 + 255 * 3, 119 + 3 + 768), [3, 1, 2]);
+    const picture = wired.renderDisplay();
+    assert.deepEqual([picture.width, picture.height], [640, 480]);
+    assert.equal(colorAt(picture, 100, 470), 'ffaa55');
+    assert.equal(colorAt(picture, 101, 470), '000000');
 });
 
 test('the card needs the services which its BIOS is for', () => {
