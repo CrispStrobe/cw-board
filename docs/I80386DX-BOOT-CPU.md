@@ -3175,8 +3175,13 @@ under FreeBSD. FreeBSD 2.0.5, from its hard disk to a login prompt in 2,500 mill
 phases, took 135.0 and 129.1 s of host CPU at `461ddff3`, 117.3 and 112.4 s with
 the changes above, and 109.2 and 103.9 s with this one. Taking the disk's commands and
 the last word of each sector into batches as well gave no repeatable gain, a mean of
-103.9 s before and 103.5 s after in four pairs, and was dropped. Most of the phases
-still on the nets there fall around the timer's output edges.
+103.9 s before and 103.5 s after in four pairs, and was dropped. So was
+setting the accessed and dirty bits of page tables in batches. It took a quarter of
+the remaining phases off the nets, 859,115 to 651,493, but five pairs averaged 105.4 s
+before and 103.2 s after with overlapping ranges, and five pairs of the Linux 1.0.9
+start 43.4 and 43.2 s. About a fifth of the phases still on the nets fall around the
+timer's output edges. The rest are spread over those updates, disk ports, wakeups from
+HLT and the disk's own events.
 
 BSD's boot loaders return to real mode with a 32-bit stack segment, which used to
 take the slow path for every instruction. Loading NetBSD 1.1's kernel from its
