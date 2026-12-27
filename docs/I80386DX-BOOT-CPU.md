@@ -1844,6 +1844,11 @@ memory at BC000h, snow, the light pen and BIOS text pages above 0 are left out.
 6845. The register tables and BIOS details have not been checked against a real
 card.
 
+OpenGEM 6 with its CGA driver runs in 640 by 200 pixels, from a second hard disk and
+with CuteMouse 2.1. Its desktop, menus and disk windows follow the PS/2 mouse, and its
+`2048.APP` starts from its icon and plays with the arrow keys. GEM takes no notice of the
+first click after it starts, wherever the pointer is.
+
 `hardDisk` adds an IDE hard disk as drive 80h, with ports 1F0h to 1F7h and 3F6h
 and its interrupt on IRQ14. It takes a raw image with its geometry, as in
 `{image, cylinders, heads, sectors}`, up to 1,024 cylinders of 16 heads and 63
@@ -1904,6 +1909,14 @@ makes swap space and file systems and copies itself over from the diskette, in 3
 minutes on a shared host. The disk needs a master boot sector before it can
 start the board, which `installboot -m /dev/c0d0 /usr/mdec/masterboot` writes.
 It then starts Minix in 32-bit protected mode to a login, with swap on.
+
+`setup /usr` then unpacked the binaries and the system sources from three and two
+diskettes. Minix's own `format -v` formatted and verified a diskette full of random
+data, which read back as F6h throughout. `make` in `/usr/src/tools` compiled the kernel,
+its servers and `init` in the guest, about 40,000 million phases, and the image was
+copied to `/minix/own`. The next start reports `Loading Minix own.` and reaches a shell.
+Without a set clock the board starts in 2000, so `make` takes every newer source as
+changed.
 
 NetBSD 1.1 installs itself as well, with 4 MiB and the same disk geometry. Its
 diskettes label the disk, make the file systems and copy the kernel. The system
