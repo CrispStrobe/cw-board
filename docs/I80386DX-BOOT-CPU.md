@@ -1746,8 +1746,8 @@ without a check for the display. Each such write used to go over the nets, and
 the next batch then discarded every decoded instruction. Up to a point 120
 million phases after their start, Flappy Bird went from 50.8 to 29.1 s of host
 CPU and Smiley from 60.5 to 30.3 s, boot included (means of two alternated runs
-on a shared host). Both end in the same state as before. They show no picture,
-since the board has no VGA.
+on a shared host). Both end in the same state as before. They need the `vga` card
+below for a picture.
 
 Programs with 32-bit DOS extenders run on this board: CWSDPMI, HDPMI32 and
 PMODE/W. An LZOP archive made here passes LZOP's own test and MD5SUM matches the
@@ -1857,6 +1857,39 @@ with CuteMouse 2.1. Its desktop, menus and disk windows follow the PS/2 mouse, a
 `2048.APP` starts from its icon and plays with the arrow keys. GEM takes no notice of the
 first click after it starts, wherever the pointer is.
 
+`vga` adds a VGA with 256 KiB in four planes instead, at A0000h to BFFFFh and
+ports 3C0h to 3DFh. It cannot be combined with `cga`, and with the floppy BIOS it
+needs `systemServices` and COM1. The card keeps the planes itself, so its memory is
+not on the SRAM chips. `renderDisplay()` works as with `cga` and shows text
+in 720 by 400 pixels.
+
+The ROM starts the card in mode 3 and offers INT 10h for modes 0 to 6 and 0Dh to
+13h: pages, scrolling, characters, strings, pixels, palette and DAC, fonts
+of 8, 14 and 16 lines, loaded characters, and the information calls AH=12h, 1Ah and 1Bh.
+AX=1112h gives 50 rows of text. The register values and calls follow the tables of
+SeaBIOS's [VGA BIOS](https://raw.githubusercontent.com/coreboot/seabios/master/vgasrc/stdvgamodes.c)
+and [Ralf Brown's list](http://www.ctyme.com/intr/rb-0221.htm); the program is this
+board's own. Only page 0 of the 80-column text with 25 rows is copied to COM1.
+
+These parts are left out: mode 7 and the ports at 3B0h, text with 200 or 350 lines,
+saving the state with AH=1Ch, the table of saved pointers at 40:A8h, a background
+color for characters in mode 13h, DMA into the window, and wait states. Program code in
+the window runs over the nets, which is slow. The retrace times follow the phases,
+which is this board's choice, and nothing has been checked against a real card.
+
+On the command line the card is `--vga`, with `--system-services`, and
+`--save-picture` works as above.
+
+These programs from the FreeDOS
+[games](https://www.ibiblio.org/pub/micro/pc-stuff/freedos/files/repositories/latest/games/)
+were started on the card from a second hard disk, with 8 MiB. Flappy Bird, Smiley,
+Space Invaders, EV4DE and Nibbles were seen in play. Dungeons of Noudar got as far
+as its first picture, SaysWho and Block Drop to their FreeDOS logo, and Hangman,
+Emeritus Pong and Vitetris to their menus. @NETHACK@ EW Snake ends
+in a protection fault: where the AC flag cannot be changed, as on a 386, its processor
+test reads CR0, which the extender's ring 3 does not allow. With the `cga` card Zmiy, Sudoku86, Four in a Row
+and Simple Senet play. Linux 1.0.9 and FreeBSD 2.0.5 use the VGA for their text consoles.
+
 `hardDisk` adds an IDE hard disk as drive 80h, with ports 1F0h to 1F7h and 3F6h
 and its interrupt on IRQ14. It takes a raw image with its geometry, as in
 `{image, cylinders, heads, sectors}`, up to 1,024 cylinders of 16 heads and 63
@@ -1945,7 +1978,8 @@ installer partitioned and labelled the disk, and unpacked the `bin` distribution
 from a DOS partition on a second hard disk. After F1 in its boot manager the system
 starts from the disk to a login, where `root` got a shell. `halt` leaves the file
 system clean, and the next key restarts the board, from which FreeBSD comes up again.
-Without a CGA font file the installer reports `Unable to load font` and goes on.
+With the `cga` card the installer reports `Unable to load font` and goes on. With `vga`
+it starts without that message.
 
 Setup also uses indexed 16-bit displacements and absolute addresses
 that precede an immediate value. The adapter computes these addresses
