@@ -33,7 +33,7 @@ test("ENTER and LEAVE use independent operand and stack address sizes", () => {
   cpu.esp = 0x12340200;
   cpu.ebp = 0x89abcdef;
   cpu.step();
-  assert.deepEqual([cpu.ebp, cpu.esp], [0x1fc, 0x123401f4]);
+  assert.deepEqual([cpu.ebp, cpu.esp], [0x123401fc, 0x123401f4]);
   assert.equal(get(memory, 0x1fc, 4), 0x89abcdef);
   cpu.step();
   assert.deepEqual([cpu.ebp, cpu.esp], [0x89abcdef, 0x12340200]);
@@ -50,6 +50,20 @@ test("nested ENTER copies ancestor frames and the new frame pointer", () => {
   assert.deepEqual(
     [0x1fc, 0x1fa, 0x1f8].map(address => get(memory, address, 2)),
     [0x1111, 0x2222, 0x1fe],
+  );
+});
+
+test("nested 32-bit ENTER on a 16-bit stack pushes the whole ESP as frame", () => {
+  const { cpu, memory } = fixture([0x66, 0xc8, 4, 0, 2]);
+  cpu.segmentCaches[2].default32 = false;
+  cpu.esp = 0x00010000;
+  cpu.ebp = 0x0001ffec;
+  put(memory, 0xffe8, 0x33334444, 4);
+  cpu.step();
+  assert.deepEqual([cpu.ebp, cpu.esp], [0x1fffc, 0x1fff0]);
+  assert.deepEqual(
+    [0xfffc, 0xfff8, 0xfff4].map(address => get(memory, address, 4)),
+    [0x1ffec, 0x33334444, 0x1fffc],
   );
 });
 

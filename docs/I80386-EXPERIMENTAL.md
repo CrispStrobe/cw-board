@@ -243,7 +243,10 @@ frame pointer by the stack address size (BP-2 or BP-4 on a 16-bit stack, even
 for a 32-bit operand). In real mode a frame word or dword that straddles
 offset FFFF therefore raises #SS(0) and the instruction restarts with EBP/ESP
 unchanged, as in the 386EX captures `C8` and `66C8`; SP itself still wraps
-through 16-bit stack-pointer arithmetic.
+through 16-bit stack-pointer arithmetic. The frame pointer follows the operand
+size: a 32-bit ENTER gives EBP the whole ESP even on a 16-bit stack, as Intel's
+pseudocode says. The captures cannot show it, since every one starts with ESP
+below 64 KiB.
 Register encodings of FF /3 and /5 raise #UD before the bounded protected far
 transfer refusal.
 
@@ -737,6 +740,28 @@ a 16-bit gate while in VM86 and expects it to succeed. The executor instead
 raises #GP under the original-386 gate restriction in section 15.3.2. This is
 a named guest/manual disagreement, not a full-ROM or task-test pass. The owned
 paged task CALL/IRET program is separately compared against pinned PCjs.
+
+To see what lies beyond that stop, the same 128 KiB build was run to its end
+on 2026-12-27 with seven of its expectations set aside, some in a scratch copy
+of the guest and some in a scratch copy of this executor:
+
+- the page-directory A bit after a missing PTE, and `INT 2Eh` in VM86 (both
+  named above);
+- the upper half of `SMSW EAX`, and the upper register halves after a 286 TSS
+  load (the 386 manual defines neither; the guest expects ones);
+- NT after a JMP task switch (the guest keeps the TSS image's bit; Table 7-2
+  of the 386 manual says cleared);
+- ARPL on a read-only segment when nothing changes (the guest expects no fault);
+- a page fault for ENTER's final stack pointer, which later manuals describe
+  and the 386 manual does not.
+
+It then passes every other POST through EE and reaches FF after 79,690,602
+steps. Its EE listing equals the guest's published reference except on 18
+lines, all of them OF after a ROL or RCL by more than one, which is undefined.
+The run found one defect: a 32-bit ENTER on a 16-bit stack cleared the upper
+half of EBP instead of copying it from ESP. That is fixed. The guest's optional
+checks of undefined flags (POST E0) stop at the first BCD instruction and were
+not pursued. This is a scratch diagnostic, not a pass of the unmodified ROM.
 
 The [286-format TSS receipt](receipts/2026-09-20-386-task16.json) records the
 independent CALL/IRET comparison, its rejecting controls, exact mixed-format
