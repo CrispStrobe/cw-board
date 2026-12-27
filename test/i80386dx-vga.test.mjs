@@ -1,0 +1,429 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {assembleRaw} from '../src/i8086-asm.js';
+import {createI80386DXCircuitBoard} from '../src/experimental/i80386dx-circuit.js';
+import {Wired386DXVGA} from '../src/experimental/i80386dx-vga.js';
+import {createI80386DXBootROM, createI80386DXMemoryBoard} from '../src/experimental/i80386dx-memory-board.js';
+import {RTC_PHASES_PER_SECOND} from '../src/experimental/i80386dx-rtc.js';
+import {draw386Board} from './helpers/draw-i80386dx.mjs';
+
+const WORDS = 0x600, READY = 0x11, DONE = 0x5a;
+const HARDWARE = {enabled: true, cpuPackage: 'pga132', netBackend: 'compiled', vga: true};
+// Register values of the modes, from index 0 on.
+const LINEAR = {
+    misc: 0x63, seq: [3, 1, 15, 0, 14], attr: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 0x41, 0, 15, 0],
+    crtc: [0x5f, 0x4f, 0x50, 0x82, 0x54, 0x80, 0xbf, 0x1f, 0, 0x41, 0, 0, 0, 0, 0, 0, 0x9c, 0x0e, 0x8f, 0x28, 0x40, 0x96, 0xb9, 0xa3, 0xff],
+    gc: [0, 0, 0, 0, 0, 0x40, 5, 15, 0xff]
+};
+const PLANAR = {
+    misc: 0xe3, seq: [3, 1, 15, 0, 6], attr: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 1, 0, 15, 0],
+    crtc: [0x5f, 0x4f, 0x50, 0x82, 0x54, 0x80, 0x0b, 0x3e, 0, 0x40, 0, 0, 0, 0, 0, 0, 0xea, 0x0c, 0xdf, 0x28, 0, 0xe7, 4, 0xe3, 0xff],
+    gc: [0, 0, 0, 0, 0, 0, 5, 15, 0xff]
+};
+const TEXT = {
+    misc: 0x67, seq: [3, 0, 3, 0, 2], attr: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 12, 0, 15, 8],
+    crtc: [0x5f, 0x4f, 0x50, 0x82, 0x55, 0x81, 0xbf, 0x1f, 0, 0x4f, 0x0d, 0x0e, 0, 0, 0, 0, 0x9c, 0x8e, 0x8f, 0x28, 0x1f, 0x96, 0xb9, 0xa3, 0xff],
+    gc: [0, 0, 0, 0, 0, 0x10, 14, 0, 0xff]
+};
+
+const post = value => `
+    mov al,${value}
+    out 80h,al`;
+const out = (port, ...values) => `mov dx,${port}\n` + values.map(value => `mov al,${value}\n out dx,al\n`).join('');
+const indexed = (port, pairs) => `mov dx,${port}\n` + pairs.map(([index, value]) => `mov ax,${value << 8 | index}\n out dx,ax\n`).join('');
+const program = source => `
+    xor ax,ax
+    mov ds,ax
+    mov es,ax
+    mov ss,ax
+    mov sp,7000h
+    mov di,${WORDS}
+    cld
+    ${source}
+    ${post(DONE)}
+    cli
+    hlt`;
+/** The registers of a mode, with a palette of its own: red from the low bits, blue from the high ones. */
+const enter = ({misc, seq, attr, crtc, gc}) => `
+    ${out(0x3c2, misc)}
+    ${indexed(0x3c4, [...seq.entries()])}
+    ${indexed(0x3d4, [[0x11, 0], ...crtc.entries()])}
+    ${indexed(0x3ce, [...gc.entries()])}
+    mov dx,3dah
+    in al,dx
+    ${out(0x3c0, ...attr.flatMap((value, index) => [index, value]), 0x20)}
+    ${out(0x3c8, 0)}
+    inc dx
+    xor cx,cx
+colors:
+    mov al,cl
+    out dx,al
+    mov al,0
+    out dx,al
+    mov al,cl
+    shr al,1
+    shr al,1
+    out dx,al
+    inc cl
+    jnz colors`;
+
+function board(source, extra = {}) {
+    const rom = createI80386DXBootROM();
+    rom.set(assembleRaw(program(source), 0x100, {longJumps: true}), 0x100);
+    return createI80386DXMemoryBoard({...HARDWARE, rom, ...extra});
+}
+
+function run(source, extra, budget = 100000, limit = 4e7) {
+    const wired = board(source, extra);
+    wired.stepPhase({reset: true});
+    while (wired.snapshot().cpu.status !== 'halted') {
+        assert.ok(wired.snapshot().phases < limit);
+        wired.runPhases(budget);
+    }
+    assert.equal(wired.snapshot().postByte, DONE);
+    return wired;
+}
+
+function bytes(wired, address, count) {
+    const chips = [0, 1, 2, 3].map(lane => wired.inspectMemory(`ram${lane}`).bytes);
+    return Array.from({length: count}, (_, index) => chips[(address + index) & 3][(address + index) >>> 2]);
+}
+const words = (wired, count) => Array.from({length: count}, (_, index) => {
+    const [low, high] = bytes(wired, WORDS + 2 * index, 2);
+    return low | high << 8;
+});
+const hex = list => [...list].map(byte => byte.toString(16).padStart(2, '0')).join(' ');
+const digest = list => createHash('sha256').update(list).digest('hex');
+const planesOf = wired => wired.saveCheckpoint().vga.planes;
+/** What two boards have to agree on. */
+const resultOf = wired => {
+    const {planes, ...registers} = wired.saveCheckpoint().vga;
+    const {rgba, ...picture} = wired.renderDisplay();
+    return {state: wired.snapshot(), registers, planes: planes.map(digest), picture: {...picture, rgba: digest(rgba)}, memory: bytes(wired, WORDS, 200)};
+};
+
+// Every way through the latches, and accesses of every width.
+const PIPELINE = `
+    ${enter(PLANAR)}
+    mov ax,0a000h
+    mov ds,ax
+    mov ax,0ff08h
+    mov dx,3ceh
+    out dx,ax
+    mov word ptr [10h],0a55ah
+    mov dx,3c4h
+    mov ax,0502h
+    out dx,ax
+    mov word ptr [11h],1234h
+    db 66h
+    mov ax,[10h]
+    db 66h
+    stosw
+    ${indexed(0x3ce, [[4, 2]])}
+    mov ax,[11h]
+    stosw
+    ${indexed(0x3ce, [[5, 1]])}
+    ${indexed(0x3c4, [[2, 15]])}
+    push es
+    mov ax,ds
+    mov es,ax
+    push di
+    mov si,10h
+    mov di,50h
+    mov cx,3
+    rep movsb
+    pop di
+    pop es
+    ${indexed(0x3ce, [[5, 2], [8, 0x3c], [3, 0x18]])}
+    mov al,[50h]
+    mov byte ptr [50h],9
+    xchg al,[51h]
+    stosb
+    ${indexed(0x3ce, [[5, 3], [0, 6], [3, 3], [8, 0xff]])}
+    mov al,[52h]
+    mov byte ptr [52h],0c3h
+    or byte ptr [53h],81h
+    ${indexed(0x3ce, [[5, 8], [2, 6], [7, 14], [3, 0]])}
+    mov ax,[50h]
+    stosw
+    mov ax,[52h]
+    stosw
+    ${indexed(0x3ce, [[5, 0], [0, 3], [1, 5]])}
+    mov byte ptr [54h],0f0h
+    push word ptr [54h]
+    pop word ptr [56h]
+    mov dx,3dah
+    in al,dx
+    mov dx,3c0h
+    mov al,31h
+    out dx,al
+    in al,dx
+    stosb
+    ${out(0x3c7, 5)}
+    inc dx
+    inc dx
+    in al,dx
+    stosb
+    in al,dx
+    stosb
+    in al,dx
+    stosb
+    in al,dx
+    stosb
+    mov dx,3cch
+    in al,dx
+    stosb
+    xor ax,ax
+    mov ds,ax`;
+
+test('both solvers and batches drive the ports and the planes alike', () => {
+    const [reference, compiled, direct, short] = [['reference', 1], ['compiled', 1], ['compiled', 100000], ['compiled', 7]].map(([netBackend, budget]) =>
+        resultOf(run(PIPELINE, {netBackend}, budget)));
+    // The doubleword from plane 0 after both writes, and the word from plane 2.
+    assert.equal(hex(reference.memory.slice(0, 6)), '5a 34 12 00 34 12');
+    assert.equal(hex(reference.memory.slice(11, 17)), '31 05 00 01 06 e3');
+    assert.deepEqual(compiled, reference);
+    assert.deepEqual(direct, reference);
+    assert.deepEqual(short, reference);
+});
+
+test('programs draw in 256 colors, through the linear window and in separate planes', () => {
+    const wired = run(`
+        ${enter(LINEAR)}
+        mov ax,0a000h
+        mov es,ax
+        xor di,di
+        mov dx,0
+    lines:
+        mov cx,320
+    pixels:
+        mov al,cl
+        add al,dl
+        stosb
+        loop pixels
+        inc dx
+        cmp dx,200
+        jb lines`);
+    const picture = wired.renderDisplay();
+    assert.deepEqual([picture.mode, picture.width, picture.height], [0x13, 320, 200]);
+    assert.equal(wired.renderDisplay(), picture);
+    for (const [x, y] of [[0, 0], [1, 0], [319, 0], [17, 99], [319, 199]]) {
+        const value = ((320 - x) + y) & 255, red = value & 63, blue = value >> 2, at = (y * 320 + x) * 4;
+        assert.equal(hex(picture.rgba.subarray(at, at + 4)), hex([red << 2 | red >> 4, 0, blue << 2 | blue >> 4, 255]), `${x} ${y}`);
+    }
+    const planar = run(`
+        ${enter(LINEAR)}
+        ${indexed(0x3c4, [[4, 6]])}
+        ${indexed(0x3d4, [[0x14, 0], [0x17, 0xe3], [0x0d, 80]])}
+        mov ax,0a000h
+        mov es,ax
+        ${[1, 2, 4, 8].map(mask => `${indexed(0x3c4, [[2, mask]])}
+        mov byte ptr es:[80],${mask}
+        mov byte ptr es:[161],${mask + 1}`).join('\n')}`).renderDisplay();
+    assert.deepEqual([planar.width, planar.height], [320, 200]);
+    assert.deepEqual([0, 1, 2, 3, 4].map(x => planar.rgba[x * 4] >> 2), [1, 2, 4, 8, 0]);
+    assert.deepEqual([4, 5, 6, 7].map(x => planar.rgba[(320 + x) * 4] >> 2), [2, 3, 5, 9]);
+});
+
+test('sixteen colors come from four planes and the attribute registers', () => {
+    const picture = run(`
+        ${enter(PLANAR)}
+        mov ax,0a000h
+        mov es,ax
+        ${indexed(0x3ce, [[5, 2], [8, 0x81]])}
+        mov byte ptr es:[80 * 479 + 79],0bh
+        mov al,es:[0]
+        mov byte ptr es:[0],5`).renderDisplay();
+    assert.deepEqual([picture.mode, picture.width, picture.height], [0x12, 640, 480]);
+    const red = (x, y) => picture.rgba[(y * 640 + x) * 4] >> 2;
+    assert.deepEqual([red(632, 479), red(633, 479), red(639, 479), red(0, 0), red(1, 0), red(7, 0)], [11, 0, 11, 5, 0, 5]);
+});
+
+test('text takes its characters from the loaded font, with a cursor', () => {
+    const wired = run(`
+        ${enter(TEXT)}
+        ${indexed(0x3c4, [[2, 4], [4, 6]])}
+        ${indexed(0x3ce, [[5, 0], [6, 4]])}
+        mov ax,0a000h
+        mov es,ax
+        mov word ptr es:[0c4h * 32],0ff01h
+        mov word ptr es:[41h * 32],8118h
+        ${indexed(0x3c4, [[2, 3], [4, 2]])}
+        ${indexed(0x3ce, [[5, 0x10], [6, 14]])}
+        mov ax,0b800h
+        mov es,ax
+        xor di,di
+        mov cx,2000
+        mov ax,0720h
+        rep stosw
+        mov word ptr es:[0],1ec4h
+        mov word ptr es:[2],0241h
+        mov word ptr es:[160 * 24],0742h
+        ${indexed(0x3d4, [[0x0f, 2]])}`);
+    const picture = wired.renderDisplay();
+    assert.deepEqual([picture.mode, picture.width, picture.height], [3, 720, 400]);
+    const line = (y, count) => Array.from({length: count}, (_, x) => picture.rgba[(y * 720 + x) * 4] >> 2).join(' ');
+    assert.equal(line(0, 18), '1 1 1 1 1 1 1 14 14 0 0 0 2 2 0 0 0 0');
+    assert.equal(line(1, 18), '14 14 14 14 14 14 14 14 14 2 0 0 0 0 0 0 2 0');
+    const cursor = picture.rgba[(13 * 720 + 18) * 4] >> 2;
+    assert.ok(cursor === 0 || cursor === 7);
+    const text = wired.readTextScreen();
+    assert.equal(text.length, 25);
+    assert.deepEqual([text[0], text[1], text[24]], ['─A', '', 'B']);
+});
+
+test('the retrace bits follow the registers of the mode', () => {
+    const card = new Wired386DXVGA();
+    card.reset(0);
+    const load = ({misc, seq, crtc}) => {
+        card.write(2, misc);
+        seq.forEach((value, index) => { card.write(4, index); card.write(5, value); });
+        card.write(0x14, 0x11);
+        card.write(0x15, 0);
+        crtc.forEach((value, index) => { card.write(0x14, index); card.write(0x15, value); });
+    };
+    const measure = () => {
+        const starts = [];
+        let blank = 0, last = 1, count = 0;
+        for (let phase = 0; phase < RTC_PHASES_PER_SECOND / 10; phase += 10) {
+            card.sync(phase);
+            const status = card.peek(0x1a), retrace = status >> 3 & 1;
+            if (retrace && !last) starts.push(phase);
+            blank += status & 1;
+            count++;
+            last = retrace;
+        }
+        return {hertz: RTC_PHASES_PER_SECOND * (starts.length - 1) / (starts.at(-1) - starts[0]), blank: blank / count};
+    };
+    for (const [mode, hertz, blank] of [[LINEAR, 70.09, 1 - 0.8 * 400 / 449], [PLANAR, 59.94, 1 - 0.8 * 480 / 525], [TEXT, 70.09, 1 - 0.8 * 400 / 449]]) {
+        load(mode);
+        const measured = measure();
+        assert.ok(Math.abs(measured.hertz - hertz) < 0.1 && Math.abs(measured.blank - blank) < 0.01, `${JSON.stringify(measured)}`);
+    }
+    // The registers which set the width are locked, but for one bit.
+    assert.equal(card.peek(0x15), 0xff);
+    card.write(0x14, 0);
+    card.write(0x15, 1);
+    assert.equal(card.peek(0x15), 0x5f);
+    card.write(0x14, 7);
+    card.write(0x15, 0);
+    assert.equal(card.peek(0x15), 0x0f);
+});
+
+test('the card answers only where its registers say, and an open bus elsewhere', () => {
+    const source = `
+        push ds
+        mov ax,0b800h
+        mov ds,ax
+        mov word ptr [0],1234h
+        mov ax,[0]
+        stosw
+        ${enter(LINEAR)}
+        mov word ptr [2],1234h
+        mov ax,[2]
+        stosw
+        mov ax,0a000h
+        mov ds,ax
+        mov word ptr [2],1234h
+        mov ax,[2]
+        stosw
+        pop ds`;
+    const wired = run(source, {openBus: true});
+    assert.deepEqual(words(wired, 3), [0xffff, 0xffff, 0x1234]);
+    assert.deepEqual(resultOf(wired), resultOf(run(source, {openBus: true}, 1)));
+    assert.throws(() => run(source), {code: 'UNMAPPED_CYCLE'});
+});
+
+test('code runs from the planes and leaves its last bytes in the latches', () => {
+    // Write mode 1 stores the latches, which hold the last byte of the instruction itself.
+    const source = `
+        ${enter(PLANAR)}
+        mov ax,0a000h
+        mov es,ax
+        push di
+        mov si,offset routine
+        xor di,di
+        mov cx,offset finish - offset routine
+        push ds
+        mov ax,0f000h
+        mov ds,ax
+        rep movsb
+        pop ds
+        pop di
+        db 9ah
+        dw 0, 0a000h
+        jmp near ptr finish
+    routine:
+        ${indexed(0x3ce, [[5, 1]])}
+        mov al,0
+        mov es:[100h],al
+        mov es:[200h],al
+        retf
+    finish:`;
+    const expected = resultOf(run(source, {}, 1));
+    assert.deepEqual(resultOf(run(source)), expected);
+    const plane = planesOf(run(source))[0];
+    assert.deepEqual([plane[0x100], plane[0x200]], [1, 2]);
+});
+
+test('the state of the card goes through a checkpoint', () => {
+    const source = `
+        ${enter(LINEAR)}
+        ${post(READY)}
+        mov ax,0a000h
+        mov es,ax
+        xor di,di
+        mov cx,2000
+    fill:
+        mov ax,di
+        stosw
+        mov dx,3dah
+        in al,dx
+        loop fill`;
+    const expected = resultOf(run(source));
+    for (const later of [50, 9999]) {
+        let wired = board(source);
+        wired.stepPhase({reset: true});
+        while (wired.snapshot().postByte !== READY) wired.runPhases(100);
+        for (let count = 0; count < later; count++) wired.stepPhase();
+        while (!wired.canCheckpoint()) wired.stepPhase();
+        wired = board(source, {checkpoint: wired.saveCheckpoint()});
+        while (wired.snapshot().cpu.status !== 'halted') wired.runPhases(1000);
+        assert.deepEqual(resultOf(wired), expected);
+    }
+});
+
+test('a drawn card works like the stock one, also behind the A20 gate', () => {
+    const extra = {sramBytes: 0xa0000, extendedMemory: true};
+    const source = `
+        ${enter(LINEAR)}
+        in al,92h
+        and al,0fdh
+        out 92h,al
+        mov ax,0ffffh
+        mov es,ax
+        mov ax,0a000h
+        mov ds,ax
+        mov byte ptr [5],77h
+        mov al,[5]
+        xor bx,bx
+        mov ds,bx
+        stosb`;
+    const stock = run(source, extra);
+    const rom = createI80386DXBootROM();
+    rom.set(assembleRaw(program(source), 0x100, {longJumps: true}), 0x100);
+    const drawn = createI80386DXCircuitBoard(draw386Board({...HARDWARE, ...extra}, {chipsPerBoard: 3}).document, {rom});
+    assert.equal(drawn.options.vga, true);
+    drawn.board.stepPhase({reset: true});
+    while (drawn.board.snapshot().cpu.status !== 'halted') drawn.board.runPhases(1000);
+    assert.deepEqual(resultOf(drawn.board), resultOf(stock));
+    assert.equal(planesOf(stock)[1][4], 0x77);
+});
+
+test('the card is an option of its own', () => {
+    assert.throws(() => board('hlt', {vga: 1}), TypeError);
+    assert.throws(() => board('hlt', {cga: true}), RangeError);
+    assert.equal(board('hlt').renderDisplay(), null);
+    assert.equal(board('hlt').readTextScreen(), null);
+});

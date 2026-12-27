@@ -141,7 +141,7 @@ function fetchWhole(entry, store, address, available, default32) {
     while (count < length) {
         if (length > available) return false;
         while (count < length) {
-            const byte = store.read(address + count, 1);
+            const byte = store.readCode(address + count);
             if (byte < 0) return false;
             if (bytes[count] !== byte) same = false;
             bytes[count++] = byte;
@@ -409,7 +409,7 @@ export class I80386DXGeneralPath {
                 if (!store.sendPort(address, value, width)) return false;
             } else if (kind === 'memory-write') {
                 if (!store.write(address, width, value)) return false;
-            } else result = store.read(address, width);
+            } else result = kind === 'code-read' ? store.readCode(address) : store.read(address, width);
             if (result < 0) return false;
             const {last} = store;
             last.kind = kind;
@@ -619,7 +619,7 @@ export class I80386DXGeneralPath {
             last.address = length ? codeAddress + length - 1 : operandAddress;
             last.width = length ? 1 : operandWidth;
             // Reading memory back gives the value which the last transfer left on the bus.
-            last.value = last.kind.startsWith('io') ? this.#portValue : store.read(last.address, last.width);
+            last.value = last.kind.startsWith('io') ? this.#portValue : store.readBack(last.kind, last.address, last.width);
         }
         // Without progress the caller has to go on in another way.
         return blocked || !retired;
@@ -710,6 +710,8 @@ export class I80386DXGeneralPath {
             const write = this.#writes[i];
             if (address < write.address + write.width && write.address < address + width) throw BLOCKED;
         }
+        // What a VGA gives depends on the writes before.
+        if (this.#writeCount && this.#store.answersFromPicture(address)) throw BLOCKED;
         const first = laneWidth(address, width);
         const value = this.#store.read(address, first);
         if (value < 0) throw BLOCKED;

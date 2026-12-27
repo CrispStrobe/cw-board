@@ -730,7 +730,7 @@ export function runDirectInstructions(cpu, store, limit, interruptPending, planF
     last.kind = lastKind;
     last.address = lastAddress;
     last.width = lastWidth || 1;
-    if (lastKind !== 'io-read' && lastKind !== 'io-write') last.value = store.read(lastAddress, last.width);
+    if (lastKind !== 'io-read' && lastKind !== 'io-write') last.value = store.readBack(lastKind, lastAddress, last.width);
     store.completed = completed;
     cpu._interruptShadow = retired === interruptShadowAt ? 1 : 0;
     cpu._nmiShadow = retired === nmiShadowAt ? 1 : 0;

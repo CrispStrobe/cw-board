@@ -54,6 +54,7 @@ import {NPX_PORT_BASE, NPX_PORT_IRQ, Wired386DXNPXPort} from './i80386dx-npx-por
 import {RESET_PORT_BASE, Wired386DXResetPort} from './i80386dx-reset-port.js';
 import {Wired386DXKeyboardPort} from './i80386dx-keyboard-port.js';
 import {CGA_MEMORY_BYTES, CGA_PORT_BASE, CGA_PORT_COUNT, Wired386DXCGA} from './i80386dx-cga.js';
+import {VGA_PORT_BASE, VGA_PORT_COUNT, Wired386DXVGA} from './i80386dx-vga.js';
 import {assembleCGARings, assembleWiredCGA, createWiredCGAFont, WIRED_CGA_FONT, WIRED_CGA_SETUP_ENTRY} from './i80386dx-cga-rom.js';
 import {assembleWiredMouse, WIRED_MOUSE_SETUP_ENTRY} from './i80386dx-mouse-rom.js';
 import {assembleWiredScan, WIRED_SCAN_SETUP_ENTRY} from './i80386dx-scan-rom.js';
@@ -760,6 +761,7 @@ export function createI80386DXMemoryBoard({
     keyboard = false,
     mouse = false,
     cga = false,
+    vga = false,
     extendedMemory = false,
     openBus = false,
     hardDisk = null,
@@ -796,6 +798,9 @@ export function createI80386DXMemoryBoard({
     if (typeof cga !== 'boolean') throw new TypeError('cga');
     if (cga && nativeBusModule !== undefined) throw new RangeError('cga requires the JavaScript bus');
     if (cga && floppyBIOS && !systemServices) throw new RangeError('cga with floppyBIOS requires systemServices');
+    if (typeof vga !== 'boolean') throw new TypeError('vga');
+    if (vga && cga) throw new RangeError('vga and cga answer to the same ports');
+    if (vga && nativeBusModule !== undefined) throw new RangeError('vga requires the JavaScript bus');
     if (typeof openBus !== 'boolean') throw new TypeError('openBus');
     if (openBus && nativeBusModule !== undefined) throw new RangeError('openBus requires the JavaScript bus');
     const extendedBytes = extendedBytesOf(extendedMemory);
@@ -906,11 +911,15 @@ export function createI80386DXMemoryBoard({
     const secondary = atPIC ? new Wired8259({onInterrupt: () => { secondaryOutputDirty = true; }}) : null;
     const clockIRQ = Boolean(dateClock && secondary);
     const display = cga ? new Wired386DXCGA() : null;
-    const textMemory = serialTeletype || cga;
+    const picture = vga ? new Wired386DXVGA() : null;
+    // A VGA brings its own memory for the text.
+    const textMemory = (serialTeletype || cga) && !vga;
     const textBytes = cga ? CGA_MEMORY_BYTES : WIRED_TEXT_PAGE_BYTES;
     const byteDevices = [];
     if (display) byteDevices.push({id: 'cga', base: CGA_PORT_BASE, size: CGA_PORT_COUNT, core: display, peek: register => display.peek(register),
         validate: () => display.sync(phases)});
+    if (picture) byteDevices.push({id: 'vga', base: VGA_PORT_BASE, size: VGA_PORT_COUNT, core: picture, peek: register => picture.peek(register),
+        validate: () => picture.sync(phases)});
     if (uart) byteDevices.push({id: 'com1', base: COM1_BASE, size: 8, core: uart, peek: register => uart.peek(register)});
     if (timer) byteDevices.push({id: 'pit', base: PIT_BASE, size: 4, core: timer,
         ...(nativePITModule ? {peek: () => timer.peek()} : {preview: new I8254()}),
@@ -1067,7 +1076,9 @@ export function createI80386DXMemoryBoard({
     const uartIRQ = Boolean(uart && controller);
     const floppyIRQ = Boolean(diskette && controller);
     const secondaryOutputs = ['hold_out', 'dack4_n', 'word_grant', ...wordOutputs];
-    const devicePins = {dma_secondary: ['dreq4', 'hlda', 'eop_n', ...wordInputs, ...secondaryOutputs], isa_dma: ['dreq2', 'dack2_n', 'tc', 'eop_n'], com1: uartIRQ ? ['irq'] : [], fdc: floppyIRQ ? ['irq6'] : [], pit: ['clk0', 'gate0', 'reset', 'out0', ...(speaker ? ['clk2', 'gate2', 'out2'] : []), ...(refresh ? ['clk1', 'gate1', 'out1'] : [])], port_b: ['gate2', 'speaker_data', 'out2', ...(refresh ? ['refresh'] : [])], pic: ['reset', ...PIC_IRQ, 'int', ...(interrupts ? ['inta_n'] : []), ...(secondary ? CASCADE_ADDRESS : [])],
+    // A card on the AT bus sees A20 behind the gate.
+    const pictureA20 = Boolean(picture && extendedMemory);
+    const devicePins = {vga: pictureA20 ? ['la20'] : [], dma_secondary: ['dreq4', 'hlda', 'eop_n', ...wordInputs, ...secondaryOutputs], isa_dma: ['dreq2', 'dack2_n', 'tc', 'eop_n'], com1: uartIRQ ? ['irq'] : [], fdc: floppyIRQ ? ['irq6'] : [], pit: ['clk0', 'gate0', 'reset', 'out0', ...(speaker ? ['clk2', 'gate2', 'out2'] : []), ...(refresh ? ['clk1', 'gate1', 'out1'] : [])], port_b: ['gate2', 'speaker_data', 'out2', ...(refresh ? ['refresh'] : [])], pic: ['reset', ...PIC_IRQ, 'int', ...(interrupts ? ['inta_n'] : []), ...(secondary ? CASCADE_ADDRESS : [])],
         rtc: [...(clockIRQ ? ['irq'] : []), ...(nmi ? ['nmi_in', 'nmi'] : [])], npx_port: ['reset', ...NPX_PORT_INPUTS, ...NPX_PORT_OUTPUTS, 'npx_reset'], reset_port: ['reset', 'cpu_reset', ...(keyboard ? ['irq1'] : []), ...(mouse ? ['irq12'] : []), ...(keyboardA20 ? ['a20_keyboard'] : [])], a20_port: ['reset', 'a20_open'], ide: ['reset', 'irq14'], pic_secondary: ['reset', ...PIC_IRQ, 'int', 'inta_n', ...CASCADE_ADDRESS]};
     const deviceOutputs = {dma_secondary: secondaryOutputs, isa_dma: ['dack2_n', 'tc'], com1: devicePins.com1, fdc: devicePins.fdc, pit: ['out0', ...(speaker ? ['out2'] : []), ...(refresh ? ['out1'] : [])], port_b: ['gate2', 'speaker_data'], pic: ['int', ...(secondary ? CASCADE_ADDRESS : [])],
         rtc: devicePins.rtc.filter(pin => pin !== 'nmi_in'), npx_port: [...NPX_PORT_OUTPUTS, 'npx_reset'], reset_port: ['cpu_reset', ...(keyboard ? ['irq1'] : []), ...(mouse ? ['irq12'] : []), ...(keyboardA20 ? ['a20_keyboard'] : [])], a20_port: ['a20_open'], ide: ['irq14'], pic_secondary: ['int']};
@@ -1077,6 +1088,7 @@ export function createI80386DXMemoryBoard({
         wires.push(...BYTE_IO_PINS.map(pin => wire('cpu', pin, id)));
     }
     if (restart) wires.push(wire('inputs', 'reset', 'reset_port'));
+    if (pictureA20) wires.push(wire('a20_gate', 'a20_gated', 'vga', 'la20'));
     if (ata) wires.push(wire('inputs', 'reset', 'ide'));
     if (timer) {
         parts.push({id: 'pit_clock', pins: ['clk'], outputs: ['clk']}, {id: 'pit_probe', pins: ['in']});
@@ -1250,6 +1262,22 @@ export function createI80386DXMemoryBoard({
             return true;
         };
     };
+    /** Reads the memory cycle on the pins of the VGA: address, lowest lane and width, or null. */
+    const bindPictureCycle = () => {
+        const level = bindInput('vga', 'm_io'), gated = pictureA20 ? bindInput('vga', 'la20') : null;
+        const pins = compiled ? circuit.bind('vga') : null;
+        const readPin = pin => circuit.read('vga', pin);
+        const address = pins ? pins.tryVectorReader(ADDRESS) : () => readBits(ADDRESS, readPin);
+        const enable = pins ? pins.tryVectorReader(ENABLE) : () => readBits(ENABLE, readPin);
+        return () => {
+            if (level() !== 1) return null;
+            const word = address(), lanes = enable();
+            if (word === null || lanes === null || lanes === 15) return null;
+            const lane = 31 - Math.clz32(~lanes & lanes + 1), width = 32 - Math.clz32(~lanes & 15) - lane;
+            const seen = word * 4 + lane;
+            return {lane, width, address: gated === null ? seen : gated() === 1 ? (seen | A20) >>> 0 : (seen & ~A20) >>> 0};
+        };
+    };
     const bindLevel = (part, pin) => compiled ? circuit.bind(part).levelReader(pin) :
         () => circuit.read(part, pin);
     for (const input of eopInputs.values()) input.drive = bindOutput(input.part, 'out_n');
@@ -1274,6 +1302,7 @@ export function createI80386DXMemoryBoard({
             device.readWordEnable = () => readBits(ENABLE, readPin) === LOW_WORD_ENABLE;
         }
     }
+    const readPictureCycle = picture ? bindPictureCycle() : null;
     // Authored wiring can put a device's select pins on different nets.
     // Share decoding only when the physical inputs really are identical.
     const firstByteDevice = byteDevices[0];
@@ -1646,6 +1675,14 @@ export function createI80386DXMemoryBoard({
         return selected;
     }
 
+    /** The byte lanes from the lowest on which the VGA answers in a memory cycle, or null. */
+    function selectPicture() {
+        const cycle = readPictureCycle();
+        if (!cycle || !picture.decodes(cycle.address)) return null;
+        if (posting || writingRam) throw new CircuitFault('IO_SELECT_OVERLAP', 'vga and another bus target both selected');
+        return cycle;
+    }
+
     /** The register which this cycle addresses in the 387, or null. It takes no part in byte lanes. */
     function selectCoprocessor() {
         const {nps1_n: port, nps2, sten, cmd0_n: command} = coprocessorPins;
@@ -1932,6 +1969,7 @@ export function createI80386DXMemoryBoard({
             if (portB && reset) portB.reset();
             if (dateClock && reset) dateClock.reset(phases);
             if (display && reset) display.reset(phases);
+            if (picture && reset) picture.reset(phases);
             if (clockIRQ && dateClock.wakeAt <= phases) {
                 dateClock.sync(phases);
                 peripheralOutputsDirty = true;
@@ -2196,7 +2234,7 @@ export function createI80386DXMemoryBoard({
             }
 
             let nextPost = null;
-            let deviceAccess = null, deviceByte = null, numericPort = null, numericWord = null;
+            let deviceAccess = null, deviceByte = null, numericPort = null, numericWord = null, pictureAccess = null, pictureWord = 0;
             if (acknowledge && intaBeat === null) {
                 const size = dmaActive ? readDMASize() : readCPUSize();
                 if (size !== 1) {
@@ -2204,6 +2242,7 @@ export function createI80386DXMemoryBoard({
                 }
                 deviceAccess = (wordDevice && selectWordDevice()) || selectByteDevice();
                 numericPort = npx ? selectCoprocessor() : null;
+                pictureAccess = picture ? selectPicture() : null;
                 if (numericPort !== null) {
                     if (deviceAccess || posting || writingRam) {
                         throw new CircuitFault('IO_SELECT_OVERLAP', 'npx and another bus target both selected');
@@ -2232,6 +2271,18 @@ export function createI80386DXMemoryBoard({
                         const word = (value * 256 ** lane) >>> 0;
                         if (deviceDataOutputs) driveDeviceWord(id, word);
                         else driveDeviceData(id, bitDrives(DATA, word));
+                        circuit.settle();
+                    }
+                } else if (pictureAccess) {
+                    const {address, lane, width} = pictureAccess;
+                    if (circuit.require('vga', 'w_r') !== Number(write)) {
+                        throw new CircuitFault('VGA_DIRECTION_MISMATCH', 'vga and CPU disagree on W/R#');
+                    }
+                    if (write) pictureWord = readBits(DATA.slice(lane * 8, (lane + width) * 8), pin => circuit.require('vga', pin)) >>> 0;
+                    else {
+                        const word = (picture.readMemory(address, width) * 256 ** lane) >>> 0;
+                        if (deviceDataOutputs) driveDeviceWord('vga', word);
+                        else driveDeviceData('vga', bitDrives(DATA, word));
                         circuit.settle();
                     }
                 } else if (posting) nextPost = readBits(DATA.slice(0, 8), pin => circuit.require('post', pin));
@@ -2286,6 +2337,7 @@ export function createI80386DXMemoryBoard({
                 if (core === diskette || (ata && core === ata) || (a20Port && core === a20Port) || ((keyboardA20 || keyboard) && core === restart) || (portB && core === portB) || (clockIRQ && core === dateClock)) peripheralOutputsDirty = true;
                 if (npxPort && core === coprocessorPort) resampleCoprocessorPort = true;
             }
+            if (pictureAccess && write) picture.writeMemory(pictureAccess.address, pictureAccess.width, pictureWord);
             if (numericPort !== null) {
                 if (write) coprocessor.write(numericPort, numericWord, phases);
                 else coprocessor.read(numericPort);
@@ -2393,7 +2445,9 @@ export function createI80386DXMemoryBoard({
             address < I80386DX_EXTENDED_BASE + extendedBytes;
         // A write to an address without memory is dropped on an open bus.
         const takesWrite = address => address < sramBytes || isText(address) || isExtended(address);
-        const dropsWrite = address => openBus && !takesWrite(address) && !isROM(address);
+        const reachesChips = address => takesWrite(isGated(address) ? behindGate(address) : address);
+        const isPicture = address => picture !== null && picture.decodes(address);
+        const dropsWrite = address => openBus && !takesWrite(address) && !isPicture(address) && !isROM(address);
         const extendedOffset = address => (address & (extendedBankBytes - 1)) >>> 2;
         const extendedLane = address => ((address & (extendedBytes - 1)) >>> EXTENDED_BANK_SHIFT) * ENABLE.length + (address & 3);
         // Only an access from outside the batches moves the gate. A closed one hides A20 from all memory.
@@ -2446,6 +2500,9 @@ export function createI80386DXMemoryBoard({
             paused: false,
             memoryOnly: false,
             last: {kind: null, address: 0, width: 0, value: 0},
+            // The last write which left nothing in the board's chips to read back.
+            sentTo: -1,
+            sentValue: 0,
             begin() {
                 this.completed = this.lockedAt = this.numericAt = this.waitedAt = 0;
                 this.startedAt = phases;
@@ -2482,7 +2539,7 @@ export function createI80386DXMemoryBoard({
             },
             // The nets have carried this write to the banks.
             noteWrite(address, width) {
-                if (this.dropsWrite(address)) return;
+                if (!reachesChips(address)) return;
                 stampWrite(address);
                 knownWrites += width;
             },
@@ -2492,8 +2549,19 @@ export function createI80386DXMemoryBoard({
                 if (isROM(address)) return gather(romCells, address & 3, (address & 0xffff) >>> 2, width);
                 if (isText(address)) return gather(textCells, address & 3, (address & 0xffff) >>> 2, width);
                 if (isExtended(address)) return gather(extendedCells, extendedLane(address), extendedOffset(address), width);
+                if (isPicture(address)) return picture.readMemory(address, width);
                 // No bank is selected, and the recovered map has every resistor in place.
                 return openBus ? 2 ** (width * 8) - 1 : -1;
+            },
+            // Reading the VGA loads its latches, so code there goes over the nets byte by byte.
+            readCode(address) {
+                return this.answersFromPicture(address) ? -1 : this.read(address, 1);
+            },
+            answersFromPicture: address => isPicture(isGated(address) ? behindGate(address) : address),
+            // The value which the last transfer of a batch left on the bus.
+            readBack(kind, address, width) {
+                if (kind === 'memory-write' && address === this.sentTo) return this.sentValue % 2 ** (width * 8);
+                return this.read(address, width);
             },
             // Four code bytes from one region, or -1 where they are not that simple.
             peekCode(address) {
@@ -2606,6 +2674,13 @@ export function createI80386DXMemoryBoard({
                     display.sync(this.accessPhase(ahead));
                     return display.peek(address & 15);
                 }
+                if (picture && (address & ~31) === VGA_PORT_BASE) {
+                    const register = address & 31;
+                    picture.sync(this.accessPhase(ahead));
+                    const value = picture.peek(register);
+                    picture.read(register);
+                    return value;
+                }
                 if (dateClock && (address & ~1) === RTC_BASE) {
                     dateClock.sync(this.accessPhase(ahead));
                     if (dateClock.releasesRequest(address & 1)) this.releaseRequest();
@@ -2690,6 +2765,11 @@ export function createI80386DXMemoryBoard({
                     display.write(address & 15, value);
                     return true;
                 }
+                if (picture && (address & ~31) === VGA_PORT_BASE) {
+                    picture.sync(this.accessPhase(ahead));
+                    picture.write(address & 31, value);
+                    return true;
+                }
                 if (dateClock && address === RTC_BASE) {
                     if (!dateClock.selectsQuietly(value)) return false;
                     dateClock.sync(this.accessPhase(ahead));
@@ -2707,11 +2787,16 @@ export function createI80386DXMemoryBoard({
             },
             canWrite: address => {
                 const target = isGated(address) ? behindGate(address) : address;
-                return takesWrite(target) || dropsWrite(target);
+                return takesWrite(target) || isPicture(target) || dropsWrite(target);
             },
-            dropsWrite: address => dropsWrite(isGated(address) ? behindGate(address) : address),
+            reachesChips,
             write(address, width, value) {
-                if (isGated(address)) return this.write(behindGate(address), width, value);
+                if (isGated(address)) {
+                    if (!this.write(behindGate(address), width, value)) return false;
+                    if (this.sentTo === behindGate(address)) this.sentTo = address;
+                    return true;
+                }
+                this.sentTo = -1;
                 let bank = ram, data = ramCells, lane = address & 3, offset = (address & 0xffff) >>> 2;
                 if (address < sramBytes) {
                     lane = ramLane(address);
@@ -2726,7 +2811,13 @@ export function createI80386DXMemoryBoard({
                     lane = extendedLane(address);
                     offset = extendedOffset(address);
                     stampWrite(address);
-                } else return dropsWrite(address);
+                } else {
+                    if (isPicture(address)) picture.writeMemory(address, width, value);
+                    else if (!dropsWrite(address)) return false;
+                    this.sentTo = address;
+                    this.sentValue = value >>> 0;
+                    return true;
+                }
                 for (let i = 0; i < width; i++) {
                     data[lane + i][offset] = value >>> (i * 8);
                     bank[lane + i].writes++;
@@ -3046,6 +3137,7 @@ export function createI80386DXMemoryBoard({
         if ((address & ~7) === FDC_PORT_BASE) return 'fdc';
         if ((address & ~3) === PIT_BASE) return 'pit';
         if ((address & ~1) === PIC_BASE) return 'pic';
+        if (picture && (address & ~31) === VGA_PORT_BASE) return 'vga';
         if ((address & ~15) === CGA_PORT_BASE) return 'cga';
         if ((address & ~1) === RTC_BASE) return 'rtc';
         if ((address & ~7) === RESET_PORT_BASE) return 'reset_port';
@@ -3078,10 +3170,13 @@ export function createI80386DXMemoryBoard({
             const id = quietPortDevice(last.address);
             if (!isOpenPort(last.address)) driveDeviceWord(id, (last.value * 256 ** (last.address & 3)) >>> 0);
             circuit.settle();
+        } else if (last.kind === 'memory-read' && directMemory.answersFromPicture(last.address)) {
+            driveDeviceWord('vga', (last.value * 256 ** (last.address & 3)) >>> 0);
+            circuit.settle();
         }
         if (npx) closeCoprocessorAccess(elapsed);
         posting = last.kind === 'io-write' && last.address === POST_PORT;
-        writingRam = last.kind === 'memory-write' && !directMemory.dropsWrite(last.address);
+        writingRam = last.kind === 'memory-write' && directMemory.reachesChips(last.address);
         // A receipt the CPU rejects leaves its closing phase uncounted.
         phases += fault ? elapsed - 1 : elapsed;
         busPhase = fault ? MEMORY_CYCLE_PHASES : 0;
@@ -3176,6 +3271,7 @@ export function createI80386DXMemoryBoard({
         ...(keyboard ? {keyboard} : {}),
         ...(mouse ? {mouse} : {}),
         ...(cga ? {cga} : {}),
+        ...(vga ? {vga} : {}),
         ...(extendedMemory ? {extendedMemory: extendedOptionOf(extendedBytes)} : {}),
         ...(openBus ? {openBus} : {}),
         ...(hardDisk ? {hardDisk: diskGeometry} : {}),
@@ -3212,6 +3308,7 @@ export function createI80386DXMemoryBoard({
             ...(a20Port ? {a20Port: a20Port.getState()} : {}),
             ...(ata ? {hardDisk: ata.getState()} : {}),
             ...(display ? {cga: display.getState()} : {}),
+            ...(picture ? {vga: picture.getState()} : {}),
             ...(secondary ? {secondary: {pic: secondary.getState(), inputs: previousSecondaryIRQ, sampleAfterSecondaryReset}} : {}),
             switches: [...eopInputs].map(([id, input]) => [id, input.asserted]),
             serialOutput, releaseData: [...dataDriversToRelease],
@@ -3273,6 +3370,7 @@ export function createI80386DXMemoryBoard({
         a20Port?.setState(state.a20Port);
         ata?.setState(state.hardDisk);
         display?.setState(state.cga);
+        picture?.setState(state.vga);
         controller?.setState(state.controller);
         if (secondary) {
             secondary.setState(state.secondary.pic);
@@ -3446,6 +3544,7 @@ export function createI80386DXMemoryBoard({
          * Null on a board without that memory, where its wiring is not known, or in a graphics mode.
          */
         readTextScreen() {
+            if (picture) return picture.text?.map(codes => codes.map(code => CP437_GLYPHS[code]).join('').trimEnd()) ?? null;
             if (!memoryMap?.text) return null;
             const {columns, start, graphics} = display?.text ?? {columns: TEXT_COLUMNS, start: 0};
             if (graphics) return null;
@@ -3453,11 +3552,12 @@ export function createI80386DXMemoryBoard({
                 CP437_GLYPHS[displayByte((row * columns + column) * 2 + start)]).join('').trimEnd());
         },
         /**
-         * The picture of the CGA as `{mode, width, height, rgba}`, with the mode number of the BIOS.
+         * The picture of the CGA or VGA as `{mode, width, height, rgba}`, with the mode number of the BIOS.
          * The object stays the same until the picture changes, so don't draw into it.
          * Null on a board without the card, or where the wiring of its memory is not known.
          */
         renderDisplay() {
+            if (picture) return picture.render(phases);
             if (!display || !memoryMap?.text) return null;
             // As displayByte, with the chips looked up once for the 16 KiB.
             const lanes = memoryMap.text.map(({id, order}) => ({mem: memories.get(id).state.mem, order}));

@@ -46,6 +46,9 @@ function store(bytes, whole) {
             for (let i = width; i--;) value = value * 256 + bytes[address + i];
             return value;
         },
+        readCode(address) { return this.read(address, 1); },
+        readBack(kind, address, width) { return this.read(address, width); },
+        answersFromPicture: () => false,
         peekCode(address) { return whole && readable(address) && readable(address + 3) ? this.word(address) : -1; },
         word: address => new DataView(bytes.buffer).getUint32(address, true),
         pollPort: port => port & 1 ? port >>> 8 : -1,
