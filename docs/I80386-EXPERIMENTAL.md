@@ -763,6 +763,10 @@ half of EBP instead of copying it from ESP. That is fixed. The guest's optional
 checks of undefined flags (POST E0) stop at the first BCD instruction and were
 not pursued. This is a scratch diagnostic, not a pass of the unmodified ROM.
 
+The 64 KiB COM1 build with the same expectations set aside also ran as the ROM
+of the populated [wired board](I80386DX-BOOT-CPU.md). It halts normally after
+1,356,884,739 phases, and its output is byte-identical to this executor's.
+
 The [286-format TSS receipt](receipts/2026-09-20-386-task16.json) records the
 independent CALL/IRET comparison, its rejecting controls, exact mixed-format
 save-byte tests, and a fresh source-bound DOS write/reboot regression. These

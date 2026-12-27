@@ -2634,6 +2634,14 @@ instructions. Its test vectors come from the x87 unit of a current processor,
 not from a real 387. `FNSTENV` and `FNSAVE` write the 16-bit and 32-bit images of
 real and protected mode; the CPU keeps the instruction and data pointers.
 
+`paranoia`, W. M. Kahan's test of floating-point arithmetic in its C version from
+netlib, ran from a ROM on the wired board on 2026-12-27. It was compiled for the
+387 with and without optimisation, each with 53 and 64 bits of precision. All
+four outputs are byte-identical to the same code on the x87 unit of a current
+processor. With 53 bits and no optimisation it calls the arithmetic
+"Excellent". The other three report flaws, the same ones on both, because values
+kept in registers have more precision or range than those in memory.
+
 These details are choices of the model, or not checked against a datasheet:
 
 - Execution times are rough figures. Do not measure 387 timing with them.
