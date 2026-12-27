@@ -2448,7 +2448,8 @@ and 443 of the real internet, and resolve names there. `--internet=all` allows a
 TCP or UDP port except 25. Programs in the machine then act from this computer and its
 address, so use it only with disks you trust. The command prints what that means, and
 then each connection as it is allowed or refused, on standard error. This computer and
-the local network stay out of reach, and nothing outside can connect to the machine.
+the local network stay out of reach, and nothing outside can connect to the machine
+unless `--forward` below opens a port.
 The rules are in `src/net/egress-policy.js`. TLS is up to the guest's own software.
 
 The board then runs no faster than real time, because an idle one would give up on a
@@ -2456,9 +2457,25 @@ server before the answer came. mTCP's `htget` fetched a page from `example.com`
 and a file of 5,707,712 bytes from a Debian mirror, with the same MD5 as on the host.
 Connections to 127.0.0.1 and 169.254.169.254 were refused.
 
+`--forward=8080:80` with `--network` goes the other way. It lets programs on this
+computer reach a server in the machine: `http://127.0.0.1:8080/` is then port 80 of
+the machine. The option can be given several times, and host port 0 takes any free
+one. The port is on the loopback address, so other computers cannot connect. The
+machine sees the router as the client. Connections go to the address which it got
+from the router. If it has a fixed one, or resumes a checkpoint, name that:
+`--forward=2323:10.0.0.50:23`. The board runs no faster than real time here either.
+Without an address, a server or an answer within 30 seconds the connection is reset.
+
+`curl` on the host listed a folder of FreeDOS through mTCP's `httpserv` and fetched
+a file of 262,144 bytes from it with its MD5 unchanged, also while a second request
+was open. A telnet client reached the login of OpenBSD 2.2, which logged the
+attempt as coming from 10.0.0.1. FTP needs more ports than its own for the data, so
+use `--receive` for files.
+
 ```sh
 node --test test/i80386dx-network.test.mjs test/net-files.test.mjs test/net-ftp.test.mjs \
-    test/net-time.test.mjs test/net-gateway.test.mjs test/net-real.test.mjs
+    test/net-time.test.mjs test/net-gateway.test.mjs test/net-real.test.mjs \
+    test/net-forward.test.mjs
 ```
 
 ## AdLib card

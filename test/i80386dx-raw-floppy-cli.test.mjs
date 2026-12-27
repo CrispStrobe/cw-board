@@ -24,7 +24,7 @@ function runImage(context, change, ...flags) {
     let progress = [];
     if (flags.some(flag => flag.startsWith('--progress-phases=')) && processResult.stderr) {
         progress = processResult.stderr.trim().split('\n').map(line => JSON.parse(line));
-    } else assert.equal(processResult.stderr, '');
+    } else assert.match(processResult.stderr, /^(?:Forwarding 127\.0\.0\.1:\d+ to port \d+ of the machine\.\n)*$/);
     assert.deepEqual(readFileSync(path), raw);
     return {status: processResult.status, report: JSON.parse(processResult.stdout), progress};
 }
@@ -210,6 +210,15 @@ test('raw floppy CLI joins a simulated LAN', context => {
         assert.equal(refused.status, 1);
         assert.match(refused.stderr, /Use one --internet=web or --internet=all with --network/);
     }
+    for (const options of [['--forward=0:80'], ['--network', '--forward'], ['--network', '--forward=0:0']]) {
+        const refused = spawnSync(process.execPath, [cli, '--experimental', '--floppy-image=boot.img', ...options], {encoding: 'utf8'});
+        assert.equal(refused.status, 1);
+        assert.match(refused.stderr, /Use --forward=HOSTPORT:PORT or --forward=HOSTPORT:ADDRESS:PORT with --network/);
+    }
+    const forwarding = runImage(context, raw => raw.set([0xfa, 0xf4]), '--network', '--forward=0:80', '--forward=0:10.0.0.50:23');
+    assert.equal(forwarding.status, 0);
+    assert.deepEqual(forwarding.report.lan.forwards.map(({address, port, connections}) => [address, port, connections]),
+        [[null, 80, 0], ['10.0.0.50', 23, 0]]);
 });
 
 test('raw floppy CLI saves the sound of an AdLib card', context => {
