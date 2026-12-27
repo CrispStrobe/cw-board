@@ -2412,7 +2412,7 @@ frames of a burst are lost, no acknowledgement does, so an application should ca
 
 On the command line, `--network` or `--network=0x300,10` with `--floppy-image`
 joins a LAN with a router at 10.0.0.1 and a web server, `www.lan`. Nothing
-reaches the real network. Without the option the board, its ROM and its
+reaches the real network unless `--internet` is added. Without the option the board, its ROM and its
 checkpoints are unchanged.
 
 `--share=FOLDER` with `--network` lets the machine fetch the files of a folder on
@@ -2438,9 +2438,22 @@ protocol. With `--rtc` alone the board starts in the year 2000. mTCP's
 `rdate www.lan` that of OpenBSD. An application uses `world.serveTime(name, now)`
 with a clock of its choice.
 
+`--internet=web` with `--network` lets the machine open TCP connections to ports 80
+and 443 of the real internet, and resolve names there. `--internet=all` allows any
+TCP or UDP port except 25. Programs in the machine then act from this computer and its
+address, so use it only with disks you trust. The command prints what that means, and
+then each connection as it is allowed or refused, on standard error. This computer and
+the local network stay out of reach, and nothing outside can connect to the machine.
+The rules are in `src/net/egress-policy.js`. TLS is up to the guest's own software.
+
+The board then runs no faster than real time, because an idle one would give up on a
+server before the answer came. mTCP's `htget` fetched a page from `example.com`
+and a file of 5,707,712 bytes from a Debian mirror, with the same MD5 as on the host.
+Connections to 127.0.0.1 and 169.254.169.254 were refused.
+
 ```sh
 node --test test/i80386dx-network.test.mjs test/net-files.test.mjs test/net-ftp.test.mjs \
-    test/net-time.test.mjs
+    test/net-time.test.mjs test/net-gateway.test.mjs test/net-real.test.mjs
 ```
 
 ## AdLib card

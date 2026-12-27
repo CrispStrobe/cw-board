@@ -205,6 +205,11 @@ test('raw floppy CLI joins a simulated LAN', context => {
     const twice = spawnSync(process.execPath, [cli, '--experimental', '--floppy-image=boot.img', '--network', '--receive=.', '--receive=.'], {encoding: 'utf8'});
     assert.equal(twice.status, 1);
     assert.match(twice.stderr, /Use one --receive=folder with --network/);
+    for (const options of [['--internet=web'], ['--network', '--internet'], ['--network', '--internet=off']]) {
+        const refused = spawnSync(process.execPath, [cli, '--experimental', '--floppy-image=boot.img', ...options], {encoding: 'utf8'});
+        assert.equal(refused.status, 1);
+        assert.match(refused.stderr, /Use one --internet=web or --internet=all with --network/);
+    }
 });
 
 test('raw floppy CLI saves the sound of an AdLib card', context => {

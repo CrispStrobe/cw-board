@@ -8,14 +8,15 @@
  * opens the real connection through a TRANSPORT and carries bytes between
  * the two. To the guest, this end answers as the far address.
  *
- * WHAT IT IS NOT. It opens nothing by itself. cw-board contains no socket
+ * WHAT IT IS NOT. It opens nothing by itself. src/net contains no socket
  * code: the embedding application hands in the transport, and with none, or
  * with the setting off, every attempt is refused. Connections go outwards
  * only; nothing outside can open one into the LAN.
  *
  * THE TRANSPORT (all optional; a missing one means that kind of traffic is refused):
- *   tcp(destination, events) -> {write(bytes), end(), destroy()}
- *       destination {address, port}; events {open(), data(bytes), end(), close(errorText|null)}
+ *   tcp(destination, events) -> {write(bytes), end(), destroy(), pause()?, resume()?}
+ *       destination {address, port}; events {open(), data(bytes), end(), close(errorText|null)};
+ *       a far side faster than the guest is paused while much waits for the guest
  *   udp(destination, events) -> {send(bytes), close()}
  *       one per flow (guest address and port, far address and port); events {message(bytes)}
  *   resolve(name, answer)    -> answer(addressText | null)
@@ -42,6 +43,8 @@ import {answerHttp} from './http.js';
 import {checksum, be16, put16, put32} from './bytes.js';
 
 const MAX_UDP_FLOWS = 64;
+/** With more bytes than this waiting for a guest, its far side is paused. */
+const MUCH_WAITING = 256 * 1024;
 
 const text = value => [24, 16, 8, 0].map(s => (value >>> s) & 0xff).join('.');
 
@@ -178,6 +181,11 @@ export class Gateway {
         });
         connection.on('end', () => { if (open) remote.end(); else early.push(null); });
         connection.on('close', () => { if (remote && !over) remote.destroy(); finish(); });
+        let paused = false;
+        connection.on('room', () => {
+            if (paused && !over) remote.resume();
+            paused = false;
+        });
         // What the guest sent before the far side was open goes first, in order.
         const flush = () => { for (const data of early.splice(0)) { if (data) remote.write(data); else remote.end(); } };
         remote = this.transport.tcp({address, port}, {
@@ -186,6 +194,10 @@ export class Gateway {
                 if (connection.state === 'CLOSED') return;
                 entry.bytesDown += bytes.length;
                 connection.write(bytes);
+                if (!paused && remote.pause && connection.queued > MUCH_WAITING) {
+                    paused = true;
+                    remote.pause();
+                }
             }),
             end: () => this.node.run(() => connection.end()),
             close: () => this.node.run(() => {

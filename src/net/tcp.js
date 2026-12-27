@@ -64,16 +64,19 @@ export class TcpConnection {
         this.recover = null;
         /** `sndUna` at the last tick with something unacknowledged. */
         this.tickedAt = null;
-        this.handlers = {data: [], end: [], close: [], open: [], sent: []};
+        this.handlers = {data: [], end: [], close: [], open: [], sent: [], room: []};
         /** Why the connection ended, once it has: 'closed' | 'reset' | 'refused'. */
         this.outcome = null;
     }
 
     get remote () { return {ip: [24, 16, 8, 0].map(s => (this.remoteIp >>> s) & 0xff).join('.'), port: this.remotePort}; }
 
-    /** `event`: 'open', 'data' (Uint8Array), 'end' (the peer will send no more), 'sent' (it has all of ours), 'close' (outcome). */
+    /** `event`: 'open', 'data' (Uint8Array), 'end' (the peer will send no more), 'sent' (it has all of ours), 'room' (nothing is queued any more), 'close' (outcome). */
     on (event, handler) { this.handlers[event].push(handler); return this; }
     emit (event, value) { for (const h of this.handlers[event].slice()) h(value); }
+
+    /** Bytes still waiting for the peer's window. */
+    get queued () { return this.unsent.reduce((sum, piece) => sum + piece.length, 0) - this.sentTo; }
 
     /** Queue bytes to send. They go out as the peer's window allows. */
     write (bytes) {
@@ -110,6 +113,7 @@ export class TcpConnection {
     pump () {
         const sending = this.state === 'ESTABLISHED' || this.state === 'CLOSE-WAIT';
         if (!sending || this.recover !== null) return;
+        const waiting = this.unsent.length > 0;
         for (;;) {
             const inFlight = (this.sndNxt - this.sndUna) >>> 0;
             const room = this.sndWnd - inFlight;
@@ -131,6 +135,7 @@ export class TcpConnection {
             this.finSent = true;
             this.state = this.state === 'ESTABLISHED' ? 'FIN-WAIT-1' : 'LAST-ACK';
         }
+        if (waiting && this.unsent.length === 0) this.emit('room');
     }
 
     /** Send the next segment and keep it until the peer has it. */
