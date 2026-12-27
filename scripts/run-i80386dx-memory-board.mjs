@@ -300,7 +300,7 @@ if (!process.argv.includes('--experimental')) {
         console.error('Use one --internet=web or --internet=all with --network.');
         process.exitCode = 1;
     } else if (forwards.length && (!network || !forwards.every(Boolean))) {
-        console.error('Use --forward=HOSTPORT:PORT or --forward=HOSTPORT:ADDRESS:PORT with --network.');
+        console.error('Use --forward=HOSTPORT:PORT or --forward=HOSTPORT:ADDRESS:PORT with --network. HOSTPORT can be a range, FIRST-LAST.');
         process.exitCode = 1;
     } else if (timing && !imagePath) {
         console.error('Use --timing with --floppy-image.');
@@ -590,7 +590,8 @@ async function runFloppyImage(netBackend, cpuPackage, path, {
             for (const forward of forwards) {
                 const open = await forwardPort(lanWorld, forward);
                 openForwards.push(open);
-                console.error(`Forwarding 127.0.0.1:${open.hostPort} to port ${open.port} of the machine.`);
+                const range = first => (open.count > 1 ? `s ${first}-${first + open.count - 1}` : ` ${first}`);
+                console.error(`Forwarding 127.0.0.1 port${range(open.hostPort)} to port${range(open.port)} of the machine.`);
             }
         } catch (error) {
             console.error(`Could not listen on this computer: ${error.message}`);

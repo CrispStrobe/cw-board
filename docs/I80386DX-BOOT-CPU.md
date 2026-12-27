@@ -1980,6 +1980,20 @@ and reported the installation complete after 78,150 million phases, in 59 minute
 busy shared host. That disk then started the board to `C:\>` with upper memory,
 XMS and EMS. Its CD driver found no drive, as the board has none.
 
+FreeDOS 1.4's own disk tools ran on an installed disk. `CHKDSK` found no errors, in 263
+seconds of the machine's time for 40 MB. `FORMAT A: /U` formatted a diskette of random
+bytes, and `DISKCOPY` made a copy which differs from its source in the four bytes of the
+serial number, which it renews. `ZIP -9` packed 225 files (592,467 bytes), and unpacked
+on the host they were all the same. `PRINT` printed a file while the prompt went on.
+
+GCC 3.4.6 from DJGPP compiles and links C programs in FreeDOS on a board with the 387
+and 8 MiB of extended memory, a small one in under 12 minutes of the machine's time. A
+test of floating point, 64-bit integers and a sorted tree printed the same as on the
+host. So did a program that walks 10 MiB three times, more than the board has, which
+CWSDPMI pages to the disk. With 4 MiB the compiler itself has to page and had not finished after an
+hour of the machine's time. It did not finish in QEMU with that much memory either, in
+seven minutes on the host.
+
 Minix 2.0.4 installs itself too, on a board with 4 MiB of extended memory. Its
 `setup` partitions a blank 49 MiB disk (100 cylinders, 16 heads, 63 sectors),
 makes swap space and file systems and copies itself over from the diskette, in 3
@@ -2469,8 +2483,15 @@ Without an address, a server or an answer within 30 seconds the connection is re
 `curl` on the host listed a folder of FreeDOS through mTCP's `httpserv` and fetched
 a file of 262,144 bytes from it with its MD5 unchanged, also while a second request
 was open. A telnet client reached the login of OpenBSD 2.2, which logged the
-attempt as coming from 10.0.0.1. FTP needs more ports than its own for the data, so
-use `--receive` for files.
+attempt as coming from 10.0.0.1.
+
+`--forward=3000-3255:3000` forwards a range, here ports 3000 to 3255 to the same ports.
+An FTP server needs one for its passive data connections.
+
+With `--forward=2121:21` as well, and `FTPSRV_PASV_BASE 3000` and `FTPSRV_PASV_PORTS 256`
+in the configuration of mTCP's `ftpsrv`, `curl` listed a folder of FreeDOS, fetched the
+262,144 bytes, and stored 200,000 random bytes which came back the same. Active transfers
+fail, because the machine cannot connect to this computer.
 
 ```sh
 node --test test/i80386dx-network.test.mjs test/net-files.test.mjs test/net-ftp.test.mjs \

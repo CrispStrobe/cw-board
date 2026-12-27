@@ -29,9 +29,11 @@ function read(socket) {
 }
 
 test('a forward is HOSTPORT:PORT, with the address of the machine between them if it is fixed', () => {
-    assert.deepEqual(parseForward('8080:80'), {hostPort: 8080, address: null, port: 80});
-    assert.deepEqual(parseForward('0:10.0.0.50:23'), {hostPort: 0, address: '10.0.0.50', port: 23});
-    for (const text of [undefined, '', '80', '8080:0', '65536:80', '80:65536', '1:10.0.0.256:80', '1:10.0.0:80', '0.0.0.0:8080:80', '8080:80:']) {
+    assert.deepEqual(parseForward('8080:80'), {hostPort: 8080, address: null, port: 80, count: 1});
+    assert.deepEqual(parseForward('0:10.0.0.50:23'), {hostPort: 0, address: '10.0.0.50', port: 23, count: 1});
+    assert.deepEqual(parseForward('3000-3255:2048'), {hostPort: 3000, address: null, port: 2048, count: 256});
+    for (const text of [undefined, '', '80', '8080:0', '65536:80', '80:65536', '1:10.0.0.256:80', '1:10.0.0:80', '0.0.0.0:8080:80', '8080:80:',
+        '0-5:80', '90-80:80', '1000-3000:1000', '65000-65536:1000', '1000-1010:65530', '-90:80', '80-:80']) {
         assert.equal(parseForward(text), null, text);
     }
 });
@@ -57,6 +59,24 @@ test('bytes go both ways, more than either window takes, and each side ends for 
     assert.deepEqual(port.describe(), {hostPort: port.hostPort, address: null, port: 80,
         connections: 1, refused: 0, bytesIn: sent.length, bytesOut: sent.length});
     assert.equal(world.router.tcp.connections.size, 0);
+});
+
+test('a range of ports goes to as many ports of the machine, and is opened whole or not at all', async context => {
+    // Ports which were free a moment ago.
+    const probe = await worldWithGuest(context), hostPort = Math.min(probe.port.hostPort, 65000);
+    probe.port.close();
+    const {guest, port, world} = await worldWithGuest(context, {hostPort, address: '10.0.0.150', port: 2048, count: 3});
+    for (let i = 0; i < 3; i++) guest.tcp.listen(2048 + i, connection => { connection.write([65 + i]); connection.end(); });
+    const answers = [];
+    for (let i = 0; i < 3; i++) {
+        const socket = connect({host: '127.0.0.1', port: hostPort + i}), answer = read(socket);
+        answers.push((await answer).toString());
+    }
+    assert.deepEqual(answers, ['A', 'B', 'C']);
+    assert.deepEqual([port.describe().count, port.describe().connections], [3, 3]);
+    await assert.rejects(forwardPort(world, {hostPort: hostPort - 1, address: null, port: 1, count: 3}), {code: 'EADDRINUSE'});
+    const again = await forwardPort(world, {hostPort: hostPort - 1, address: null, port: 1});
+    again.close();
 });
 
 test('a slow machine makes the program on the host wait', async context => {
