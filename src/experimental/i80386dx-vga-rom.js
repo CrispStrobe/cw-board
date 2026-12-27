@@ -83,6 +83,10 @@ const LAST_MODE = 0x13;
 // The ports 3D8h and 3D9h of a CGA, which programs read from the data area.
 const MODE_LATCHES = [0x2c, 0x28, 0x2d, 0x29, 0x2a, 0x2e, 0x1e];
 
+// AH=1Ch keeps the registers, the data area with the font pointers, and the colors, each if its bit is set.
+const SAVED_PLACES = [[0x449, 30], [0x484, 7], [0x4a8, 4], [0x74, 4], [0x7c, 4], [0x10c, 4]];
+const SAVED_REGISTERS = 6 + 5 + 25 + 9 + 21, SAVED_DATA = SAVED_PLACES.reduce((sum, [, count]) => sum + count, 0), SAVED_COLORS = 4 + 768;
+
 // Offsets in the record of a mode: the registers in the order of their setting, then its shape.
 const MISC_AT = 0, SEQUENCER_AT = 1, ATTRIBUTES_AT = 5, CRTC_AT = 25, GRAPHICS_AT = 50, SHAPE_AT = 59;
 const KIND_AT = SHAPE_AT, COLUMNS_AT = SHAPE_AT + 1, LAST_ROW_AT = SHAPE_AT + 2, HEIGHT_AT = SHAPE_AT + 3, PAGE_MASK_AT = SHAPE_AT + 4,
@@ -157,7 +161,7 @@ export function assembleWiredVGA(next) {
         cmp ah,0
         je set_mode
         cmp ah,1ch
-        jae finish
+        ja finish
         ; The other service has the first page of the usual text screen.
         cmp ah,13h
         ja own_service
@@ -254,8 +258,9 @@ export function assembleWiredVGA(next) {
         dw offset colors, offset fonts, offset alternates, offset write_string
         dw offset nothing, offset nothing, offset nothing, offset nothing
         dw offset nothing, offset nothing, offset display_code, offset functionality
+        dw offset card_state
     paged:                          ; Functions with a page in BH
-        ${bytes([0, 0, 1, 1, 0, 0, 0, 0, 1, 1, 1, 0, 1, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0])}
+        ${bytes([0, 0, 1, 1, 0, 0, 0, 0, 1, 1, 1, 0, 1, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0])}
     nothing:
         ret
 
@@ -2207,8 +2212,262 @@ export function assembleWiredVGA(next) {
         mov byte ptr [bp+${AX}],1bh
         ret
 
+    card_state:                     ; AH=1Ch
+        test cx,0fff8h
+        jnz nothing
+        cmp al,2
+        ja nothing
+        mov byte ptr [bp+${AX}],1ch
+        mov bx,cx
+        mov es,[bp+${ES}]
+        mov di,[bp+${BX}]
+        mov si,di
+        cmp al,1
+        je save_state
+        ja restore_state
+        mov ax,63
+        test bl,1
+        jz size_of_data
+        add ax,${SAVED_REGISTERS}
+    size_of_data:
+        test bl,2
+        jz size_of_colors
+        add ax,${SAVED_DATA}
+    size_of_colors:
+        test bl,4
+        jz size_known
+        add ax,${SAVED_COLORS}
+    size_known:
+        mov cl,6
+        shr ax,cl
+        mov [bp+${BX}],ax
+        ret
+
+    save_state:
+        test bl,1
+        jz save_data
+        mov dl,0c4h
+        call save_port
+        mov dl,0ceh
+        call save_port
+        mov dl,0d4h
+        call save_port
+        mov dl,0cch
+        call save_port
+        mov dl,0cah
+        call save_port
+        mov dl,0dah
+        in al,dx
+        mov dl,0c0h
+        call save_port
+        mov ah,1                    ; The sequencer's reset comes last.
+        mov cx,4
+        mov dl,0c4h
+        call save_registers
+        xor ah,ah
+        inc cx
+        call save_registers
+        xor ah,ah
+        mov cx,25
+        mov dl,0d4h
+        call save_registers
+        xor ah,ah
+        mov cx,9
+        mov dl,0ceh
+        call save_registers
+        xor al,al
+        mov cx,21
+    save_attribute:
+        call read_attribute
+        mov es:[di],ah
+        inc di
+        inc al
+        loop save_attribute
+        call restore_indexes
+    save_data:
+        test bl,2
+        jz save_colors
+        mov si,offset saved_places
+        push ds
+        xor ax,ax
+        mov ds,ax
+    save_place:
+        push si
+        mov cx,cs:[si+2]
+        mov si,cs:[si]
+        rep movsb
+        pop si
+        add si,4
+        cmp si,offset saved_places_end
+        jb save_place
+        pop ds
+    save_colors:
+        test bl,4
+        jz state_done
+        mov dl,0c7h
+        call save_port
+        inc dx
+        call save_port
+        mov ah,al
+        mov dl,0c6h
+        call save_port
+        inc dx
+        xor al,al
+        out dx,al
+        mov dl,0c9h
+        mov cx,768
+    save_color:
+        call save_port
+        loop save_color
+        dec dx
+        mov al,ah
+        out dx,al
+        mov al,14h
+        call read_attribute
+        mov es:[di],ah
+        jmp show_picture
+    state_done:
+        ret
+    save_port:
+        mov dh,3
+        in al,dx
+        stosb
+        ret
+    save_registers:                 ; CX registers from AH on, of the index at DX
+        mov dh,3
+    save_register:
+        mov al,ah
+        out dx,al
+        inc dx
+        in al,dx
+        stosb
+        dec dx
+        inc ah
+        loop save_register
+        ret
+
+    restore_state:
+        test bl,1
+        jz restore_data
+        add si,3
+        mov dl,0c2h
+        call restore_port
+        mov dl,0dah
+        call restore_port
+        inc si
+        mov ax,100h
+        call sequencer              ; Holds it in reset.
+        mov ah,1
+        mov cx,4
+        mov dl,0c4h
+        call restore_registers
+        xor ah,ah
+        inc cx
+        call restore_registers
+        mov dl,0d4h
+        mov ax,11h                  ; Unlocks the first registers.
+        out dx,al
+        inc dx
+        mov al,ah
+        out dx,al
+        dec dx
+        mov cx,25
+        call restore_registers
+        xor ah,ah
+        mov cx,9
+        mov dl,0ceh
+        call restore_registers
+        xor al,al
+        mov cx,21
+    restore_attribute:
+        mov ah,es:[si]
+        inc si
+        call attribute
+        inc al
+        loop restore_attribute
+        push si
+        call restore_indexes
+        pop si
+    restore_data:
+        test bl,2
+        jz restore_colors
+        push ds
+        push es
+        push bx
+        push es
+        pop ds
+        xor ax,ax
+        mov es,ax
+        mov bx,offset saved_places
+    restore_place:
+        mov di,cs:[bx]
+        mov cx,cs:[bx+2]
+        rep movsb
+        add bx,4
+        cmp bx,offset saved_places_end
+        jb restore_place
+        pop bx
+        pop es
+        pop ds
+    restore_colors:
+        test bl,4
+        jz state_done
+        mov ah,es:[si+1]
+        add si,2
+        mov dl,0c6h
+        call restore_port
+        mov dl,0c8h
+        xor al,al
+        out dx,al
+        inc dx
+        mov cx,768
+    restore_color:
+        call restore_port
+        loop restore_color
+        dec dx
+        mov al,ah
+        out dx,al
+        mov ah,es:[si]
+        mov al,14h
+        call attribute
+        jmp show_picture
+    restore_port:
+        mov dh,3
+        mov al,es:[si]
+        inc si
+        out dx,al
+        ret
+    restore_registers:
+        mov dh,3
+    restore_register:
+        mov al,ah
+        out dx,al
+        inc dx
+        call restore_port
+        dec dx
+        inc ah
+        loop restore_register
+        ret
+    restore_indexes:                ; From the first bytes of the caller's area
+        mov si,[bp+${BX}]
+        mov dl,0c4h
+        call restore_port
+        mov dl,0ceh
+        call restore_port
+        mov dl,0d4h
+        call restore_port
+        mov dl,0dah
+        in al,dx
+        mov al,es:[si+2]
+        mov dl,0c0h
+        out dx,al
+        ret
+    saved_places:
+        ${SAVED_PLACES.map(place => `dw ${place.join(',')}`).join('\n        ')}
+    saved_places_end:
+
     supported:
-        ${bytes([0x7f, 0xe0, 0x0f, 0, 0, 0, 0, 0x04, 8, 2, 0xff, 0x0c, 0, 0, 0, 0])}
+        ${bytes([0x7f, 0xe0, 0x0f, 0, 0, 0, 0, 0x04, 8, 2, 0xff, 0x0e, 0, 0, 0, 0])}
     mode_latches:
         ${bytes(MODE_LATCHES)}
     records:
