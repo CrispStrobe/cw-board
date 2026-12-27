@@ -2418,13 +2418,22 @@ checkpoints are unchanged.
 `--share=FOLDER` with `--network` lets the machine fetch the files of a folder on
 the host, for example with `htget -o game.zip http://www.lan/game.zip`. Folders show
 a listing, names match in either case, and files may have up to 32 MiB. The machine
-cannot write to the folder. Names with a leading dot and links out of the folder are
+cannot write to this folder. Names with a leading dot and links out of the folder are
 left out. FreeDOS fetched a file of 3,000,000 bytes this way, and the copy on the
 saved disk had the same MD5. An application can serve its own files with
 `serveFiles` of `src/net/files.js`.
 
+`www.lan` also offers the folder over FTP, which takes any name and password. Many
+systems have an FTP client but none for HTTP. With `--receive=FOLDER` it takes files
+as well, and puts them into that folder under their own name. It never replaces a
+file, and refuses names with a leading dot. The two folders can be the same. The
+`ftp` program of mTCP fetched a file of 700,000 bytes and sent it back, and so did
+the one of OpenBSD 2.2, which also fetched it in passive mode. Both copies on the
+host had the MD5 of the original. In ASCII mode lines end in LF on the host. An
+application uses `world.serveFtp`, described in `src/net/ftp.js`.
+
 ```sh
-node --test test/i80386dx-network.test.mjs test/net-files.test.mjs
+node --test test/i80386dx-network.test.mjs test/net-files.test.mjs test/net-ftp.test.mjs
 ```
 
 ## AdLib card

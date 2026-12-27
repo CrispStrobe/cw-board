@@ -9,7 +9,7 @@ import {setImmediate as yieldPhaseBatch} from 'node:timers/promises';
 import {once} from 'node:events';
 import {CircuitFault} from '../src/experimental/digital-circuit.js';
 import {createLanWorld, serveFiles} from '../src/net/world.js';
-import {sharedFolder} from './lib/shared-folder.mjs';
+import {receivingFolder, sharedFolder} from './lib/shared-folder.mjs';
 import {RTC_PHASES_PER_SECOND} from '../src/experimental/i80386dx-rtc.js';
 import {ADLIB_SAMPLE_RATE, AdLibSynthesizer} from '../src/experimental/i80386dx-adlib.js';
 import {SoundBlasterSamples} from '../src/experimental/i80386dx-sound-blaster.js';
@@ -159,6 +159,8 @@ if (!process.argv.includes('--experimental')) {
         /^0x[0-9a-f]+,\d+$/i.test(networkJumpers) ? {port: Number(networkJumpers.split(',')[0]), irq: Number(networkJumpers.split(',')[1])} : null;
     const shareOptions = process.argv.filter(arg => arg === '--share' || arg.startsWith('--share='));
     const share = shareOptions[0]?.slice('--share='.length);
+    const receiveOptions = process.argv.filter(arg => arg === '--receive' || arg.startsWith('--receive='));
+    const receive = receiveOptions[0]?.slice('--receive='.length);
     const rtcOptions = process.argv.filter(arg => arg === '--rtc' || arg.startsWith('--rtc='));
     const rtc = rtcOptions.length > 0;
     // The board's clock has no time zone, so read the given time as it stands.
@@ -285,6 +287,9 @@ if (!process.argv.includes('--experimental')) {
     } else if (shareOptions.length && (!network || shareOptions.length > 1 || !share)) {
         console.error('Use one --share=folder with --network.');
         process.exitCode = 1;
+    } else if (receiveOptions.length && (!network || receiveOptions.length > 1 || !receive)) {
+        console.error('Use one --receive=folder with --network.');
+        process.exitCode = 1;
     } else if (timing && !imagePath) {
         console.error('Use --timing with --floppy-image.');
         process.exitCode = 1;
@@ -319,7 +324,7 @@ if (!process.argv.includes('--experimental')) {
     else if (imagePath) await runFloppyImage(netBackend, cpuPackage, imagePath, {
         phaseBudget, ramKiB, timing, serialReplies, serialUntil, serialMatch, saveFloppy, progressPhases, freedosShell,
         nextFloppyPaths, hardDiskPath, hardDiskCHS, saveHardDisk, bootHardDisk, secondDiskPath, secondDiskCHS, saveSecondDisk,
-        saveCheckpoint, resumeCheckpoint, nativeBusPath, nativeUARTPath, nativePITPath, speaker, refreshTimer, keyboard, rtc, rtcSeconds, atPIC, npx, systemServices, extendedMemory, openBus, textScreen, cga, vga, savePicture, savePrint, saveSound, soundBlaster, network, share, terminal, terminalBudget: budgetOptions.length ? phaseBudget : Infinity
+        saveCheckpoint, resumeCheckpoint, nativeBusPath, nativeUARTPath, nativePITPath, speaker, refreshTimer, keyboard, rtc, rtcSeconds, atPIC, npx, systemServices, extendedMemory, openBus, textScreen, cga, vga, savePicture, savePrint, saveSound, soundBlaster, network, share, receive, terminal, terminalBudget: budgetOptions.length ? phaseBudget : Infinity
     });
     else if (floppyWrite || floppyBIOSWrite) runFloppyWrite(netBackend, cpuPackage, floppyBIOSWrite);
     else if (floppyBoot) runFloppyBoot(netBackend, cpuPackage);
@@ -428,13 +433,15 @@ function encodeWave(samples) {
 }
 
 /**
- * A router with DHCP and DNS at 10.0.0.1 and a web server, www.lan, with the
- * files of a folder if one is shared. Nothing reaches the real network.
+ * A router with DHCP and DNS at 10.0.0.1 and a web server, www.lan. If a folder
+ * is shared, it has the files of that, also over FTP. That takes files into a
+ * second folder. Nothing reaches the real network.
  */
-function joinSimulatedLAN(board, files) {
+function joinSimulatedLAN(board, files, receive) {
     const world = createLanWorld();
     world.addHost('www');
     world.serveHttp('www', files ? serveFiles(files) : () => ({status: 200, headers: {'content-type': 'text/plain'}, body: 'Hello from the simulated LAN\n'}));
+    if (files || receive) world.serveFtp('www', {find: files ?? (names => names.length ? null : {entries: []}), receive});
     world.lan.attach(board.networkCard);
     return world;
 }
@@ -463,7 +470,7 @@ function withLANClock(board, world) {
 async function runFloppyImage(netBackend, cpuPackage, path, {
     phaseBudget, ramKiB, timing, serialReplies, serialUntil, serialMatch, saveFloppy, progressPhases, freedosShell,
     nextFloppyPaths, hardDiskPath, hardDiskCHS, saveHardDisk, bootHardDisk, secondDiskPath, secondDiskCHS, saveSecondDisk,
-    saveCheckpoint, resumeCheckpoint, nativeBusPath, nativeUARTPath, nativePITPath, speaker, refreshTimer, keyboard, rtc, rtcSeconds, atPIC, npx, systemServices, extendedMemory, openBus, textScreen, cga, vga, savePicture, savePrint, saveSound, soundBlaster, network, share, terminal, terminalBudget
+    saveCheckpoint, resumeCheckpoint, nativeBusPath, nativeUARTPath, nativePITPath, speaker, refreshTimer, keyboard, rtc, rtcSeconds, atPIC, npx, systemServices, extendedMemory, openBus, textScreen, cga, vga, savePicture, savePrint, saveSound, soundBlaster, network, share, receive, terminal, terminalBudget
 }) {
     const startup = timing ? performance.now() : 0;
     let floppyImage, floppyGeometry;
@@ -530,15 +537,16 @@ async function runFloppyImage(netBackend, cpuPackage, path, {
     }
     let lanWorld = null;
     if (network) {
-        let files;
+        let files, inbox;
         try {
             files = share && sharedFolder(share);
+            inbox = receive && receivingFolder(receive);
         } catch (error) {
-            console.error(`Could not share the folder: ${error.message}`);
+            console.error(`Could not open the folder: ${error.message}`);
             process.exitCode = 1;
             return;
         }
-        lanWorld = joinSimulatedLAN(board, files);
+        lanWorld = joinSimulatedLAN(board, files, inbox);
         board = withLANClock(board, lanWorld);
     }
     if (!resumeCheckpoint) board.stepPhase({reset: true});

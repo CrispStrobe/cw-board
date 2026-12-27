@@ -53,7 +53,7 @@ export class TcpConnection {
         this.sndUna = 0; this.sndNxt = 0; this.sndWnd = 0;
         this.rcvNxt = 0;
         this.peerMss = 536;                 // RFC 1122's default when the peer states none
-        /** Bytes accepted by write(); those before `sentTo` have gone out. */
+        /** What write() accepted, as it came. Of the first piece, the bytes before `sentTo` have gone out. */
         this.unsent = [];
         this.sentTo = 0;
         this.finQueued = false; this.finSent = false;
@@ -64,21 +64,21 @@ export class TcpConnection {
         this.recover = null;
         /** `sndUna` at the last tick with something unacknowledged. */
         this.tickedAt = null;
-        this.handlers = {data: [], end: [], close: [], open: []};
+        this.handlers = {data: [], end: [], close: [], open: [], sent: []};
         /** Why the connection ended, once it has: 'closed' | 'reset' | 'refused'. */
         this.outcome = null;
     }
 
     get remote () { return {ip: [24, 16, 8, 0].map(s => (this.remoteIp >>> s) & 0xff).join('.'), port: this.remotePort}; }
 
-    /** `event`: 'open', 'data' (Uint8Array), 'end' (the peer will send no more), 'close' (outcome). */
+    /** `event`: 'open', 'data' (Uint8Array), 'end' (the peer will send no more), 'sent' (it has all of ours), 'close' (outcome). */
     on (event, handler) { this.handlers[event].push(handler); return this; }
     emit (event, value) { for (const h of this.handlers[event].slice()) h(value); }
 
     /** Queue bytes to send. They go out as the peer's window allows. */
     write (bytes) {
         if (this.finQueued || this.state === 'CLOSED') throw new Error('tcp: write after end');
-        for (const b of bytes) this.unsent.push(b & 0xff);
+        if (bytes.length) this.unsent.push(Uint8Array.from(bytes));
         this.tcp.node.run(() => this.pump());
     }
 
@@ -113,15 +113,17 @@ export class TcpConnection {
         for (;;) {
             const inFlight = (this.sndNxt - this.sndUna) >>> 0;
             const room = this.sndWnd - inFlight;
-            const n = Math.min(this.unsent.length - this.sentTo, this.peerMss, room);
-            if (n <= 0) break;
-            const data = this.unsent.slice(this.sentTo, this.sentTo + n);
-            this.sentTo += n;
-            // Dropping them each time would move a long file once for every segment.
-            if (this.sentTo * 2 >= this.unsent.length) {
-                this.unsent = this.unsent.slice(this.sentTo);
-                this.sentTo = 0;
+            const most = Math.min(this.peerMss, room), data = [];
+            while (data.length < most && this.unsent.length) {
+                const [piece] = this.unsent, part = piece.subarray(this.sentTo, this.sentTo + most - data.length);
+                data.push(...part);
+                this.sentTo += part.length;
+                if (this.sentTo === piece.length) {
+                    this.unsent.shift();
+                    this.sentTo = 0;
+                }
             }
+            if (!data.length) break;
             this.sendKept(ACK | (this.unsent.length ? 0 : PSH), data);
         }
         if (this.finQueued && !this.finSent && this.unsent.length === 0) {
@@ -338,6 +340,7 @@ export class Tcp {
         }
 
         const finAcked = c.finSent && c.sndUna === c.sndNxt;
+        if (finAcked && (c.state === 'FIN-WAIT-1' || c.state === 'CLOSING' || c.state === 'LAST-ACK')) c.emit('sent');
         if (c.state === 'FIN-WAIT-1' && finAcked) c.state = 'FIN-WAIT-2';
         else if (c.state === 'CLOSING' && finAcked) return c.close('closed');
         else if (c.state === 'LAST-ACK' && finAcked) return c.close('closed');
