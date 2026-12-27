@@ -2005,7 +2005,8 @@ then comes up from it with its daemons, and `root` logs in. `halt` stops it clea
 
 XFree86 3.3.1 runs under that system with the `vga` card. Its `XF86_VGA16` server, set to
 the `generic` chip set, shows the root window in 640 by 480 pixels, `xclock` keeps time in
-it and the PS/2 mouse moves the pointer. This was tried with the daemons stopped, because
+it and the PS/2 mouse moves the pointer. With `twm` and `xterm` the keyboard runs commands
+in the terminal, and the mouse drags its window by the title bar. This was tried with the daemons stopped, because
 the kernel itself does not survive a shortage of memory: once a program takes more than the 8 MiB
 have left, the page daemon stops in `_pmap_changebit` with a page fault. A Perl string of 9
 million bytes is enough. QEMU with 8 MiB pages the same program out as a 486, and stops
