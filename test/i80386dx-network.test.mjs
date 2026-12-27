@@ -283,9 +283,9 @@ test('the request falls on the wire before the next frame raises it', () => {
 
 test('a remote transfer goes on at the start of the ring', () => {
     const {lan, write, pass} = card({pstart: 0x46, pstop: 0x4c}), long = Uint8Array.from({length: 700}, (_, index) => index < 12 ? ANSWER[index] : index * 7);
-    const read = count => Array.from({length: count}, () => {
-        const byte = lan.peek(0x10);
-        lan.read(0x10);
+    const read = count => Array.from({length: count}, (_, index) => {
+        const port = 0x10 + (index & 1), byte = lan.peek(port);
+        lan.read(port);
         return byte;
     });
     // Three pages of each frame: the second goes from 4Ah over the end to 47h.
@@ -298,6 +298,30 @@ test('a remote transfer goes on at the start of the ring', () => {
     assert.deepEqual(read(704).slice(4), [...long]);
     assert.equal(lan.peek(7) & 0x40, 0x40);
     assert.equal(lan.peek(9), 0x46);
+});
+
+test('each access moves a word in word mode and a byte in byte mode', () => {
+    const {lan, write} = card();
+    const read = (count, port = () => 0x10) => Array.from({length: count}, (_, index) => {
+        const byte = lan.peek(port(index));
+        lan.read(port(index));
+        return byte;
+    });
+    const address = (count, at = 0) => write(8, at & 255, 9, at >> 8, 0x0a, count, 0x0b, 0, 7, 0x40);
+    const twice = MAC.flatMap(byte => [byte, byte]);
+    for (const [mode, count, port, expected] of [[0x48, 12, undefined, twice], [0x49, 6, undefined, MAC], [0x49, 12, index => 0x10 + index % 4, twice]]) {
+        write(0x0e, mode);
+        address(12);
+        write(0, 0x0a);
+        assert.deepEqual(read(count, port), expected);
+        assert.equal(lan.peek(7) & 0x40, 0x40);
+    }
+    address(8, 0x4000);
+    write(0, 0x12, 0x10, 1, 0x11, 2, 0x10, 3, 0x11, 4, 0x10, 5, 0x10, 6);
+    assert.equal(lan.peek(7) & 0x40, 0x40);
+    address(8, 0x4000);
+    write(0x0e, 0x48, 0, 0x0a);
+    assert.deepEqual(read(8), [1, 2, 3, 4, 5, 0xff, 6, 0xff]);
 });
 
 test('frames left in the ring raise the receive status again', () => {

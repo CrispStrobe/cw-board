@@ -2366,13 +2366,16 @@ NE2000 model, with these additions:
 - An abort without a transfer does not report the end of one, and a command with
   neither the start nor the stop bit leaves the card as it was. The BSD and Linux
   drivers rely on these.
+- In word mode each access to the data port moves a word, also when a program reads
+  one byte. The DOS packet driver reads the station address this way.
 
-Some behavior is this board's choice, because the simulated hosts never send a
-frame twice. A frame waits while the ring is full, where a real card would report
+Some behavior is this board's choice, so that the simulated hosts seldom have to
+send a frame twice. A frame waits while the ring is full, where a real card would report
 an overrun. If a program clears the receive status with frames left in the ring,
 the status comes back after two milliseconds. The Linux driver does this after
 nine frames. There are no collisions, transmission errors or Send Packet command,
-and 16-bit accesses to the data port are split into two bytes.
+and 16-bit accesses to the data port are split into two bytes at an even and an odd
+port.
 
 Checkpoints include the card and the frames on its wire. They do not include the
 LAN, so connections open at that moment are lost.
@@ -2391,6 +2394,11 @@ file and the download, both files with the right MD5. A program on the LAN's sid
 does that with `node.tcp.connect(address, 80, setup)`. Serving 256 KiB took 33
 seconds of the board's time, because mTCP sleeps until the next timer tick after
 each segment. With mTCP's sleep turned off (`set MTCPSLEEP=0`) it took 4.
+
+Two of these boards on one LAN also reach each other. Each has its own `mac`, and
+both got their addresses from the router. One pinged the other and downloaded the
+same file from its web server onto its own hard disk, with the MD5 unchanged. To run
+two boards, give them `runPhases` in turns, here 10,000 phases each.
 
 A DOS program short of buffers drops frames which the card did receive. The
 simulated hosts send those again when the acknowledgements show the gap. If the last
