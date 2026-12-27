@@ -24,7 +24,7 @@ function runImage(context, change, ...flags) {
     let progress = [];
     if (flags.some(flag => flag.startsWith('--progress-phases=')) && processResult.stderr) {
         progress = processResult.stderr.trim().split('\n').map(line => JSON.parse(line));
-    } else assert.match(processResult.stderr, /^(?:Forwarding 127\.0\.0\.1:\d+ to port \d+ of the machine\.\n)*$/);
+    } else assert.match(processResult.stderr, /^(?:Forwarding 127\.0\.0\.1 ports? [\d-]+ to ports? [\d-]+ of the machine\.\n)*$/);
     assert.deepEqual(readFileSync(path), raw);
     return {status: processResult.status, report: JSON.parse(processResult.stdout), progress};
 }
