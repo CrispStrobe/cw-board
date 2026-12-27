@@ -2421,9 +2421,24 @@ const board = createI80386DXMemoryBoard({...options, adlib: true,
 const samples = synthesizer.render(board.snapshot().phases);
 ```
 
-It uses the repository's YM3812 model, so pitches and note lengths are right but
-the timbre is approximate: rhythm mode, key scale level, tremolo and vibrato are
-missing. `report()` lists the use of rhythm mode.
+The samples come from `opl2-synthesizer.js`, which works in the chip's own integers:
+both operators of the nine channels, the four waves, feedback, key scaling of rates
+and levels, tremolo, vibrato and the five drums of rhythm mode. It was written from
+Yamaha's [application manual](https://archive.org/details/YamahaYM3812ApplicationManual),
+the ROM tables in
+[OPLx decapsulated](https://docs.google.com/document/d/18IGx18NQY_Q1PJVZ-bHywao9bhsDoAqoIn1rIm42nwo)
+and the [measurements of a YM2413](https://github.com/andete/ym2413), a related chip.
+Its attack and decay times agree with table 3-6 of the manual within 2 % and a
+millisecond. No YM3812 was measured for it. Speech synthesis (CSM) is missing, and
+`report()` counts the programs' requests for it.
+One voice at its full level reaches an eighth of the scale, so that eight fit.
+
+Compared with [ymfm](https://github.com/aaronsgiles/ymfm) on 72 seconds of the music
+below, its loudness is within 0.6 dB for nine tenths of the time and the samples
+correlate at 0.985; the repository's older YM3812 model reached 0.73. The two differ
+on purpose where the sources above say something else: ymfm's attack is instant from
+rate 62 and not from 60, its envelope has finer steps, its bass drum takes the
+modulator one sample earlier, and one input of its cymbal and hat pattern differs.
 
 FastDoom 1.3.0 plays Freedoom's music on it, after its setup program has saved
 "Adlib" as the music card. At the start of E1M1 the melody and bass notes have the
@@ -2438,7 +2453,7 @@ and writes its sound to a new file at the end of the run. Without the option the
 board, its ROM and its checkpoints are unchanged.
 
 ```sh
-node --test test/i80386dx-adlib.test.mjs
+node --test test/i80386dx-adlib.test.mjs test/opl2-synthesizer.test.mjs
 ```
 
 ## Sound Blaster
@@ -2482,8 +2497,8 @@ const sound = samples.render(board.snapshot().phases);
 
 FastDoom 1.3.0 plays Freedoom's sound effects on it at 11 kHz while the AdLib half
 plays the music, with `BLASTER=A220 I5 D1 T3` set and "Sound Blaster" chosen in its
-setup program. The sound which its menu made was the WAD's pistol shot. Effects
-during the game itself have not been checked yet.
+setup program. Its menu makes the WAD's pistol sound, and in E1M1 each of
+three shots played it again while the music went on.
 
 On the recovered map a byte moves as a whole: the CPU's open cycle, the DMA cycle and
 the release of the bus take the same phases as on the nets. The bytes which end a

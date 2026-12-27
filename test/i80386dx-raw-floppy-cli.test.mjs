@@ -233,7 +233,8 @@ test('raw floppy CLI saves the sound of an AdLib card', context => {
     assert.deepEqual([wave.toString('latin1', 0, 4), wave.readUInt32LE(24), wave.length - 44], ['RIFF', 49716, wave.readUInt32LE(40)]);
     assert.equal((wave.length - 44) / 2, Math.floor(report.phases / 192));
     assert.equal(wave.readInt16LE(44), 0);
-    assert.ok(new Int16Array(wave.buffer.slice(wave.byteOffset + 44, wave.byteOffset + wave.length)).slice(-1000).some(sample => sample > 5000));
+    // One voice at its full level is an eighth of the scale.
+    assert.ok(new Int16Array(wave.buffer.slice(wave.byteOffset + 44, wave.byteOffset + wave.length)).slice(-1000).some(sample => sample > 4000));
     const refused = spawnSync(process.execPath, [cli, '--experimental', '--floppy-image=boot.img', '--save-sound'], {encoding: 'utf8'});
     assert.equal(refused.status, 1);
     assert.match(refused.stderr, /Use one --save-sound/);
