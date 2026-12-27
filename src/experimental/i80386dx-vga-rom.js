@@ -491,6 +491,7 @@ export function assembleWiredVGA(next) {
         out dx,al
 
         mov si,[bp+${RECORD}]
+        call text_timing
         test byte ptr [bp+${AX}],80h
         jnz memory_ready
         xor ax,ax
@@ -511,7 +512,9 @@ export function assembleWiredVGA(next) {
         cmp byte ptr cs:[si+${KIND_AT}],${TEXT}
         jne font_ready
         push bx
-        mov bx,1000h
+        call mode_height
+        mov bh,al
+        mov bl,0
         call load_rom_font
         pop bx
     font_ready:
@@ -534,7 +537,7 @@ export function assembleWiredVGA(next) {
         mov [${COLUMNS}],ax
         mov al,cs:[si+${LAST_ROW_AT}]
         mov [${LAST_ROW}],al
-        mov al,cs:[si+${HEIGHT_AT}]
+        call mode_height
         mov [${HEIGHT}],ax
         mov ax,cs:[si+${PAGE_BYTES_AT}]
         mov [${PAGE_BYTES}],ax
@@ -581,6 +584,83 @@ export function assembleWiredVGA(next) {
     mode_ready:
         call show_picture
         jmp finish
+
+    ; Zero if the mode at CS:SI is text and programs asked for other than 400 lines by AH=12h. Then
+    ; AL is 80h for 200 lines, and 0 for 350.
+    chosen_lines:
+        mov al,[${MODE_OPTIONS}]
+        and al,90h
+        test al,10h
+        jnz lines_chosen
+        cmp byte ptr cs:[si+${KIND_AT}],${TEXT}
+    lines_chosen:
+        ret
+
+    mode_height:                    ; AX is the height of the characters of the mode at CS:SI.
+        call chosen_lines
+        mov ah,0
+        jnz usual_height
+        or al,al
+        mov al,8
+        jnz mode_height_known
+        mov al,14
+        ret
+    usual_height:
+        mov al,cs:[si+${HEIGHT_AT}]
+    mode_height_known:
+        ret
+
+    ; Text of 200 or 350 lines, in cells which are 8 pixels wide. 200 lines are shown twice each.
+    text_timing:
+        call chosen_lines
+        jnz timing_known
+        push si
+        push bx
+        mov bl,al
+        mov dx,3cch
+        in al,dx
+        and al,0fbh
+        mov si,offset timing_200
+        or bl,bl
+        jnz clock_known
+        xor al,0c0h                 ; The signs of the sync pulses tell a monitor the lines.
+        mov si,offset timing_350
+    clock_known:
+        mov dl,0c2h
+        out dx,al
+        mov ax,100h
+        call sequencer
+        mov dx,3c4h
+        mov al,1
+        out dx,al
+        inc dx
+        in al,dx
+        or al,1
+        out dx,al
+        mov ax,300h
+        call sequencer
+        mov ax,13h
+        call attribute
+        mov dx,3d4h
+        mov cx,6
+    next_timing:
+        mov ax,cs:[si]
+        inc si
+        inc si
+        out dx,al
+        inc dx
+        mov al,ah
+        out dx,al
+        dec dx
+        loop next_timing
+        pop bx
+        pop si
+    timing_known:
+        ret
+    timing_200:                     ; Numbers and values of CRTC registers, the lines from modes 0Eh and 10h
+        ${bytes([9, 0xc7, 0x10, 0x9c, 0x11, 0x8e, 0x12, 0x8f, 0x15, 0x96, 0x16, 0xb9])}
+    timing_350:
+        ${bytes([9, 0x4d, 0x10, 0x83, 0x11, 0x85, 0x12, 0x5d, 0x15, 0x63, 0x16, 0xba])}
 
     ; INT 43h points to the glyphs of height [HEIGHT], INT 1Fh to the upper half of the small ones.
     own_fonts:
@@ -1834,7 +1914,7 @@ export function assembleWiredVGA(next) {
     height_used:
         ret
 
-    shown_lines:                    ; AX is the last line of the picture.
+    shown_lines:                    ; AX is the last line of the picture. Lines shown twice count once.
         push dx
         mov dx,3d4h
         mov al,7
@@ -1855,6 +1935,17 @@ export function assembleWiredVGA(next) {
         out dx,al
         inc dx
         in al,dx
+        push ax
+        dec dx
+        mov al,9
+        out dx,al
+        inc dx
+        in al,dx
+        test al,80h
+        pop ax
+        jz lines_known
+        shr ax,1
+    lines_known:
         pop dx
         ret
 
@@ -2088,9 +2179,20 @@ export function assembleWiredVGA(next) {
         or al,ah
         out dx,al
         jmp alternate_done
-    scan_lines:                     ; Text has 400 lines and no other number.
+    scan_lines:                     ; The next text mode has 200, 350 or 400 lines.
         cmp al,2
-        jne height_used
+        ja height_used
+        mov ax,910h
+        je lines_kept
+        mov al,0
+        cmp byte ptr [bp+${AX}],1
+        je lines_kept
+        mov ax,880h
+    lines_kept:
+        and byte ptr [${MODE_OPTIONS}],6fh
+        or [${MODE_OPTIONS}],al
+        and byte ptr [${SWITCHES}],0f0h
+        or [${SWITCHES}],ah
     alternate_done:
         mov byte ptr [bp+${AX}],12h
         ret
@@ -2151,7 +2253,7 @@ export function assembleWiredVGA(next) {
         inc al
         cmp bx,479
         je lines_code_known
-        xor al,al
+        xor al,al                   ; 200
     lines_code_known:
         stosb
         mov dx,3c4h
@@ -2467,7 +2569,7 @@ export function assembleWiredVGA(next) {
     saved_places_end:
 
     supported:
-        ${bytes([0x7f, 0xe0, 0x0f, 0, 0, 0, 0, 0x04, 8, 2, 0xff, 0x0e, 0, 0, 0, 0])}
+        ${bytes([0x7f, 0xe0, 0x0f, 0, 0, 0, 0, 0x07, 8, 2, 0xff, 0x0e, 0, 0, 0, 0])}
     mode_latches:
         ${bytes(MODE_LATCHES)}
     records:

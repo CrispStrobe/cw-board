@@ -1675,7 +1675,7 @@ which on its own expects a machine that has just been powered on. FreeDOS
 restarts to its prompt this way. A PC with every option has a longer bootstrap
 than fits below the keyboard service, so the ROM then holds it at F000:3A00
 instead of F000:0800. INT 17h reports a time-out, an
-I/O error and no paper, because there is no printer. DOS then shows its usual error for `PRN`.
+I/O error and no paper unless the board has the [printer port](#printer-port). DOS then shows its usual error for `PRN`.
 
 `resetPort` adds the part of an AT keyboard controller which programs use to
 restart the machine. Command FEh at port 64h raises RESET of the CPU and its
@@ -1876,7 +1876,8 @@ The ROM starts the card in mode 3 and offers INT 10h for modes 0 to 6 and 0Dh to
 of 8, 14 and 16 lines, loaded characters, the information calls AH=12h, 1Ah and 1Bh,
 and AH=1Ch to save and restore the state of the card. The layout of that saved state
 is this board's own.
-AX=1112h gives 50 rows of text. The register values and calls follow the tables of
+AX=1112h gives 50 rows of text. AH=12h with BL=30h sets the lines of the next text mode to
+200, 350 or 400; with 350 the small font gives 43 rows. The register values and calls follow the tables of
 SeaBIOS's [VGA BIOS](https://raw.githubusercontent.com/coreboot/seabios/master/vgasrc/stdvgamodes.c)
 and [Ralf Brown's list](http://www.ctyme.com/intr/rb-0221.htm); the program is this
 board's own. Only page 0 of the 80-column text with 25 rows is copied to COM1.
@@ -1885,9 +1886,8 @@ Register numbers which a VGA lacks read as zero, so programs which probe for oth
 chips find a plain VGA. The CRTC compares all eight bits of its index: number 33h, where
 XFree86 writes a start address of other cards, does not reach the row length in 13h.
 
-These parts are left out: mode 7 and the ports at 3B0h, text with 200 or 350 lines,
-the table of saved pointers at 40:A8h, a background
-color for characters in mode 13h, DMA into the window, and wait states. Program code in
+These parts are left out: mode 7 and the ports at 3B0h, the table of saved pointers at
+40:A8h, DMA into the window, and wait states. Program code in
 the window runs over the nets, which is slow. The retrace times follow the phases,
 which is this board's choice, and nothing has been checked against a real card.
 
@@ -1905,6 +1905,9 @@ a page fault ends it when a game starts; its manual asks for a newer processor. 
 in a protection fault: where the AC flag cannot be changed, as on a 386, its processor
 test reads CR0, which the extender's ring 3 does not allow. With the `cga` card Zmiy, Sudoku86, Four in a Row
 and Simple Senet play. Linux 1.0.9 and FreeBSD 2.0.5 use the VGA for their text consoles.
+With `vga=ask` the boot code of Linux 2.0.30 offers 80 columns with 25, 28, 30, 34, 43, 50
+or 60 rows. The kernel was started with each of the other six and reached its login prompt.
+`MODE CON LINES=43`, `50` and `25` of FreeDOS work too.
 
 OpenGEM 6 uses the card in 640 by 480 pixels with 16 colors, once its driver `SDPSC9.VGA`
 takes the place of the CGA one in `GEMAPPS\GEMSYS`. Its menus, disk windows and folders
@@ -2005,11 +2008,25 @@ then comes up from it with its daemons, and `root` logs in. `halt` stops it clea
 
 XFree86 3.3.1 runs under that system with the `vga` card. Its `XF86_VGA16` server, set to
 the `generic` chip set, shows the root window in 640 by 480 pixels, `xclock` keeps time in
-it and the PS/2 mouse moves the pointer. This was tried with the daemons stopped, because
+it and the PS/2 mouse moves the pointer. With `twm` and `xterm` the keyboard runs commands
+in the terminal, and the mouse drags its window by the title bar. This was tried with the daemons stopped, because
 the kernel itself does not survive a shortage of memory: once a program takes more than the 8 MiB
 have left, the page daemon stops in `_pmap_changebit` with a page fault. A Perl string of 9
 million bytes is enough. QEMU with 8 MiB pages the same program out as a 486, and stops
 in the same place when the kernel's test for the processor is changed to answer 386.
+
+Slackware 3.3 went through its `setup` with the `vga` card, the same disk and 8 MiB. The
+boot diskette starts Linux 2.0.30 and the second diskette holds the installer. `fdisk` made
+the partitions, and `setup` checked and enabled the swap space, made an ext2 file system and
+unpacked the A series from a DOS partition on a second hard disk. It then formatted a
+diskette, wrote a boot diskette, loaded a screen font of 14 lines and put LILO on the disk.
+From there the system starts to a login, and `halt` stops it cleanly.
+
+`installpkg` added XFree86 3.3.1 and `fvwm` to that system. `startx` brings up the desktop with
+the `XF86_VGA16` server. The PS/2 mouse opens the menus, and an `xterm` started from them
+runs commands. Ctrl-Alt-F2 leads to a text console, Alt-F7 back to the same picture, and
+Ctrl-Alt-Backspace ends the server. These chords must come at the pace of a hand: when all their
+codes arrived back to back, the server ignored them.
 
 FreeBSD 2.0.5 went through its own installer with the same disk and 8 MiB. The
 installer partitioned and labelled the disk, and unpacked the `bin` distribution
@@ -2283,6 +2300,48 @@ nor the ports, and its ROM and checkpoints are unchanged.
 
 ```sh
 node --test test/i80386dx-rtc.test.mjs
+```
+
+## Printer port
+
+`printer: true` adds the first parallel port of a PC at 378h to 37Ah, the part
+`lpt`, and a printer at the end of its cable, the part `printer`. The byte goes
+over the eight data wires, STROBE# hands it over, and BUSY and ACK# answer. The
+printer is busy for 512 phases and then pulses ACK# for 64, about 16,000
+characters a second. `board.drainPrinter()` returns the bytes it has taken, and
+`board.setPrinter({online, paper})` takes it off line or its paper out. The
+option needs the JavaScript bus.
+
+With a PIC, IRQ7 follows ACK# while control bit 4 is set, so its edge comes as
+the pulse ends. Resistors at both ends hold the lines of an open cable high.
+A port without a printer therefore reads as busy. INIT# is low after a reset,
+which also keeps the printer busy until software writes 0Ch to the control port.
+
+With `floppyBIOS` the option also needs `systemServices`. INT 17h then prints a
+byte, initializes the printer and reads its status. The equipment word counts
+one printer, and the BIOS data area has the port at 0408h and the time-out at
+0478h. Other printer numbers still report a time-out, an I/O error and no paper.
+The register bits and the results of INT 17h follow
+[HelpPC](https://stanislavs.org/helppc/parallel_port.html) and the
+[IBM 5160 listing](https://sharktastica.co.uk/resources/docs/IBM_6139821_5155-5160-Tech-Ref_1986.pdf).
+The printer's times, the ones in the unused register bits and the level of IRQ7
+between pulses are this board's choices. The printer adds no line feeds and
+ignores SELECT IN#.
+
+On an installed FreeDOS 1.4, `COPY` to `LPT1` and redirection to `PRN` and `LPT1`
+print whole files. The `lp` driver of Linux 2.0.30 finds the port at 378h and
+prints with the checksum of the file unchanged, by polling and with
+`tunelp -i 7`. The driver looks at BUSY before it sleeps, and at the usual speed
+the printer was ready each time, so no interrupt came. With a copy of the printer
+slowed to 8,192 phases a byte and `tunelp -i 7 -c 1`, 5,575 bytes and the table of
+interrupts took 11,145 interrupts and arrived unchanged.
+
+On the command line, `--save-print=path` with `--system-services` adds the port
+and writes the printed bytes to a new file at the end of the run. Without the
+option the board, its ROM and its checkpoints are unchanged.
+
+```sh
+node --test test/i80386dx-printer-port.test.mjs
 ```
 
 ## Second PIC

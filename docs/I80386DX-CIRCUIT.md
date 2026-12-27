@@ -35,7 +35,7 @@ they keep working with an engine which does not have it.
 
 The fixtures are the decoder, bus controller, inputs, POST latch, UART,
 PIT, PIC, port 61h, speaker, real-time clock, DMA controllers, floppy controller,
-hard disk, reset port, A20 port, A20 gate and data bus resistors of the memory board. They are
+hard disk, printer port, printer, reset port, A20 port, A20 gate and data bus resistors of the memory board. They are
 ideal parts with the pins listed by `describeTopology()`, not single chips
 from a catalogue.
 
@@ -65,6 +65,9 @@ The role `data_pullups` is a resistor pack on the data lines, for an
 The role `ide`, or an IRQ14 terminal, is the
 [hard disk](I80386DX-BOOT-CPU.md#kernel-vector-setup-and-startup-output). It needs the second PIC and the
 `hardDisk` option, and that option is refused when no such part is drawn.
+The role `lpt`, or an IRQ7 terminal, is the
+[printer port](I80386DX-BOOT-CPU.md#printer-port). It needs the part with the role
+`printer`, or a STROBE# input, at its other end.
 An address latch turns on
 [pipelining](I80386DX-BUS.md#address-pipelining).
 

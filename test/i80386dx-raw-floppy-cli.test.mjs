@@ -152,6 +152,26 @@ test('raw floppy CLI saves the picture of the color graphics adapter', context =
     }
 });
 
+test('raw floppy CLI saves what the printer got', context => {
+    const directory = mkdtempSync(join(tmpdir(), 'wired-386dx-print-'));
+    context.after(() => rmSync(directory, {force: true, recursive: true}));
+    const path = join(directory, 'page.bin');
+    const {status, report} = runImage(context, raw => raw.set(assembleRaw(`
+        xor dx,dx
+        mov ax,48h
+        int 17h
+        mov ax,0feh
+        int 17h
+        hlt
+    `, 0x7c00)), '--system-services', '--phase-budget=1000000', `--save-print=${path}`);
+    assert.equal(status, 0);
+    assert.deepEqual(report.savedPrint, {path, bytes: 2});
+    assert.deepEqual([...readFileSync(path)], [0x48, 0xfe]);
+    const refused = spawnSync(process.execPath, [cli, '--experimental', '--floppy-image=boot.img', `--save-print=${path}`], {encoding: 'utf8'});
+    assert.equal(refused.status, 1);
+    assert.match(refused.stderr, /Use one --save-print/);
+});
+
 test('raw floppy CLI saves the picture of a VGA mode', context => {
     const directory = mkdtempSync(join(tmpdir(), 'wired-386dx-picture-'));
     context.after(() => rmSync(directory, {force: true, recursive: true}));
