@@ -1905,6 +1905,9 @@ a page fault ends it when a game starts; its manual asks for a newer processor. 
 in a protection fault: where the AC flag cannot be changed, as on a 386, its processor
 test reads CR0, which the extender's ring 3 does not allow. With the `cga` card Zmiy, Sudoku86, Four in a Row
 and Simple Senet play. Linux 1.0.9 and FreeBSD 2.0.5 use the VGA for their text consoles.
+With `vga=ask` the boot code of Linux 2.0.30 offers 80 columns with 25, 28, 30, 34, 43, 50
+or 60 rows. The kernel was started with each of the other six and reached its login prompt.
+`MODE CON LINES=43`, `50` and `25` of FreeDOS work too.
 
 OpenGEM 6 uses the card in 640 by 480 pixels with 16 colors, once its driver `SDPSC9.VGA`
 takes the place of the CGA one in `GEMAPPS\GEMSYS`. Its menus, disk windows and folders
