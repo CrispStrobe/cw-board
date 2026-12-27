@@ -1900,6 +1900,11 @@ in a protection fault: where the AC flag cannot be changed, as on a 386, its pro
 test reads CR0, which the extender's ring 3 does not allow. With the `cga` card Zmiy, Sudoku86, Four in a Row
 and Simple Senet play. Linux 1.0.9 and FreeBSD 2.0.5 use the VGA for their text consoles.
 
+OpenGEM 6 uses the card in 640 by 480 pixels with 16 colors, once its driver `SDPSC9.VGA`
+takes the place of the CGA one in `GEMAPPS\GEMSYS`. Its menus, disk windows and folders
+follow the PS/2 mouse, and `2048.APP` plays with the arrow keys. The dark yellow desktop is
+the driver's own color.
+
 [FastDoom](https://github.com/viti95/FastDoom/releases) 1.3.0 also runs there, with 8 MiB
 and the levels of [Freedoom](https://github.com/freedoom/freedoom/releases) 0.13.0. It
 showed its title picture and played its first demo in E1M6. A new game in E1M1, started from
