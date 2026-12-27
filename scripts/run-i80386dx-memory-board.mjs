@@ -8,6 +8,7 @@ import {deserialize, serialize} from 'node:v8';
 import {setImmediate as yieldPhaseBatch} from 'node:timers/promises';
 import {once} from 'node:events';
 import {CircuitFault} from '../src/experimental/digital-circuit.js';
+import {createLanWorld} from '../src/net/world.js';
 import {terminalKeystrokes} from '../src/experimental/i80386dx-keystrokes.js';
 import {
     createI80386DX8237ROM, createI80386DX8237WordROM, createI80386DX8237WordWrapROM, createI80386DXFloppyDemoImage, createI80386DXFloppyROM,
@@ -145,6 +146,10 @@ if (!process.argv.includes('--experimental')) {
     const savePicture = pictureOptions[0]?.slice('--save-picture='.length);
     const printOptions = process.argv.filter(arg => arg === '--save-print' || arg.startsWith('--save-print='));
     const savePrint = printOptions[0]?.slice('--save-print='.length);
+    const networkOptions = process.argv.filter(arg => arg === '--network' || arg.startsWith('--network='));
+    const networkJumpers = networkOptions[0]?.split('=')[1];
+    const network = networkJumpers === undefined ? networkOptions.length > 0 :
+        /^0x[0-9a-f]+,\d+$/i.test(networkJumpers) ? {port: Number(networkJumpers.split(',')[0]), irq: Number(networkJumpers.split(',')[1])} : null;
     const rtcOptions = process.argv.filter(arg => arg === '--rtc' || arg.startsWith('--rtc='));
     const rtc = rtcOptions.length > 0;
     // The board's clock has no time zone, so read the given time as it stands.
@@ -259,6 +264,9 @@ if (!process.argv.includes('--experimental')) {
     } else if (printOptions.length && (!systemServices || nativeBusPath !== undefined || printOptions.length > 1 || !savePrint)) {
         console.error('Use one --save-print=path with --system-services and the JavaScript bus.');
         process.exitCode = 1;
+    } else if (networkOptions.length && (!imagePath || nativeBusPath !== undefined || networkOptions.length > 1 || !network)) {
+        console.error('Use one --network or --network=0xPORT,IRQ with --floppy-image and the JavaScript bus.');
+        process.exitCode = 1;
     } else if (timing && !imagePath) {
         console.error('Use --timing with --floppy-image.');
         process.exitCode = 1;
@@ -293,7 +301,7 @@ if (!process.argv.includes('--experimental')) {
     else if (imagePath) await runFloppyImage(netBackend, cpuPackage, imagePath, {
         phaseBudget, ramKiB, timing, serialReplies, serialUntil, serialMatch, saveFloppy, progressPhases, freedosShell,
         nextFloppyPaths, hardDiskPath, hardDiskCHS, saveHardDisk, bootHardDisk, secondDiskPath, secondDiskCHS, saveSecondDisk,
-        saveCheckpoint, resumeCheckpoint, nativeBusPath, nativeUARTPath, nativePITPath, speaker, refreshTimer, keyboard, rtc, rtcSeconds, atPIC, npx, systemServices, extendedMemory, openBus, textScreen, cga, vga, savePicture, savePrint, terminal, terminalBudget: budgetOptions.length ? phaseBudget : Infinity
+        saveCheckpoint, resumeCheckpoint, nativeBusPath, nativeUARTPath, nativePITPath, speaker, refreshTimer, keyboard, rtc, rtcSeconds, atPIC, npx, systemServices, extendedMemory, openBus, textScreen, cga, vga, savePicture, savePrint, network, terminal, terminalBudget: budgetOptions.length ? phaseBudget : Infinity
     });
     else if (floppyWrite || floppyBIOSWrite) runFloppyWrite(netBackend, cpuPackage, floppyBIOSWrite);
     else if (floppyBoot) runFloppyBoot(netBackend, cpuPackage);
@@ -382,10 +390,19 @@ function writeNewFile(path, bytes) {
     }
 }
 
+/** A router with DHCP and DNS at 10.0.0.1 and a web server, www.lan. Nothing reaches the real network. */
+function joinSimulatedLAN(board) {
+    const world = createLanWorld();
+    world.addHost('www');
+    world.serveHttp('www', () => ({status: 200, headers: {'content-type': 'text/plain'}, body: 'Hello from the simulated LAN\n'}));
+    world.lan.attach(board.networkCard);
+    return world;
+}
+
 async function runFloppyImage(netBackend, cpuPackage, path, {
     phaseBudget, ramKiB, timing, serialReplies, serialUntil, serialMatch, saveFloppy, progressPhases, freedosShell,
     nextFloppyPaths, hardDiskPath, hardDiskCHS, saveHardDisk, bootHardDisk, secondDiskPath, secondDiskCHS, saveSecondDisk,
-    saveCheckpoint, resumeCheckpoint, nativeBusPath, nativeUARTPath, nativePITPath, speaker, refreshTimer, keyboard, rtc, rtcSeconds, atPIC, npx, systemServices, extendedMemory, openBus, textScreen, cga, vga, savePicture, savePrint, terminal, terminalBudget
+    saveCheckpoint, resumeCheckpoint, nativeBusPath, nativeUARTPath, nativePITPath, speaker, refreshTimer, keyboard, rtc, rtcSeconds, atPIC, npx, systemServices, extendedMemory, openBus, textScreen, cga, vga, savePicture, savePrint, network, terminal, terminalBudget
 }) {
     const startup = timing ? performance.now() : 0;
     let floppyImage, floppyGeometry;
@@ -435,7 +452,7 @@ async function runFloppyImage(netBackend, cpuPackage, path, {
         };
         board = createI80386DXMemoryBoard({
             enabled: true, netBackend, cpuPackage, sramBytes: ramKiB * 1024, atDMA: true, floppy: true, pit: true, speaker, refreshTimer, rtc, rtcSeconds, atPIC, npx, systemServices, extendedMemory, openBus, resetPort: systemServices && nativeBusPath === undefined,
-            cga, vga, printer: savePrint !== undefined, keyboard, keyboardIRQ: systemServices && nativeBusPath === undefined,
+            cga, vga, printer: savePrint !== undefined, network, keyboard, keyboardIRQ: systemServices && nativeBusPath === undefined,
             pic: true, interrupts: true, com1: true, floppyBIOS: true, floppyImage, floppyGeometry,
             floppyWritable: saveFloppy !== undefined, hardDisk, checkpoint: restored,
             nativeBusModule: loadKernel(nativeBusPath),
@@ -447,6 +464,7 @@ async function runFloppyImage(netBackend, cpuPackage, path, {
         process.exitCode = 1;
         return;
     }
+    const lanWorld = network ? joinSimulatedLAN(board) : null;
     if (!resumeCheckpoint) board.stepPhase({reset: true});
     const initial = board.snapshot();
     const startupMilliseconds = timing ? performance.now() - startup : undefined;
@@ -586,6 +604,7 @@ async function runFloppyImage(netBackend, cpuPackage, path, {
     serial += Buffer.from(board.drainSerial()).toString('latin1');
     const report = {netBackend, cpuPackage, phaseBudget, ramKiB, outcome, floppyGeometry, serial, ...result};
     if (textScreen) report.textScreen = board.readTextScreen();
+    if (lanWorld) report.lan = {...lanWorld.describe(), frames: {...lanWorld.lan.counters}};
     if (savePrint) {
         const printed = Buffer.from(board.drainPrinter());
         try {
