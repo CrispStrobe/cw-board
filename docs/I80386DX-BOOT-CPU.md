@@ -1883,9 +1883,11 @@ On the command line the card is `--vga`, with `--system-services`, and
 These programs from the FreeDOS
 [games](https://www.ibiblio.org/pub/micro/pc-stuff/freedos/files/repositories/latest/games/)
 were started on the card from a second hard disk, with 8 MiB. Flappy Bird, Smiley,
-Space Invaders, EV4DE and Nibbles were seen in play. Dungeons of Noudar got as far
-as its first picture, SaysWho and Block Drop to their FreeDOS logo, and Hangman,
-Emeritus Pong and Vitetris to their menus. @NETHACK@ EW Snake ends
+Space Invaders, EV4DE and Nibbles were seen in play. Dungeons of Noudar got as far as
+its loading screen, SaysWho to its board, Block Drop to its instructions, Hangman to
+its list of vocabularies and Vitetris to its game screen. NetHack 5.0.0 draws its first
+level, after a start of 1,500 to 3,000 million phases. Emeritus Pong shows its menu, but
+a page fault ends it when a game starts; its manual asks for a newer processor. EW Snake ends
 in a protection fault: where the AC flag cannot be changed, as on a 386, its processor
 test reads CR0, which the extender's ring 3 does not allow. With the `cga` card Zmiy, Sudoku86, Four in a Row
 and Simple Senet play. Linux 1.0.9 and FreeBSD 2.0.5 use the VGA for their text consoles.
@@ -2194,8 +2196,12 @@ option has no measurable cost: two FreeDOS runs of a thousand million phases too
 `--refresh-timer`, which needs `--speaker`. Without the option counter 1 is
 refused and bit 4 reads low.
 
-Counter 2 has the same modes as counter 0. A direct
-batch also stops before each OUT2 edge. Without the option the board has
+Counter 2 has the same modes as counter 0. Direct batches run across its edges
+and put the level on the OUT2 net afterwards, so `onSpeaker` may be called before
+the snapshot reaches the phase it names. The game SaysWho leaves the counter at
+some 60 kHz while it plays: 60 million such phases took about 32 s of CPU time when each
+edge ended a batch, and about 1 s now, with the same final state (one run each on a
+shared host). Without the option the board has
 neither the parts nor the port, and its checkpoints are unchanged. The option
 needs the JavaScript PIT. In modes 1 and 5, raising port B bit 0 triggers
 counter 2.

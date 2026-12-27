@@ -881,7 +881,9 @@ export function createI80386DXMemoryBoard({
     // Counter 2 shares the divider and sounds the speaker through port B.
     let toneOutput = 0, toneClock = 0, speakerLevel = 0, speakerEdges = 0;
     // Each pulse of counter 1 turns the flip-flop which port B shows as bit 4. A PC refreshes its memory with them.
-    let refreshOutput = 0, refreshPulses = 0, refreshClock = 0, refreshInput = 0, refreshToggle = 0, refreshDeferred = false;
+    let refreshOutput = 0, refreshPulses = 0, refreshClock = 0, refreshInput = 0, refreshToggle = 0;
+    // Levels of counters 1 and 2 which a batch has not put on their nets.
+    let timerLevelsDeferred = false;
     // Timer ticks of this batch which its counters have already had.
     let countedTicks = 0;
     const capturePIT = (channel, level) => {
@@ -1564,10 +1566,13 @@ export function createI80386DXMemoryBoard({
     // The driver transistor passes OUT2 while port B enables it.
     function sampleSpeaker() {
         const level = Number(readSpeakerTone() === 1 && readSpeakerData() === 1);
-        if (level === speakerLevel) return;
+        if (level !== speakerLevel) moveSpeaker(level, phases + 1);
+    }
+
+    function moveSpeaker(level, phase) {
         speakerLevel = level;
         speakerEdges++;
-        onSpeaker?.(level, phases + 1);
+        onSpeaker?.(level, phase);
     }
 
     function sampleRefresh() {
@@ -1591,14 +1596,35 @@ export function createI80386DXMemoryBoard({
         refresh.advance(ticks);
         refreshToggle ^= refreshPulses & 1;
         refreshClock = refreshOutput;
-        refreshDeferred = true;
+        timerLevelsDeferred = true;
+    }
+
+    /** Take counter 2 from edge to edge. A silent program may leave it far above the range of hearing. */
+    function advanceTone(ticks) {
+        // The first of these ticks ends the clock which the batch or the last count left open.
+        const firstTick = phases - timerPhases + (countedTicks + 1) * 2 * PIT_CLOCK_HALF_PERIOD;
+        for (let done = 0; done < ticks;) {
+            const before = Math.min(ticks - done, tone.ticksToEdge() - 1);
+            if (before) tone.advance(before);
+            done += before;
+            if (done === ticks) return;
+            const level = toneOutput;
+            tone.advance(1);
+            if (toneOutput !== level) {
+                timerLevelsDeferred = true;
+                if (portB.latch & 2) moveSpeaker(toneOutput, firstTick + done * 2 * PIT_CLOCK_HALF_PERIOD);
+            }
+            done++;
+        }
     }
 
     /** Put the levels which a batch left on their nets. */
-    function publishRefresh() {
-        refreshDeferred = false;
-        const changed = driveRefreshOutput(refreshOutput);
-        return driveRefreshToggle(refreshToggle) || changed;
+    function publishTimerLevels() {
+        timerLevelsDeferred = false;
+        const changed = driveToneOutput(toneOutput);
+        if (!refresh) return changed;
+        const refreshed = driveRefreshOutput(refreshOutput);
+        return driveRefreshToggle(refreshToggle) || refreshed || changed;
     }
 
     const coprocessorLevels = () => (coprocessor.busy ? 0 : NPX_BUSY_N) | (coprocessor.error ? 0 : NPX_ERROR_N) |
@@ -2003,7 +2029,7 @@ export function createI80386DXMemoryBoard({
                 inputsChanged = true;
             }
             // Timer output edges are already driven before a phase ends.
-            if (refreshDeferred) inputsChanged = publishRefresh() || inputsChanged;
+            if (timerLevelsDeferred) inputsChanged = publishTimerLevels() || inputsChanged;
             if (timer && phases === 0) inputsChanged = driveTimerOutput(pitOutput) || inputsChanged;
             if (reset || peripheralOutputsDirty) inputsChanged = drivePeripheralOutputs(reset) || inputsChanged;
             if (inputsChanged) circuit.settle();
@@ -2789,7 +2815,7 @@ export function createI80386DXMemoryBoard({
                 this.paused = this.pauseOnSend;
                 return true;
             },
-            // Bring the counters to the phase which ends the next cycle. No output moves in a batch.
+            // Bring the counters to the phase which ends the next cycle. OUT0 does not move in a batch.
             followTimer(ahead) {
                 countTimer(this.startedAt - phases + (this.completed + ahead + 1) * MEMORY_CYCLE_PHASES);
             },
@@ -2950,11 +2976,9 @@ export function createI80386DXMemoryBoard({
     const cpuOutputsIdle = () => !releaseReady && cpuVector.address === null && cpuVector.data === null &&
         cpuVector.controlZ === 0 && cpuVector.controlValue === I80386DX_IDLE_CONTROL;
 
-    // Stop short of the tick that moves OUT0 or OUT2.
-    const ticksToTimerEdge = () => speaker ? Math.min(timer.counters[0].ticksToEdge(), tone.ticksToEdge()) :
-        timer.counters[0].ticksToEdge();
+    // Stop short of the tick that moves OUT0.
     const phasesBeforeClockEdge = () => Math.min(
-        timer ? ticksToTimerEdge() * 2 * PIT_CLOCK_HALF_PERIOD - 1 - timerPhases : Infinity,
+        timer ? timer.counters[0].ticksToEdge() * 2 * PIT_CLOCK_HALF_PERIOD - 1 - timerPhases : Infinity,
         clockIRQ ? dateClock.wakeAt - phases : Infinity,
         keyboard ? restart.wakeAt - phases : Infinity,
         ata ? ata.wakeAt - phases : Infinity);
@@ -3120,7 +3144,7 @@ export function createI80386DXMemoryBoard({
         const due = Math.floor((timerPhases + elapsed) / (2 * PIT_CLOCK_HALF_PERIOD)), ticks = due - countedTicks;
         if (!ticks) return;
         timer.counters[0].advance(ticks);
-        tone?.advance(ticks);
+        if (tone) advanceTone(ticks);
         if (refresh) advanceRefresh(ticks);
         countedTicks = due;
     }
@@ -3296,7 +3320,7 @@ export function createI80386DXMemoryBoard({
         if (!canCheckpoint()) {
             throw new CircuitFault('CHECKPOINT_BUSY', 'requires an instruction boundary and idle DMA/media');
         }
-        if (refreshDeferred && publishRefresh()) circuit.settle();
+        if (timerLevelsDeferred && publishTimerLevels()) circuit.settle();
         return structuredClone({
             format: checkpointFormat, topology: checkpointTopology, rom: checkpointROM,
             originalMedia: checkpointMedia, cpu: cpu.saveState(), dmaBus: dmaBus?.saveState(),
