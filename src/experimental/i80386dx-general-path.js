@@ -19,6 +19,7 @@ import {ExperimentalI80386, I80386Fault, UnsupportedI80386} from './i80386.js';
  * anything more can still be taken back and started as above.
  */
 
+const SUPERVISOR = Object.freeze({supervisor: true});
 const MAX_INSTRUCTION_BYTES = 15;
 // The 80386 TLB holds 32 pages.
 const TLB_ENTRIES = 32;
@@ -209,6 +210,14 @@ export class I80386DXGeneralPath {
         this.#staged = staged;
         cpu._translate = (linear, options) => (cpu.cr0 & 0x80000000) ? this.#translate(linear, options) : linear >>> 0;
         cpu.invalidateTranslationCache = () => { this.#generation++; };
+        // The core's own version makes the same two reads and builds the bytes through a callback,
+        // which showed in systems that load their segments on every entry to the kernel.
+        cpu._readDescriptor = address => {
+            if (cpu._write32 === null) return ExperimentalI80386.prototype._readDescriptor.call(cpu, address);
+            const low = cpu._readLinear(address, 4, SUPERVISOR), high = cpu._readLinear((address + 4) >>> 0, 4, SUPERVISOR);
+            return [low & 255, (low >>> 8) & 255, (low >>> 16) & 255, low >>> 24,
+                high & 255, (high >>> 8) & 255, (high >>> 16) & 255, high >>> 24];
+        };
         cpu._deliver = (vector, returnEip, errorCode, options) => {
             this.#locking = false;
             ExperimentalI80386.prototype._deliver.call(cpu, vector, returnEip, errorCode, options);
