@@ -1882,7 +1882,8 @@ and [Ralf Brown's list](http://www.ctyme.com/intr/rb-0221.htm); the program is t
 board's own. Only page 0 of the 80-column text with 25 rows is copied to COM1.
 
 Register numbers which a VGA lacks read as zero, so programs which probe for other
-chips find a plain VGA.
+chips find a plain VGA. The CRTC compares all eight bits of its index: number 33h, where
+XFree86 writes a start address of other cards, does not reach the row length in 13h.
 
 These parts are left out: mode 7 and the ports at 3B0h, text with 200 or 350 lines,
 the table of saved pointers at 40:A8h, a background
@@ -2001,6 +2002,14 @@ sectors). Its own tools made the partition, the label and the file systems.
 `gzip` and `tar` unpacked `base22` and `etc22` from a raw second hard disk, which
 also held the kernel, and `installboot` made the disk start the board. OpenBSD
 then comes up from it with its daemons, and `root` logs in. `halt` stops it cleanly.
+
+XFree86 3.3.1 runs under that system with the `vga` card. Its `XF86_VGA16` server, set to
+the `generic` chip set, shows the root window in 640 by 480 pixels, `xclock` keeps time in
+it and the PS/2 mouse moves the pointer. This was tried with the daemons stopped, because
+the kernel itself does not survive a shortage of memory: once a program takes more than the 8 MiB
+have left, the page daemon stops in `_pmap_changebit` with a page fault. A Perl string of 9
+million bytes is enough. QEMU with 8 MiB pages the same program out as a 486, and stops
+in the same place when the kernel's test for the processor is changed to answer 386.
 
 FreeBSD 2.0.5 went through its own installer with the same disk and 8 MiB. The
 installer partitioned and labelled the disk, and unpacked the `bin` distribution

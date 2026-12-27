@@ -335,6 +335,30 @@ test('numbers behind the last register of a VGA keep nothing', () => {
     assert.deepEqual(bytes(wired, WORDS, 9), [5, 0, 5, 0, 5, 0, 5, 0, 0]);
 });
 
+test('a CRTC number above 1Fh does not reach the register with the same low bits', () => {
+    // XFree86 writes a start address of other cards to 33h and expects the row length in 13h to stay.
+    const wired = run(program(`
+        ${indexed(0x3d4, [[0x13, 0x28], [0x33, 0]])}
+        in al,dx
+        stosb
+        inc dx
+        in al,dx
+        stosb
+        dec dx
+        mov al,13h
+        out dx,al
+        inc dx
+        in al,dx
+        stosb`));
+    assert.deepEqual(bytes(wired, WORDS, 3), [0x33, 0, 0x28]);
+    const card = new Wired386DXVGA();
+    card.write(0x14, 0x33);
+    const copy = new Wired386DXVGA();
+    copy.setState(card.getState());
+    copy.write(0x15, 0x55);
+    assert.deepEqual([copy.peek(0x14), copy.peek(0x15), copy.getState().registers.crtc[0x13]], [0x33, 0, 0]);
+});
+
 test('the card answers only where its registers say, and an open bus elsewhere', () => {
     const source = `
         push ds

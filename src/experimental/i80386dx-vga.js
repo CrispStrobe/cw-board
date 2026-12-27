@@ -55,6 +55,7 @@ export class Wired386DXVGA {
             case DAC_DATA: return card.dac[card._dacReadIndex * 3 + card._dacPhase];
             case GRAPHICS_INDEX: return card._gcIndex;
             case CRTC_INDEX: return card._crtcIndex;
+            case CRTC: return this.#missing(register) ? 0 : card.read(register);
             case STATUS: return this.#status();
             default: return card.read(register);
         }
@@ -74,7 +75,12 @@ export class Wired386DXVGA {
             value = (card.crtc[7] & ~0x10) | (value & 0x10);
         }
         // A missing register reads as zero. The write still counts at the attribute port.
-        card.write(register, this.#missing(register) ? 0 : value);
+        const missing = this.#missing(register);
+        if (missing && register === CRTC) return;
+        card.write(register, missing ? 0 : value);
+        // The CRTC looks at the whole number: programs which try the registers of other cards write
+        // to 33h, and the card's five bits of it would be the length of a row.
+        if (register === CRTC_INDEX) card._crtcIndex = value;
         if (!INDEX_PORTS.has(register)) this.#changed();
     }
 
