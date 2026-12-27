@@ -24,9 +24,9 @@ function runImage(context, change, ...flags) {
     let progress = [];
     if (flags.some(flag => flag.startsWith('--progress-phases=')) && processResult.stderr) {
         progress = processResult.stderr.trim().split('\n').map(line => JSON.parse(line));
-    } else assert.match(processResult.stderr, /^(?:Forwarding 127\.0\.0\.1 ports? [\d-]+ to ports? [\d-]+ of the machine\.\n)*$/);
+    } else assert.match(processResult.stderr, /^(?:Forwarding 127\.0\.0\.1 ports? [\d-]+ to ports? [\d-]+ of the machine\.\n)*(?:Did not save the changed disks, .*\n)?$/);
     assert.deepEqual(readFileSync(path), raw);
-    return {status: processResult.status, report: JSON.parse(processResult.stdout), progress};
+    return {status: processResult.status, report: JSON.parse(processResult.stdout), progress, stderr: processResult.stderr};
 }
 
 test('raw floppy CLI uses the image geometry and preserves the disk file', context => {
@@ -548,11 +548,12 @@ test('raw floppy CLI does not publish an image after an exhausted phase budget',
     const directory = mkdtempSync(join(tmpdir(), 'wired-386dx-floppy-export-'));
     context.after(() => rmSync(directory, {force: true, recursive: true}));
     const path = join(directory, 'saved.img');
-    const {status, report} = runImage(context, () => {}, '--phase-budget=5', `--save-floppy=${path}`);
+    const {status, report, stderr} = runImage(context, () => {}, '--phase-budget=5', `--save-floppy=${path}`);
     assert.equal(status, 1);
     assert.equal(report.outcome, 'phase-budget');
     assert.equal(report.savedFloppy, undefined);
     assert.equal(existsSync(path), false);
+    assert.equal(stderr, 'Did not save the changed disks, because the run ended with phase-budget. With --save-checkpoint a later run can go on from there.\n');
 });
 
 test('raw floppy CLI refuses to replace the input image even when it is also the save path', context => {
