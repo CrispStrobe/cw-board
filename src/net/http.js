@@ -51,7 +51,7 @@ export function parseRequest (bytes) {
 
 /** The bytes of a response. `body` is a string (sent as Latin-1) or bytes. */
 export function formatResponse ({status = 200, headers = {}, body = ''} = {}) {
-    const payload = typeof body === 'string' ? bytesOf(body) : Array.from(body);
+    const payload = typeof body === 'string' ? bytesOf(body) : body;
     const out = {'content-length': String(payload.length), connection: 'close'};
     for (const [k, v] of Object.entries(headers)) {
         const key = k.toLowerCase();
@@ -60,7 +60,10 @@ export function formatResponse ({status = 200, headers = {}, body = ''} = {}) {
     }
     const head = `HTTP/1.1 ${status} ${REASONS[status] || 'Status'}\r\n` +
         Object.entries(out).map(([k, v]) => `${k}: ${v}`).join('\r\n') + '\r\n\r\n';
-    return [...bytesOf(head), ...payload];
+    const bytes = new Uint8Array(head.length + payload.length);
+    bytes.set(bytesOf(head));
+    bytes.set(payload, head.length);
+    return bytes;
 }
 
 /**

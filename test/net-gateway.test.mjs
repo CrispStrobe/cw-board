@@ -277,3 +277,24 @@ test('the HTTP server: a simulated service answers, and broken requests get thei
     assert.match(str(formatResponse({status: 200, headers: {'Content-Length': '999', Connection: 'keep-alive'}, body: 'ab'})),
         /content-length: 2\r\nconnection: close/, 'a handler cannot misstate the length or keep the connection');
 });
+
+test('a far side faster than the guest waits for it', () => {
+    const calls = [], transport = {tcp: (destination, events) => {
+        transport.events = events;
+        return {write () {}, end () {}, destroy () {}, pause: () => calls.push('pause'), resume: () => calls.push('resume')};
+    }};
+    const w = world({settings: {mode: 'web'}, transport});
+    let guest = null;
+    w.guest.tcp.connect(PUBLIC, 80, c => { guest = c; });
+    transport.events.open();
+    const far = [...w.router.tcp.connections.values()][0], window = far.sndWnd;
+    far.sndWnd = 0;     // the guest has no room for now
+    for (let i = 0; i < 5; i++) transport.events.data(new Uint8Array(100_000));
+    assert.deepEqual(calls, ['pause']);
+    assert.equal(far.queued, 500_000);
+    let got = 0;
+    guest.on('data', data => { got += data.length; });
+    far.sndWnd = window;
+    transport.events.data(new Uint8Array(1));
+    assert.deepEqual([got, far.queued, calls], [500_001, 0, ['pause', 'resume']]);
+});

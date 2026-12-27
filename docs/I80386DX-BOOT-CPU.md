@@ -297,8 +297,11 @@ prints its JSON receipt.
 ## Optional wired 8254 counter
 
 Pass `pit: true` to install counter 0 at I/O port `0x40` and its control
-register at `0x43`. This model admits modes 0 to 5, binary and
-BCD counts and the read-back command. The native timer has only binary modes 0,
+register at `0x43`. This model has modes 0 to 5, binary and
+BCD counts and the read-back command. Bit 3 of a control word does not count
+in modes 2 and 3, so 6 and 7 select them too; the status byte then names 2 or 3.
+The timer does not answer a read of the control register, which gives `0xff`
+with `openBus` and is refused without it. The native timer has only binary modes 0,
 2 and 3, without read-back. The board routes byte selects, address, direction and data through
 the net solver. Register accesses commit on READY# acknowledgement. Any
 counter without wires is refused. Modes 1 and 5 start on a rising gate, so
@@ -2409,19 +2412,48 @@ frames of a burst are lost, no acknowledgement does, so an application should ca
 
 On the command line, `--network` or `--network=0x300,10` with `--floppy-image`
 joins a LAN with a router at 10.0.0.1 and a web server, `www.lan`. Nothing
-reaches the real network. Without the option the board, its ROM and its
+reaches the real network unless `--internet` is added. Without the option the board, its ROM and its
 checkpoints are unchanged.
 
 `--share=FOLDER` with `--network` lets the machine fetch the files of a folder on
 the host, for example with `htget -o game.zip http://www.lan/game.zip`. Folders show
 a listing, names match in either case, and files may have up to 32 MiB. The machine
-cannot write to the folder. Names with a leading dot and links out of the folder are
+cannot write to this folder. Names with a leading dot and links out of the folder are
 left out. FreeDOS fetched a file of 3,000,000 bytes this way, and the copy on the
 saved disk had the same MD5. An application can serve its own files with
 `serveFiles` of `src/net/files.js`.
 
+`www.lan` also offers the folder over FTP, which takes any name and password. Many
+systems have an FTP client but none for HTTP. With `--receive=FOLDER` it takes files
+as well, and puts them into that folder under their own name. It never replaces a
+file, and refuses names with a leading dot. The two folders can be the same. The
+`ftp` program of mTCP fetched a file of 700,000 bytes and sent it back, and so did
+the one of OpenBSD 2.2, which also fetched it in passive mode. Both copies on the
+host had the MD5 of the original. In ASCII mode lines end in LF on the host. An
+application uses `world.serveFtp`, described in `src/net/ftp.js`.
+
+`www.lan` tells the time of the host as well, in UTC, over SNTP and the older Time
+protocol. With `--rtc` alone the board starts in the year 2000. mTCP's
+`sntp -set www.lan` sets the clock of FreeDOS, once `TZ` names the time zone, and
+`rdate www.lan` that of OpenBSD. An application uses `world.serveTime(name, now)`
+with a clock of its choice.
+
+`--internet=web` with `--network` lets the machine open TCP connections to ports 80
+and 443 of the real internet, and resolve names there. `--internet=all` allows any
+TCP or UDP port except 25. Programs in the machine then act from this computer and its
+address, so use it only with disks you trust. The command prints what that means, and
+then each connection as it is allowed or refused, on standard error. This computer and
+the local network stay out of reach, and nothing outside can connect to the machine.
+The rules are in `src/net/egress-policy.js`. TLS is up to the guest's own software.
+
+The board then runs no faster than real time, because an idle one would give up on a
+server before the answer came. mTCP's `htget` fetched a page from `example.com`
+and a file of 5,707,712 bytes from a Debian mirror, with the same MD5 as on the host.
+Connections to 127.0.0.1 and 169.254.169.254 were refused.
+
 ```sh
-node --test test/i80386dx-network.test.mjs test/net-files.test.mjs
+node --test test/i80386dx-network.test.mjs test/net-files.test.mjs test/net-ftp.test.mjs \
+    test/net-time.test.mjs test/net-gateway.test.mjs test/net-real.test.mjs
 ```
 
 ## AdLib card
