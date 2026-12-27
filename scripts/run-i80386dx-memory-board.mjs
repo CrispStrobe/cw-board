@@ -10,6 +10,7 @@ import {once} from 'node:events';
 import {CircuitFault} from '../src/experimental/digital-circuit.js';
 import {createLanWorld, SAFETY_NOTES, serveFiles} from '../src/net/world.js';
 import {realNetwork} from './lib/real-network.mjs';
+import {forwardPort, parseForward} from './lib/forwarded-port.mjs';
 import {receivingFolder, sharedFolder} from './lib/shared-folder.mjs';
 import {RTC_PHASES_PER_SECOND} from '../src/experimental/i80386dx-rtc.js';
 import {ADLIB_SAMPLE_RATE, AdLibSynthesizer} from '../src/experimental/i80386dx-adlib.js';
@@ -164,6 +165,8 @@ if (!process.argv.includes('--experimental')) {
     const receive = receiveOptions[0]?.slice('--receive='.length);
     const internetOptions = process.argv.filter(arg => arg === '--internet' || arg.startsWith('--internet='));
     const internet = internetOptions[0]?.slice('--internet='.length);
+    const forwards = process.argv.filter(arg => arg === '--forward' || arg.startsWith('--forward='))
+        .map(arg => parseForward(arg.slice('--forward='.length)));
     const rtcOptions = process.argv.filter(arg => arg === '--rtc' || arg.startsWith('--rtc='));
     const rtc = rtcOptions.length > 0;
     // The board's clock has no time zone, so read the given time as it stands.
@@ -296,6 +299,9 @@ if (!process.argv.includes('--experimental')) {
     } else if (internetOptions.length && (!network || internetOptions.length > 1 || !['web', 'all'].includes(internet))) {
         console.error('Use one --internet=web or --internet=all with --network.');
         process.exitCode = 1;
+    } else if (forwards.length && (!network || !forwards.every(Boolean))) {
+        console.error('Use --forward=HOSTPORT:PORT or --forward=HOSTPORT:ADDRESS:PORT with --network.');
+        process.exitCode = 1;
     } else if (timing && !imagePath) {
         console.error('Use --timing with --floppy-image.');
         process.exitCode = 1;
@@ -330,7 +336,7 @@ if (!process.argv.includes('--experimental')) {
     else if (imagePath) await runFloppyImage(netBackend, cpuPackage, imagePath, {
         phaseBudget, ramKiB, timing, serialReplies, serialUntil, serialMatch, saveFloppy, progressPhases, freedosShell,
         nextFloppyPaths, hardDiskPath, hardDiskCHS, saveHardDisk, bootHardDisk, secondDiskPath, secondDiskCHS, saveSecondDisk,
-        saveCheckpoint, resumeCheckpoint, nativeBusPath, nativeUARTPath, nativePITPath, speaker, refreshTimer, keyboard, rtc, rtcSeconds, atPIC, npx, systemServices, extendedMemory, openBus, textScreen, cga, vga, savePicture, savePrint, saveSound, soundBlaster, network, share, receive, internet, terminal, terminalBudget: budgetOptions.length ? phaseBudget : Infinity
+        saveCheckpoint, resumeCheckpoint, nativeBusPath, nativeUARTPath, nativePITPath, speaker, refreshTimer, keyboard, rtc, rtcSeconds, atPIC, npx, systemServices, extendedMemory, openBus, textScreen, cga, vga, savePicture, savePrint, saveSound, soundBlaster, network, share, receive, internet, forwards, terminal, terminalBudget: budgetOptions.length ? phaseBudget : Infinity
     });
     else if (floppyWrite || floppyBIOSWrite) runFloppyWrite(netBackend, cpuPackage, floppyBIOSWrite);
     else if (floppyBoot) runFloppyBoot(netBackend, cpuPackage);
@@ -501,7 +507,7 @@ function withLANClock(board, world) {
 async function runFloppyImage(netBackend, cpuPackage, path, {
     phaseBudget, ramKiB, timing, serialReplies, serialUntil, serialMatch, saveFloppy, progressPhases, freedosShell,
     nextFloppyPaths, hardDiskPath, hardDiskCHS, saveHardDisk, bootHardDisk, secondDiskPath, secondDiskCHS, saveSecondDisk,
-    saveCheckpoint, resumeCheckpoint, nativeBusPath, nativeUARTPath, nativePITPath, speaker, refreshTimer, keyboard, rtc, rtcSeconds, atPIC, npx, systemServices, extendedMemory, openBus, textScreen, cga, vga, savePicture, savePrint, saveSound, soundBlaster, network, share, receive, internet, terminal, terminalBudget
+    saveCheckpoint, resumeCheckpoint, nativeBusPath, nativeUARTPath, nativePITPath, speaker, refreshTimer, keyboard, rtc, rtcSeconds, atPIC, npx, systemServices, extendedMemory, openBus, textScreen, cga, vga, savePicture, savePrint, saveSound, soundBlaster, network, share, receive, internet, forwards, terminal, terminalBudget
 }) {
     const startup = timing ? performance.now() : 0;
     let floppyImage, floppyGeometry;
@@ -567,6 +573,7 @@ async function runFloppyImage(netBackend, cpuPackage, path, {
         return;
     }
     let lanWorld = null;
+    const openForwards = [];
     if (network) {
         let files, inbox;
         try {
@@ -579,6 +586,18 @@ async function runFloppyImage(netBackend, cpuPackage, path, {
         }
         lanWorld = joinSimulatedLAN(board, files, inbox, internet);
         board = withLANClock(board, lanWorld);
+        try {
+            for (const forward of forwards) {
+                const open = await forwardPort(lanWorld, forward);
+                openForwards.push(open);
+                console.error(`Forwarding 127.0.0.1:${open.hostPort} to port ${open.port} of the machine.`);
+            }
+        } catch (error) {
+            console.error(`Could not listen on this computer: ${error.message}`);
+            for (const open of openForwards) open.close();
+            process.exitCode = 1;
+            return;
+        }
     }
     if (!resumeCheckpoint) board.stepPhase({reset: true});
     const initial = board.snapshot();
@@ -632,9 +651,10 @@ async function runFloppyImage(netBackend, cpuPackage, path, {
         }
         return items;
     };
-    const pace = internet ? paceWithRealTime(initial.phases) : null;
+    const realTime = internet || forwards.length > 0;
+    const pace = realTime ? paceWithRealTime(initial.phases) : null;
     // About ten milliseconds, after which the connections of the host get their turn.
-    const batch = internet ? 95_000 : Infinity;
+    const batch = realTime ? 95_000 : Infinity;
     let result;
     let serial = '', serialInputBytes = 0, serialMarkerReached = false;
     try {
@@ -723,7 +743,9 @@ async function runFloppyImage(netBackend, cpuPackage, path, {
     serial += Buffer.from(board.drainSerial()).toString('latin1');
     const report = {netBackend, cpuPackage, phaseBudget, ramKiB, outcome, floppyGeometry, serial, ...result};
     if (textScreen) report.textScreen = board.readTextScreen();
-    if (lanWorld) report.lan = {...lanWorld.describe(), frames: {...lanWorld.lan.counters}};
+    if (lanWorld) report.lan = {...lanWorld.describe(), frames: {...lanWorld.lan.counters},
+        ...(openForwards.length && {forwards: openForwards.map(open => open.describe())})};
+    for (const open of openForwards) open.close();
     lanWorld?.gateway.closeAll();
     if (savePrint) {
         const printed = Buffer.from(board.drainPrinter());
