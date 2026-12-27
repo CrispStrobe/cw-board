@@ -1986,6 +1986,14 @@ bytes, and `DISKCOPY` made a copy which differs from its source in the four byte
 serial number, which it renews. `ZIP -9` packed 225 files (592,467 bytes), and unpacked
 on the host they were all the same. `PRINT` printed a file while the prompt went on.
 
+GCC 3.4.6 from DJGPP compiles and links C programs in FreeDOS on a board with the 387
+and 8 MiB of extended memory, a small one in under 12 minutes of the machine's time. A
+test of floating point, 64-bit integers and a sorted tree printed the same as on the
+host. So did a program that walks 10 MiB three times, more than the board has, which
+CWSDPMI pages to the disk. With 4 MiB the compiler itself has to page and had not finished after an
+hour of the machine's time. It did not finish in QEMU with that much memory either, in
+seven minutes on the host.
+
 Minix 2.0.4 installs itself too, on a board with 4 MiB of extended memory. Its
 `setup` partitions a blank 49 MiB disk (100 cylinders, 16 heads, 63 sectors),
 makes swap space and file systems and copies itself over from the diskette, in 3
