@@ -86,4 +86,5 @@ export {Lan} from './lan.js';
 export {Ipv4Node, ip, ipText, mac, macText} from './ipv4-node.js';
 export {Gateway} from './gateway.js';
 export {serveHttp, parseRequest, formatResponse} from './http.js';
+export {serveFiles} from './files.js';
 export {decide, classify, normalize, DEFAULT_EGRESS, EGRESS_MODES, SAFETY_NOTES} from './egress-policy.js';

@@ -2405,15 +2405,23 @@ two boards, give them `runPhases` in turns, here 10,000 phases each.
 A DOS program short of buffers drops frames which the card did receive. The
 simulated hosts send those again when the acknowledgements show the gap. If the last
 frames of a burst are lost, no acknowledgement does, so an application should call
-`world.tick()` about once a second. The command line does not call it.
+`world.tick()` about once a second. The command line does.
 
 On the command line, `--network` or `--network=0x300,10` with `--floppy-image`
 joins a LAN with a router at 10.0.0.1 and a web server, `www.lan`. Nothing
 reaches the real network. Without the option the board, its ROM and its
 checkpoints are unchanged.
 
+`--share=FOLDER` with `--network` lets the machine fetch the files of a folder on
+the host, for example with `htget -o game.zip http://www.lan/game.zip`. Folders show
+a listing, names match in either case, and files may have up to 32 MiB. The machine
+cannot write to the folder. Names with a leading dot and links out of the folder are
+left out. FreeDOS fetched a file of 3,000,000 bytes this way, and the copy on the
+saved disk had the same MD5. An application can serve its own files with
+`serveFiles` of `src/net/files.js`.
+
 ```sh
-node --test test/i80386dx-network.test.mjs
+node --test test/i80386dx-network.test.mjs test/net-files.test.mjs
 ```
 
 ## AdLib card

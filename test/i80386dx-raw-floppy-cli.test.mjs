@@ -199,6 +199,9 @@ test('raw floppy CLI joins a simulated LAN', context => {
     const refused = spawnSync(process.execPath, [cli, '--experimental', '--floppy-image=boot.img', '--network=3'], {encoding: 'utf8'});
     assert.equal(refused.status, 1);
     assert.match(refused.stderr, /Use one --network/);
+    const alone = spawnSync(process.execPath, [cli, '--experimental', '--floppy-image=boot.img', '--share=.'], {encoding: 'utf8'});
+    assert.equal(alone.status, 1);
+    assert.match(alone.stderr, /Use one --share=folder with --network/);
 });
 
 test('raw floppy CLI saves the sound of an AdLib card', context => {

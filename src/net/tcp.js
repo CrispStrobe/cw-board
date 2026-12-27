@@ -53,8 +53,9 @@ export class TcpConnection {
         this.sndUna = 0; this.sndNxt = 0; this.sndWnd = 0;
         this.rcvNxt = 0;
         this.peerMss = 536;                 // RFC 1122's default when the peer states none
-        /** Bytes accepted by write() and not yet sent. */
+        /** Bytes accepted by write(); those before `sentTo` have gone out. */
         this.unsent = [];
+        this.sentTo = 0;
         this.finQueued = false; this.finSent = false;
         /** Segments sent and not yet acknowledged in full: {flags, seq, data}. */
         this.inFlight = [];
@@ -112,9 +113,15 @@ export class TcpConnection {
         for (;;) {
             const inFlight = (this.sndNxt - this.sndUna) >>> 0;
             const room = this.sndWnd - inFlight;
-            const n = Math.min(this.unsent.length, this.peerMss, room);
+            const n = Math.min(this.unsent.length - this.sentTo, this.peerMss, room);
             if (n <= 0) break;
-            const data = this.unsent.splice(0, n);
+            const data = this.unsent.slice(this.sentTo, this.sentTo + n);
+            this.sentTo += n;
+            // Dropping them each time would move a long file once for every segment.
+            if (this.sentTo * 2 >= this.unsent.length) {
+                this.unsent = this.unsent.slice(this.sentTo);
+                this.sentTo = 0;
+            }
             this.sendKept(ACK | (this.unsent.length ? 0 : PSH), data);
         }
         if (this.finQueued && !this.finSent && this.unsent.length === 0) {
