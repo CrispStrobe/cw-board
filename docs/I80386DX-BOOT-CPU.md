@@ -204,6 +204,13 @@ states. One-operand multiplications are 76% of what the core runs while LPQ1
 compresses. Plans for them without BigInt, on top of the others, gave a median
 of 23.8 s against 24.2 s in three pairs, inside the spread. Both were dropped.
 
+FastDoom uses other instructions: SHLD and SHRD with a constant are about 600,000 of what
+the core runs in 400 million phases of its demo, and one-operand multiplications and
+divisions 200,000. Three rounds on a busy host, each to 1,200 million phases after the
+title, took 129.5, 134.8 and 140.2 s of host CPU without plans for them, 130.1, 130.7 and
+146.8 s with SHLD and SHRD, and 134.7, 136.9 and 143.5 s with all of them. The states
+were equal. These plans were dropped as well.
+
 Moving the aligned transfers of a repeated MOVS, STOS or SCAS in one loop, up to
 the end of a page, was dropped too. It covered 2.2 million transfers of that
 boot, with the same phases, RAM and state hashes. Three alternating pairs on a
