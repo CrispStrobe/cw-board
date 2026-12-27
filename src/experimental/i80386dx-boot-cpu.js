@@ -690,8 +690,7 @@ export class I80386DXBootCPU {
                 const memory = this.#memory;
                 if (interruptLevel === 1 && this.#interrupts && (cpu.eflags & 0x200) && !cpu._interruptShadow &&
                     this.#atInstructionBoundary()) {
-                    // The nets carry the cascade lines between two PICs.
-                    if (store.interruptCascaded) return;
+                    if (store.interruptUnanswered) return;
                     // The vector read closes the batch at the earliest.
                     if (limit - store.completed <= INTERRUPT_ACKNOWLEDGE_CYCLES || (this.#planned && !this.#interruptFrameFits())) return;
                     const vector = store.acknowledgeInterrupt();

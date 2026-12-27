@@ -44,9 +44,9 @@ import {
 import {I80386DXPGA, I80386DX_PGA132, I80386DX_PGA_IDLE_INPUTS, i80386DXPackagePin} from './i80386dx-pga.js';
 import {assembleWiredPICSetup, WIRED_PIC_SETUP_ENTRY} from './i80386dx-pic-rom.js';
 import {
-    assembleWiredExtendedServices, assembleWiredSystemServices, assembleWiredSystemVideo, WIRED_EXTENDED_ENTRY,
-    WIRED_MODEL, WIRED_MODEL_ADDRESS, WIRED_RESTART_ENTRY, WIRED_SYSTEM_CLOCK_ENTRY, WIRED_SYSTEM_ENTRY,
-    WIRED_SYSTEM_KEYBOARD_ENTRY, WIRED_SYSTEM_VIDEO_ENTRY
+    assembleWiredExtendedServices, assembleWiredSystemServices, assembleWiredSystemVideo, WIRED_BIOS_DATE,
+    WIRED_BIOS_DATE_ADDRESS, WIRED_EXTENDED_ENTRY, WIRED_MODEL, WIRED_MODEL_ADDRESS, WIRED_RESTART_ENTRY,
+    WIRED_SYSTEM_CLOCK_ENTRY, WIRED_SYSTEM_ENTRY, WIRED_SYSTEM_KEYBOARD_ENTRY, WIRED_SYSTEM_VIDEO_ENTRY
 } from './i80386dx-system-rom.js';
 import {NPX_DATA_PORT, NPX_OPCODE_PORT, Wired386DXNPX} from './i80386dx-npx.js';
 import {NPX_BUSY_N, NPX_ERROR_N, NPX_PEREQ} from './i80386dx-npx-cpu.js';
@@ -85,6 +85,7 @@ const COM1_9600_8N1 = [
     0xba, 0xf9, 0x03, 0xb0, 0x00, 0xee, // DLM: divisor high byte
     0xba, 0xfb, 0x03, 0xb0, 0x03, 0xee  // LCR: 8 data bits, one stop bit, no parity
 ];
+const POST_PORT = 0x80;
 const PIC_BASE = 0x20;
 const PIC_IRQ = bitPins('ir', 8);
 const SECONDARY_PIC_BASE = 0xa0;
@@ -421,7 +422,10 @@ export function createI80386DXFloppyBootROM({cascade = true, int13 = false, flop
         }
         rom.set(diskBIOS, WIRED_INT13_ENTRY);
         if (systemServices) rom.set(assembleWiredSystemServices({clockEntry, clockFunctions: atPIC ? 8 : 6, pit, bootstrap, at: rtc && atPIC, keyboard}), WIRED_SYSTEM_ENTRY);
-        if (systemServices && rtc && atPIC) rom[WIRED_MODEL_ADDRESS] = WIRED_MODEL;
+        if (systemServices && rtc && atPIC) {
+            rom[WIRED_MODEL_ADDRESS] = WIRED_MODEL;
+            rom.set([...WIRED_BIOS_DATE].map(char => char.charCodeAt(0)), WIRED_BIOS_DATE_ADDRESS);
+        }
         if (hardDisk) rom.set(assembleWiredDisk(hardDisk), WIRED_DISK_SETUP_ENTRY);
         if (systemServices && extendedMemory) rom.set(assembleWiredExtendedServices(extendedBytesOf(extendedMemory), {keyboard: resetPort}), WIRED_EXTENDED_ENTRY);
     } else {
@@ -2326,9 +2330,10 @@ export function createI80386DXMemoryBoard({
     // unwaited memory cycle a fixed result: four phases, one word, no device
     // access except those which move no interrupt or DMA request: COM1 line-status
     // polls and sent bytes, floppy command and result bytes, DMA channel setup,
-    // 387 transfers without an error, timer counts, disk status without an interrupt, and PIC masks
-    // and EOIs without a request. An interrupt acknowledge is as regular. Batches carry out
-    // such cycles directly and publish the closing levels of the last one.
+    // 387 transfers without an error, timer counts, disk status,
+    // CGA registers, clock bytes, the keyboard controller's status, POST codes, and
+    // PIC masks and EOIs without a request. An interrupt acknowledge is as regular.
+    // Batches carry out such cycles directly and publish the closing levels of the last one.
     // Authored wires may form those nets in any order, permute a memory chip's
     // address or data lines, or move a PIC request. Any other change keeps
     // every phase on the nets.
@@ -2517,8 +2522,17 @@ export function createI80386DXMemoryBoard({
                 }
                 return value >>> 0;
             },
-            // Both acknowledge beats. Nothing else raises a request before the next batch.
-            acknowledgeInterrupt: () => controller.acknowledge(),
+            // Both acknowledge beats. Nothing but a further request in the
+            // secondary PIC, on IR2, raises one before the next batch.
+            acknowledgeInterrupt() {
+                const cascaded = secondary !== null && controller._serviceable() === SECONDARY_PIC_LEVEL;
+                const vector = controller.acknowledge();
+                if (!cascaded) return vector;
+                const own = secondary.acknowledge();
+                dropSecondaryInterrupt();
+                samplePIC();
+                return own;
+            },
             // The levels at the start of the next cycle, or -1.
             sampleCoprocessor() {
                 if (this.memoryOnly || !coprocessorQuiet()) return -1;
@@ -2563,8 +2577,12 @@ export function createI80386DXMemoryBoard({
                 if (ata && isATAPort(address)) {
                     const register = address - ATA_PORT_BASE;
                     if (!ata.readsQuietly(register, width)) return -1;
+                    ata.sync(this.accessPhase(ahead));
                     const value = ata.peek(register);
-                    if (register === 0) ata.read(0);
+                    if (ata.releasesRequest(register)) {
+                        ata.read(register);
+                        this.releaseRequest();
+                    } else if (register === 0) ata.read(0);
                     return value;
                 }
                 if (diskette && (address & ~7) === FDC_PORT_BASE) {
@@ -2580,7 +2598,30 @@ export function createI80386DXMemoryBoard({
                     // A poll word would acknowledge an interrupt.
                     return picInitialized(requests) && !requests.pollPending ? requests.read(address & 1) : -1;
                 }
+                if (display && (address & ~15) === CGA_PORT_BASE) {
+                    display.sync(this.accessPhase(ahead));
+                    return display.peek(address & 15);
+                }
+                if (dateClock && (address & ~1) === RTC_BASE) {
+                    dateClock.sync(this.accessPhase(ahead));
+                    if (dateClock.releasesRequest(address & 1)) this.releaseRequest();
+                    return dateClock.read(address & 1);
+                }
+                if (restart && (address & ~7) === RESET_PORT_BASE && restart.matches(address & 7)) {
+                    if (!restart.readsQuietly(address & 7)) return -1;
+                    if (keyboard) restart.sync(this.accessPhase(ahead));
+                    return restart.peek(address & 7);
+                }
                 return address === COM1_BASE + 5 && uart && !uart.overrun ? uart.peek(5) : -1;
+            },
+            // The next phase drives a request which this instruction lowers.
+            releaseRequest() {
+                peripheralOutputsDirty = true;
+                this.paused = true;
+            },
+            // The phase which ends the cycle of an access.
+            accessPhase(ahead) {
+                return this.startedAt + (this.completed + ahead + 1) * MEMORY_CYCLE_PHASES - 1;
             },
             // Nor does a byte sent by COM1 raise an interrupt while that source is off.
             sendPort(address, value, width, ahead = 0) {
@@ -2598,6 +2639,7 @@ export function createI80386DXMemoryBoard({
                 }
                 if (ata && isATAPort(address)) {
                     if (address !== ATA_PORT_BASE || !ata.writesQuietly(width)) return false;
+                    ata.sync(this.accessPhase(ahead));
                     ata.write(0, value);
                     return true;
                 }
@@ -2628,10 +2670,26 @@ export function createI80386DXMemoryBoard({
                 if (requests) {
                     if (!picInitialized(requests)) return false;
                     // INT stays low without an unmasked request, before and after
-                    // a new mask. With no request at all, so it does after an EOI.
-                    if (address & 1 ? requests.irr & ~(requests.imr & value) : requests.irr ||
-                        (value !== 0x20 && (value & 0xf8) !== 0x60)) return false;
+                    // a new mask or an EOI.
+                    if (requests.irr & ~(address & 1 ? requests.imr & value : requests.imr)) return false;
+                    if (!(address & 1) && value !== 0x20 && (value & 0xf8) !== 0x60) return false;
                     requests.write(address & 1, value);
+                    return true;
+                }
+                if (address === POST_PORT) {
+                    postByte = value;
+                    postWrites++;
+                    return true;
+                }
+                if (display && (address & ~15) === CGA_PORT_BASE) {
+                    display.sync(this.accessPhase(ahead));
+                    display.write(address & 15, value);
+                    return true;
+                }
+                if (dateClock && address === RTC_BASE) {
+                    if (!dateClock.selectsQuietly(value)) return false;
+                    dateClock.sync(this.accessPhase(ahead));
+                    dateClock.write(0, value);
                     return true;
                 }
                 if (address !== COM1_BASE || !uart || (uart.lcr & 0x80) || (uart.mcr & 0x10) || (uart.ier & 2)) return false;
@@ -2677,8 +2735,9 @@ export function createI80386DXMemoryBoard({
         // and each instruction uses this object several times.
         Object.defineProperties(direct, {
             available: {get: () => models.every(chip => chip.usesRegisteredModel)},
-            // A vector from the secondary PIC moves the cascade lines and IR2.
-            interruptCascaded: {get: () => secondary !== null && controller._serviceable() === SECONDARY_PIC_LEVEL},
+            // Nothing answers the cascade address of a secondary PIC which is not set up.
+            interruptUnanswered: {get: () => secondary !== null && !picInitialized(secondary) &&
+                controller._serviceable() === SECONDARY_PIC_LEVEL},
             interruptLevel: {get: () => Number(controller.intActive)}
         });
         return permuted.length ? withPermutedChips() : direct;
@@ -2982,6 +3041,9 @@ export function createI80386DXMemoryBoard({
         if ((address & ~7) === FDC_PORT_BASE) return 'fdc';
         if ((address & ~3) === PIT_BASE) return 'pit';
         if ((address & ~1) === PIC_BASE) return 'pic';
+        if ((address & ~15) === CGA_PORT_BASE) return 'cga';
+        if ((address & ~1) === RTC_BASE) return 'rtc';
+        if ((address & ~7) === RESET_PORT_BASE) return 'reset_port';
         return (address & ~1) === SECONDARY_PIC_BASE ? 'pic_secondary' : 'com1';
     }
 
@@ -3013,7 +3075,7 @@ export function createI80386DXMemoryBoard({
             circuit.settle();
         }
         if (npx) closeCoprocessorAccess(elapsed);
-        posting = false;
+        posting = last.kind === 'io-write' && last.address === POST_PORT;
         writingRam = last.kind === 'memory-write';
         // A receipt the CPU rejects leaves its closing phase uncounted.
         phases += fault ? elapsed - 1 : elapsed;

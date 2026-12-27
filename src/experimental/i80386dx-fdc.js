@@ -4,7 +4,8 @@ import {PinTransferFDC} from './pin-transfer-fdc.js';
 
 // Command bytes without a data transfer: SPECIFY, SENSE DRIVE STATUS,
 // RECALIBRATE, SENSE INTERRUPT STATUS, READ ID in FM or MFM, and SEEK.
-const CONTROL_COMMANDS = [3, 4, 7, 8, 0x0a, 0x4a, 15];
+const SENSE_INTERRUPT = 8;
+const CONTROL_COMMANDS = [3, 4, 7, SENSE_INTERRUPT, 0x0a, 0x4a, 15];
 // READ TRACK, the deleted data commands and the scans, which the model lacks.
 const MISSING_OPCODES = [2, 9, 0x0c, 0x11, 0x19, 0x1d];
 
@@ -47,6 +48,24 @@ export class Wired386DXFloppy extends PinTransferFDC {
         super._recalibrate();
     }
 
+    /** Whether IRQ6 still announces a reset, and no driver has asked about it. */
+    get #announcesReset() {
+        return this.intPending && this.pendingInt.length > 0 &&
+            this.pendingInt.every(({st0}) => (st0 & READY_CHANGED) === READY_CHANGED);
+    }
+
+    /**
+     * A command other than SENSE INTERRUPT takes IRQ6 back after a reset. Its own end
+     * then makes an edge again, which an edge-triggered PIC would miss otherwise.
+     */
+    _commandByte(value) {
+        if (!this.cmdBuf.length && value !== SENSE_INTERRUPT && this.#announcesReset) {
+            this.intPending = false;
+            this._refreshIrq();
+        }
+        super._commandByte(value);
+    }
+
     /** The end of a seek takes the place of reset statuses which nobody has asked for. */
     _completeSeek(drive, status) {
         this.pendingInt = this.pendingInt.filter(({st0}) => (st0 & READY_CHANGED) !== READY_CHANGED);
@@ -64,11 +83,12 @@ export class Wired386DXFloppy extends PinTransferFDC {
         this.setWriteProtect(0, !writable);
     }
 
-    /** Whether a FIFO write only adds to a command, with more bytes to follow. */
+    /** Whether a FIFO write only adds to a command, with more bytes to follow and IRQ6 as it is. */
     extendsCommand(value) {
         if (this.phase !== 'command' || !(this.dor & DOR.NRESET)) return false;
         if (this.cmdBuf.length) return this.cmdBuf.length + 1 < this.cmdLen;
-        return [5, 6, 0x0d].includes(value & 0x1f) || (value !== 8 && CONTROL_COMMANDS.includes(value));
+        if (this.#announcesReset) return false; // IRQ6 falls
+        return [5, 6, 0x0d].includes(value & 0x1f) || (value !== SENSE_INTERRUPT && CONTROL_COMMANDS.includes(value));
     }
 
     /** Whether a read leaves IRQ6 and the DMA request as they are. */

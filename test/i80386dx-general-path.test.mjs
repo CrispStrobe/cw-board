@@ -419,7 +419,7 @@ function loopCode(next, wide, mode) {
                 [pick([0x00, 0x01, 0x03, 0x11, 0x23, 0x29, 0x33, 0x39, 0x88, 0x89, 0x8b]), ...operand(reg)],
                 [0x87, ...operand(reg)], [0xff, ...operand(next(2))], [0x0f, 0xb6, ...operand(reg)], [0xff, ...operand(6)],
                 [0x83, ...operand(next(8)), next(256)], [0xd1, ...operand(4)], [0x0f, 0xaf, ...operand(reg)], [0x50 + reg],
-                [0x58 + reg], [0xa5], [0xab], [0xad], [user ? 0x98 : 0x9c], [user ? 0x99 : 0xfb], [0xeb, 0], [0x74, 1, 0x90], [0xc8, 4, 0, 0], [0x90],
+                [0x58 + reg], [0xa5], [0xab], [0xad], [user ? 0x98 : 0x9c], [user ? 0x99 : pick([0xfa, 0xfb])], [0xeb, 0], [0x74, 1, 0x90], [0xc8, 4, 0, 0], [0x90],
                 [pick([0xe4, 0xe5, 0xe6, 0xe7]), next(0xf0)], ports()
             ]));
             if (!next(8)) code.push(...near(0xe8), 0x58 + reg);
@@ -725,7 +725,7 @@ function ordinaryStack({instruction}) {
 
 test('an interrupt waits for the instruction after STI and enters after POPF and IRET', () => {
     for (const [code, expected] of [
-        [[0xfb, 0x40, 0x40, 0x40], 0x102], [[0x9d, 0x40, 0x40, 0x40], 0x101], [[0xcf, 0x40, 0x40, 0x40], 0x300]
+        [[0xfb, 0x40, 0x40, 0x40], 0x102], [[0xfb, 0xfb, 0x40, 0x40], 0x103], [[0xfb, 0xfa, 0xfb, 0x40], 0x104], [[0x9d, 0x40, 0x40, 0x40], 0x101], [[0xcf, 0x40, 0x40, 0x40], 0x300]
     ]) {
         const {wired} = pair('virtual', code, {direct: () => true, options: {interrupts: true}, change: state => {
             ordinaryStack(state);
@@ -747,6 +747,6 @@ test('an interrupt waits for the instruction after STI and enters after POPF and
             // The pins walk the page tables.
             if (!store.completed) wired.phase();
         }
-        assert.equal(entered, expected, code[0].toString(16));
+        assert.equal(entered, expected, code.map(byte => byte.toString(16)).join(' '));
     }
 });

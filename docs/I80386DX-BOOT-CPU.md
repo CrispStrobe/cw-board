@@ -195,6 +195,14 @@ virtual-8086 code halved the instructions which the core still runs in that
 boot, from 780,720 to 359,976. The time did not change: 25.8 to 26.9 s without
 them and 26.2 to 26.7 s with them. They were dropped.
 
+Some of these were tried again with guests which use them more. In OpenBSD 2.2,
+CLI, STI and the instruction after STI are 87% of what the core still runs from
+400 to 3,500 million phases. With plans for them, five alternating pairs over
+2,000 million phases had a median of 54.5 s, against 54.0 s without, and equal
+states. One-operand multiplications are 76% of what the core runs while LPQ1
+compresses. Plans for them without BigInt, on top of the others, gave a median
+of 23.8 s against 24.2 s in three pairs, inside the spread. Both were dropped.
+
 Moving the aligned transfers of a repeated MOVS, STOS or SCAS in one loop, up to
 the end of a page, was dropped too. It covered 2.2 million transfers of that
 boot, with the same phases, RAM and state hashes. Three alternating pairs on a
@@ -627,7 +635,13 @@ POST `0x5A`. Controller setup, READ ID and DMA READ DATA are supported.
 READ ID names the sectors of a track in turn, and an opcode the uPD765
 does not have returns the status 80h without an interrupt. The end of a seek
 discards reset statuses which SENSE INTERRUPT has not fetched, as in
-[QEMU's controller](https://github.com/qemu/qemu/blob/master/hw/block/fdc.c). RECALIBRATE
+[QEMU's controller](https://github.com/qemu/qemu/blob/master/hw/block/fdc.c). Any
+command but SENSE INTERRUPT also takes back the IRQ6 of a reset nobody has asked
+about, so that its own end makes a new edge for the PIC. The
+[FreeBSD 2.0.5 driver](https://raw.githubusercontent.com/freebsd/freebsd-src/releng/2.0.5/sys/i386/isa/fd.c)
+ignores the reset interrupt and then waits for the one of RECALIBRATE. MAME's
+[uPD765 model](https://github.com/mamedev/mame/blob/master/src/devices/machine/upd765.cpp)
+lets the line fall at a command byte too; a datasheet statement is missing. RECALIBRATE
 gives up after 77 steps like a uPD765; with `systemServices` it makes 80, the
 number of the later [Intel 82078](https://bitsavers.trailing-edge.com/components/intel/_dataSheets/82078_CHMOS_Single-Chip_Floppy_Disk_Controller_Jan94.pdf),
 because NetBSD 1.1 finds no drive when the head stands on the last cylinders.
@@ -1613,7 +1627,7 @@ returns with carry set. Every other function returns with carry set and
 AH=86h, the answer for a function the BIOS lacks; so does the wait on a
 board without `pit`. On a board with `rtc` and `atPIC`, AH=C0h points ES:BX at a
 table which describes an AT with model byte FCh, submodel 1, a second 8259 and a
-real-time clock, and F000:FFFE holds the model byte. The layout follows
+real-time clock, F000:FFFE holds the model byte, and F000:FFF5 the date of the ROM. The layout follows
 [Ralf Brown's list](http://www.ctyme.com/intr/rb-1594.htm). HimemX reads the
 table to rule out a Micro Channel. With the model byte, `MEM` shows the full 2,048K
 of XMS under FDXMS, where it showed only the free 1,889K before. The other services then also answer functions
@@ -1897,6 +1911,20 @@ then starts from the disk, where `Load_fd` read the `base11` and `etc11` sets
 from nine 1.2 MB DOS diskettes and `Extract` unpacked them. The next start runs
 `/etc/rc` with its daemons and reaches the login. There `root` got a shell, and
 `halt` stopped the system cleanly.
+
+OpenBSD 2.2 was installed from the shell of its boot diskette, not through its
+installer's menu, with 8 MiB and a blank 98 MiB disk (200 cylinders, 16 heads, 63
+sectors). Its own tools made the partition, the label and the file systems.
+`gzip` and `tar` unpacked `base22` and `etc22` from a raw second hard disk, which
+also held the kernel, and `installboot` made the disk start the board. OpenBSD
+then comes up from it with its daemons, and `root` logs in. `halt` stops it cleanly.
+
+FreeBSD 2.0.5 went through its own installer with the same disk and 8 MiB. The
+installer partitioned and labelled the disk, and unpacked the `bin` distribution
+from a DOS partition on a second hard disk. After F1 in its boot manager the system
+starts from the disk to a login, where `root` got a shell. `halt` leaves the file
+system clean, and the next key restarts the board, from which FreeBSD comes up again.
+Without a CGA font file the installer reports `Unable to load font` and goes on.
 
 Setup also uses indexed 16-bit displacements and absolute addresses
 that precede an immediate value. The adapter computes these addresses
@@ -2186,8 +2214,9 @@ node scripts/run-i80386dx-memory-board.mjs --experimental --compiled --pga \
   --floppy-image=freedos.img --rtc --at-pic
 ```
 
-Memory batches stop before an interrupt from the second PIC, and the nets carry
-its acknowledge. Without the option the board, its ROM and its checkpoints are
+Memory batches carry out the acknowledge of an interrupt from the second PIC once
+its ICWs are written. The PIC then lowers INT on the wire to IR2 and raises it
+again if another of its inputs waits. Without the option the board, its ROM and its checkpoints are
 unchanged.
 
 ```sh
@@ -2911,8 +2940,13 @@ registered models completes ordinary work without settling each phase in between
   setup of a DMA channel that is not waiting to transfer, and an EOI with no
   other request stay in the batch too.
 - So do counter latch commands and counter reads, which first count the timer
-  up to the cycle that reads it, and reads of the disk's status while it asks
-  for no interrupt.
+  up to the cycle that reads it, and reads of the disk's registers.
+- POST codes, CGA registers, register selection and reads of the clock, and the
+  keyboard controller's status stay in the batch as well. Reading a waiting
+  keyboard byte lowers an interrupt, and a write to port 70h can change the NMI
+  mask. Those stay on the nets.
+- A read of the clock's register C or the disk's status which lowers IRQ8 or
+  IRQ14 ends the batch after its instruction, and the next phase drives the line.
 - Interrupt mask reads and writes stay in the batch while no unmasked request
   waits under the old or the new mask.
 - An interrupt runs both acknowledge beats and its frame in the batch, if the
@@ -3119,6 +3153,30 @@ pair ended with identical snapshots:
 | --- | ---: | ---: | ---: | ---: |
 | Minix 2.0.4 `setup` preparing a hard disk, wall time | 400 million | 43.6 s | 16.0 s | 3/3 |
 | Linux 2.0.30, reset to a root shell and `ls`, host CPU | 4,501 million | 64.5 s | 53.6 s | 2/2 |
+
+Older systems also read the clock's registers and the keyboard's status often, and Linux
+writes to port 80h as a delay. With those ports in the batch, two alternated pairs
+against `461ddff3` on the shared host ended with identical state digests:
+
+| Workload | Phases | Before | After |
+| --- | ---: | ---: | ---: |
+| Linux 1.0.9, reset to a root shell, host CPU | 1,751 million | 52.9, 51.7 s | 45.9, 48.2 s |
+| Minix 2.0.4 from its hard disk to a shell, host CPU | 1,300 million | 14.6, 14.1 s | 12.0, 12.1 s |
+
+Two more changes help protected systems. Segment descriptors are read without a
+callback for each byte, which took the mean of three pairs of the same Linux 1.0.9 start
+from 47.0 to 44.2 s. Interrupts through the second PIC, and the reads which lower
+their lines, join the batch. OpenBSD 2.2, from its hard disk to a login prompt in
+2,500 million phases, took 140.2 and 137.1 s before both changes and 129.5 and
+125.5 s after, again with identical digests.
+
+An end of interrupt also joins the batch while a masked request waits, as COM1's does
+under FreeBSD. FreeBSD 2.0.5, from its hard disk to a login prompt in 2,500 million
+phases, took 135.0 and 129.1 s of host CPU at `461ddff3`, 117.3 and 112.4 s with
+the changes above, and 109.2 and 103.9 s with this one. Taking the disk's commands and
+the last word of each sector into batches as well gave no repeatable gain, a mean of
+103.9 s before and 103.5 s after in four pairs, and was dropped. Most of the phases
+still on the nets there fall around the timer's output edges.
 
 BSD's boot loaders return to real mode with a 32-bit stack segment, which used to
 take the slow path for every instruction. Loading NetBSD 1.1's kernel from its

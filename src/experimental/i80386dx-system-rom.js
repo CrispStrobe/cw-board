@@ -12,6 +12,9 @@ const WAIT_ENTRY = 0x1b80;
 /** The model byte of an AT and where a program finds it in the ROM. */
 export const WIRED_MODEL = 0xfc;
 export const WIRED_MODEL_ADDRESS = 0xfffe;
+/** The date of this ROM as MM/DD/YY, which a program finds after the reset jump. */
+export const WIRED_BIOS_DATE = '12/27/26';
+export const WIRED_BIOS_DATE_ADDRESS = 0xfff5;
 
 const jumpTo = entry => `
         db 0eah

@@ -765,6 +765,24 @@ test('floppy, DMA and interrupt controller setup joins a batch until it has anot
     assert.ok(ended > 10, `${ended} reads`);
 });
 
+test('a recalibration interrupts again after a reset interrupt which nobody asked about', () => {
+    const base = {floppy: true, atDMA: true, pic: true, pit: true, com1: true, ...createI80386DXFloppyDemoImage()};
+    let address = 0x600;
+    const kept = port => `mov dx,${port}\nin al,dx\nmov [${address++}],al\n`;
+    const poll = () => out(0x20, 0x0c) + kept(0x20);
+    const source = [
+        'xor ax,ax\nmov ds,ax\n', out(0x20, 0x13), out(0x21, 8, 1, 0xbf), out(0x3f2, 0x0c),
+        poll(), out(0x20, 0x20), poll(), out(0x3f5, 3, 0xdf, 2), poll(), out(0x3f5, 7, 0), poll(), out(0x20, 0x20),
+        out(0x3f5, 8), kept(0x3f5), kept(0x3f5), out(0x3f5, 8), kept(0x3f5), poll(), 'cli\nhlt'
+    ].join('');
+    for (const [stepped, budgets] of [['reference', [1000]], ['compiled', BUDGETS], ['compiled', [4096]]]) {
+        const {state, batched} = compare({...base, rom: program(source)}, {limit: 20000, stepped, budgets});
+        assert.equal(state.fault, null);
+        assert.equal(state.cpu.status, 'halted');
+        assert.deepEqual([...sram(batched, 0x600, 8)], [0x86, 0, 0, 0x86, 0x20, 0, 0x80, 0]);
+    }
+});
+
 test('READ ID names each sector in turn, and an invalid command returns 80h', () => {
     const base = {floppy: true, atDMA: true, pic: true, pit: true, com1: true, floppyImage: new Uint8Array(9 * 512),
         floppyGeometry: {cylinders: 1, heads: 1, sectors: 9, bytesPerSector: 512}};
@@ -862,6 +880,194 @@ test('timer counts and interrupt masks join a batch at the tick they fall on', (
     }
 });
 
+test('clock, keyboard status, display and POST ports join a batch at the phase they fall on', () => {
+    const clock = (register, port = 0x71) => `mov al,${register}\nout 70h,al\n` + seen(port);
+    const base = {pit: true, speaker: true, refreshTimer: true, pic: true, atPIC: true, interrupts: true, com1: true, rtc: true,
+        resetPort: true, cga: true};
+    const source = keyboard => `
+        ${out(0x20, 0x11)}${out(0x21, 8, 4, 1, 0xfb)}${out(0xa0, 0x11)}${out(0xa1, 0x70, 2, 1, 0xfe)}
+        ${out(0x70, 0x0a)}${out(0x71, 0x26)}
+        ${out(0x70, 0x0b)}${out(0x71, 0x42)}
+        ${out(0x3d8, 0x29)}
+        mov cx,20
+    again:
+        ${clock(0)}${clock(0x0a)}${clock(0x8b)}${clock(0x0d)}${clock(0x0e, 0x70)}
+        ${seen(0x64)}${seen(0x64)}
+        ${out(0x3d4, 0x0e)}${out(0x3d5, 1)}${out(0x3d4, 0x0f)}${out(0x3d5, 0x23)}${seen(0x3d5)}${seen(0x3da)}
+        ${clock(0x0c)}${clock(0x0c)}
+        nop
+        ${seen(0x3da)}${seen(0x64)}
+        dec cx
+        jz done
+        jmp near ptr again
+    done:
+        ${keyboard ? seen(0x64) + seen(0x60) : out(0x80, 0x5a)}
+        cli
+        hlt
+    `;
+    for (const keyboard of [false, true]) {
+        const options = {...base, keyboard, rom: program(source(keyboard))};
+        for (const [stepped, budgets] of [['reference', [1000]], ['compiled', BUDGETS], ['compiled', [4, 9]], ['compiled', [4096]]]) {
+            const {state, direct, polls, sends, checkpoints} = compare(options, {
+                limit: 90000, stepped, budgets,
+                // The byte arrives between two status reads.
+                before(board, turn) { if (keyboard && turn === 1) assert.equal(board.keyboardIn([0x1e]), true); }
+            });
+            assert.equal(state.fault, null);
+            assert.equal(state.cpu.status, 'halted');
+            assert.equal(state.postByte, keyboard ? 0x1e : 0x5a);
+            // Budgets of 4 and 9 leave half of the cycles out of step.
+            const share = direct * 4 / state.phases;
+            assert.ok(share > (budgets.length === 2 ? 0.4 : 0.8), String(share));
+            if (stepped === 'compiled' && budgets.length > 1) {
+                assert.ok(polls > 5 && sends > 5, `${polls} reads, ${sends} writes`);
+                assert.ok(checkpoints > 0);
+            }
+        }
+    }
+});
+
+test('interrupts through the secondary PIC join a batch', () => {
+    // The clock interrupts the handler of COM1 on IR12 only under special full nesting, and the timer interrupts both.
+    const save = 'push ax\npush dx\n', leave = 'pop dx\npop ax\niret\n';
+    const end = `
+        ${out(0xa0, 0x20, 0x0b)}
+        in al,dx
+        out 80h,al
+        cmp al,0
+        jne ended
+        ${out(0x20, 0x20)}
+    ended:
+        ${leave}`;
+    const handlers = {
+        0x20: `${save}inc bl\n${seen(0x40)}${out(0x20, 0x20)}${leave}`,
+        0x70: `${save}inc bh\n${out(0x70, 0x0c)}${seen(0x71)}${seen(0x71)}${end}`,
+        0x74: `${save}${seen(0x3fa)}
+            push cx
+            mov cx,60
+            sti
+        linger:
+            loop linger
+            cli
+            pop cx
+            ${end}`
+    };
+    const source = icw4 => `
+        xor ax,ax
+        mov ds,ax
+        mov ss,ax
+        mov sp,8000h
+        mov bx,0
+        ${Object.keys(handlers).map((vector, i) => `
+            mov word ptr [${vector * 4}],${0x800 + i * 0x100}
+            mov word ptr [${vector * 4 + 2}],0f000h`).join('')}
+        ${out(0x20, 0x11)}${out(0x21, 0x20, 4, icw4, 0xfa)}${out(0xa0, 0x11)}${out(0xa1, 0x70, 2, 1, 0xee)}
+        ${out(0x43, 0x34)}${out(0x40, 250, 0)}
+        ${out(0x70, 0x0a)}${out(0x71, 0x23)}${out(0x70, 0x0b)}${out(0x71, 0x42)}${out(0x3fc, 8)}
+        sti
+    again:
+        ${out(0x3f9, 0, 2)}
+        mov cx,40
+    wait_loop:
+        loop wait_loop
+        jmp again
+    `;
+    const editWires = wires => wires.map(link => link.from === 'com1' && link.fromTerminal === 'irq' ?
+        {from: 'inputs', fromTerminal: 'gnd', to: 'pic', toTerminal: 'ir4'} :
+        link.to === 'pic_secondary' && link.toTerminal === 'ir4' ? {...link, from: 'com1', fromTerminal: 'irq'} : link);
+    for (const icw4 of [0x01, 0x11]) {
+        const rom = program(source(icw4));
+        Object.values(handlers).forEach((handler, i) => rom.set(assembleRaw(handler, 0x800 + i * 0x100), 0x800 + i * 0x100));
+        const options = {pit: true, speaker: true, refreshTimer: true, pic: true, atPIC: true, interrupts: true, com1: true, rtc: true,
+            rom, editWires};
+        for (const [stepped, budgets] of [['reference', [1000]], ['compiled', BUDGETS], ['compiled', [250, 97]], ['compiled', [4096]]]) {
+            const vectors = new Set();
+            let nested = false;
+            const {state, direct, acknowledged} = compare(options, {
+                limit: 60000, stepped, budgets,
+                before(board) {
+                    const {cpu, picSecondary} = board.snapshot();
+                    vectors.add(cpu.lastVector);
+                    nested ||= picSecondary.isr === 0x11;
+                }
+            });
+            assert.equal(state.fault, null);
+            assert.ok(state.cpu.interruptCount > 100, String(state.cpu.interruptCount));
+            // Both controllers count a vector of the secondary one.
+            assert.ok(acknowledged > state.cpu.interruptCount, String(acknowledged));
+            assert.ok(direct * 4 / state.phases > 0.85, String(direct * 4 / state.phases));
+            if (budgets === BUDGETS) {
+                assert.deepEqual([0x20, 0x70, 0x74].filter(vector => !vectors.has(vector)), []);
+                assert.equal(nested, icw4 === 0x11);
+            }
+        }
+    }
+});
+
+test('disk commands and whole transfers agree with a stepped board beside their interrupts', () => {
+    const task = (count, sector, command) => `
+        mov bp,0
+        ${out(0x1f1, 0)}${out(0x1f2, count)}${out(0x1f3, sector)}${out(0x1f4, 1)}${out(0x1f5, 0)}${out(0x1f6, 0xa1)}${out(0x1f7, command)}`;
+    const asked = label => `
+    ${label}:
+        cmp bp,0
+        je ${label}
+        mov bp,0`;
+    // The last word of a sector is followed by more of the same instruction, which the busy drive ignores.
+    const words = (opcode, count) => `
+        mov si,0
+        mov cx,${count}
+        mov dx,1f0h
+        db 0f3h, ${opcode}`;
+    const source = disabled => `
+        xor ax,ax
+        mov ds,ax
+        mov es,ax
+        mov ss,ax
+        mov sp,8000h
+        mov word ptr [20h],800h
+        mov word ptr [22h],0f000h
+        mov word ptr [1d8h],900h
+        mov word ptr [1dah],0f000h
+        cld
+        ${out(0x20, 0x11)}${out(0x21, 8, 4, 1, 0xfa)}${out(0xa0, 0x11)}${out(0xa1, 0x70, 2, 1, disabled ? 0xff : 0xbf)}
+        ${out(0x43, 0x34)}${out(0x40, 250, 0)}
+        sti
+        ${disabled ? out(0x3f6, 2) : out(0x3f6, 0)}
+        mov di,4000h
+        ${task(2, 3, 0x20)}
+        ${disabled ? 'mov cx,400\nfirst:\nloop first' : asked('first')}
+        ${words('6dh', 256 + 9)}
+        ${disabled ? 'second:\nmov dx,1f7h\nin al,dx\ntest al,8\njz second' : asked('second')}
+        ${words('6dh', 256)}
+        ${task(1, 5, 0x30)}
+        ${words('6fh', 256 + 3)}
+        ${disabled ? '' : asked('third')}
+        ${task(1, 1, 0x91)}
+        ${seen(0x1f7)}${seen(0x1f1)}${seen(0x3f6)}
+        ${out(0x3f6, disabled ? 6 : 4)}${seen(0x3f6)}${seen(0x1f7)}${out(0x3f6, disabled ? 2 : 0)}${seen(0x3f6)}${seen(0x1f7)}${seen(0x1f1)}
+        ${out(0x80, 0xa5)}
+        cli
+        hlt
+    `;
+    const image = Uint8Array.from({length: 4 * 2 * 9 * 512}, (_, i) => (i * 7 + (i >> 9)) & 255);
+    for (const disabled of [false, true]) {
+        const rom = program(source(disabled));
+        rom.set(assembleRaw(`push ax\npush dx\n${out(0x20, 0x20)}pop dx\npop ax\niret`, 0x800), 0x800);
+        rom.set(assembleRaw(`push ax\npush dx\n${seen(0x1f7)}inc bp\n${out(0xa0, 0x20)}${out(0x20, 0x20)}pop dx\npop ax\niret`, 0x900), 0x900);
+        const options = {pit: true, speaker: true, refreshTimer: true, pic: true, atPIC: true, interrupts: true, com1: true, rtc: true, rom,
+            hardDisk: {image, cylinders: 4, heads: 2, sectors: 9}};
+        for (const [stepped, budgets] of [['reference', [1000]], ['compiled', BUDGETS], ['compiled', [250, 97]], ['compiled', [4096]]]) {
+            const {state, direct, batched, reference} = compare(options, {limit: 90000, stepped, budgets});
+            assert.equal(state.fault, null);
+            assert.equal(state.postByte, 0xa5);
+            assert.deepEqual(batched.exportHardDiskImage(), reference.exportHardDiskImage());
+            assert.notDeepEqual(batched.exportHardDiskImage(), image);
+            assert.ok(direct * 4 / state.phases > (budgets === BUDGETS ? 0.8 : 0.9), String(direct * 4 / state.phases));
+        }
+    }
+});
+
 test('protected code reads the timer and sets interrupt masks at the tick it does so', () => {
     // OUTSB reads its byte before the port cycle, and INSB writes its byte afterwards.
     const rom = createProtectedModeROM({timerWork: `
@@ -935,6 +1141,35 @@ test('masks and EOIs beside waiting requests change INTR on the same phase', () 
         assert.equal(state.fault, null);
         assert.ok(state.cpu.interruptCount > 10, String(state.cpu.interruptCount));
         assert.ok(direct > 500, String(direct));
+    }
+});
+
+test('an EOI joins a batch beside a request which stays masked', () => {
+    // COM1 asks for its empty transmitter all the time, behind the mask of IRQ4.
+    const source = request => {
+        const rom = program(`
+            xor ax,ax
+            mov ds,ax
+            mov ss,ax
+            mov sp,8000h
+            mov word ptr [20h],200h
+            mov word ptr [22h],0f000h
+            ${out(0x20, 0x13)}${out(0x21, 8, 1, 0xfe)}${out(0x3fc, 8)}${out(0x3f9, request)}${out(0x43, 0x34)}${out(0x40, 90, 0)}
+            sti
+        again:
+            inc bx
+            jmp near ptr again
+        `);
+        rom.set(assembleRaw(`push ax\npush dx\n${out(0x20, 0x20)}${seen(0x20)}pop dx\npop ax\niret`, 0x200), 0x200);
+        return rom;
+    };
+    for (const [stepped, budgets] of [['reference', [1000]], ['compiled', BUDGETS], ['compiled', [13, 250]], ['compiled', [4096]]]) {
+        const [quiet, waiting] = [0, 2].map(request =>
+            compare({pit: true, pic: true, interrupts: true, com1: true, rom: source(request)}, {limit: 30000, stepped, budgets}));
+        assert.equal(waiting.state.fault, null);
+        assert.equal(waiting.state.pic.irr & 0x10, 0x10);
+        assert.ok(waiting.state.cpu.interruptCount > 10, String(waiting.state.cpu.interruptCount));
+        assert.equal(waiting.direct, quiet.direct);
     }
 });
 
