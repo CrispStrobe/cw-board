@@ -1004,6 +1004,70 @@ test('interrupts through the secondary PIC join a batch', () => {
     }
 });
 
+test('disk commands and whole transfers agree with a stepped board beside their interrupts', () => {
+    const task = (count, sector, command) => `
+        mov bp,0
+        ${out(0x1f1, 0)}${out(0x1f2, count)}${out(0x1f3, sector)}${out(0x1f4, 1)}${out(0x1f5, 0)}${out(0x1f6, 0xa1)}${out(0x1f7, command)}`;
+    const asked = label => `
+    ${label}:
+        cmp bp,0
+        je ${label}
+        mov bp,0`;
+    // The last word of a sector is followed by more of the same instruction, which the busy drive ignores.
+    const words = (opcode, count) => `
+        mov si,0
+        mov cx,${count}
+        mov dx,1f0h
+        db 0f3h, ${opcode}`;
+    const source = disabled => `
+        xor ax,ax
+        mov ds,ax
+        mov es,ax
+        mov ss,ax
+        mov sp,8000h
+        mov word ptr [20h],800h
+        mov word ptr [22h],0f000h
+        mov word ptr [1d8h],900h
+        mov word ptr [1dah],0f000h
+        cld
+        ${out(0x20, 0x11)}${out(0x21, 8, 4, 1, 0xfa)}${out(0xa0, 0x11)}${out(0xa1, 0x70, 2, 1, disabled ? 0xff : 0xbf)}
+        ${out(0x43, 0x34)}${out(0x40, 250, 0)}
+        sti
+        ${disabled ? out(0x3f6, 2) : out(0x3f6, 0)}
+        mov di,4000h
+        ${task(2, 3, 0x20)}
+        ${disabled ? 'mov cx,400\nfirst:\nloop first' : asked('first')}
+        ${words('6dh', 256 + 9)}
+        ${disabled ? 'second:\nmov dx,1f7h\nin al,dx\ntest al,8\njz second' : asked('second')}
+        ${words('6dh', 256)}
+        ${task(1, 5, 0x30)}
+        ${words('6fh', 256 + 3)}
+        ${disabled ? '' : asked('third')}
+        ${task(1, 1, 0x91)}
+        ${seen(0x1f7)}${seen(0x1f1)}${seen(0x3f6)}
+        ${out(0x3f6, disabled ? 6 : 4)}${seen(0x3f6)}${seen(0x1f7)}${out(0x3f6, disabled ? 2 : 0)}${seen(0x3f6)}${seen(0x1f7)}${seen(0x1f1)}
+        ${out(0x80, 0xa5)}
+        cli
+        hlt
+    `;
+    const image = Uint8Array.from({length: 4 * 2 * 9 * 512}, (_, i) => (i * 7 + (i >> 9)) & 255);
+    for (const disabled of [false, true]) {
+        const rom = program(source(disabled));
+        rom.set(assembleRaw(`push ax\npush dx\n${out(0x20, 0x20)}pop dx\npop ax\niret`, 0x800), 0x800);
+        rom.set(assembleRaw(`push ax\npush dx\n${seen(0x1f7)}inc bp\n${out(0xa0, 0x20)}${out(0x20, 0x20)}pop dx\npop ax\niret`, 0x900), 0x900);
+        const options = {pit: true, speaker: true, refreshTimer: true, pic: true, atPIC: true, interrupts: true, com1: true, rtc: true, rom,
+            hardDisk: {image, cylinders: 4, heads: 2, sectors: 9}};
+        for (const [stepped, budgets] of [['reference', [1000]], ['compiled', BUDGETS], ['compiled', [250, 97]], ['compiled', [4096]]]) {
+            const {state, direct, batched, reference} = compare(options, {limit: 90000, stepped, budgets});
+            assert.equal(state.fault, null);
+            assert.equal(state.postByte, 0xa5);
+            assert.deepEqual(batched.exportHardDiskImage(), reference.exportHardDiskImage());
+            assert.notDeepEqual(batched.exportHardDiskImage(), image);
+            assert.ok(direct * 4 / state.phases > (budgets === BUDGETS ? 0.8 : 0.9), String(direct * 4 / state.phases));
+        }
+    }
+});
+
 test('protected code reads the timer and sets interrupt masks at the tick it does so', () => {
     // OUTSB reads its byte before the port cycle, and INSB writes its byte afterwards.
     const rom = createProtectedModeROM({timerWork: `

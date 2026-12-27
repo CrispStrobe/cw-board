@@ -3170,6 +3170,14 @@ their lines, join the batch. OpenBSD 2.2, from its hard disk to a login prompt i
 2,500 million phases, took 140.2 and 137.1 s before both changes and 129.5 and
 125.5 s after, again with identical digests.
 
+An end of interrupt also joins the batch while a masked request waits, as COM1's does
+under FreeBSD. FreeBSD 2.0.5, from its hard disk to a login prompt in 2,500 million
+phases, took 135.0 and 129.1 s of host CPU at `461ddff3`, 117.3 and 112.4 s with
+the changes above, and 109.2 and 103.9 s with this one. Taking the disk's commands and
+the last word of each sector into batches as well gave no repeatable gain, a mean of
+103.9 s before and 103.5 s after in four pairs, and was dropped. Most of the phases
+still on the nets there fall around the timer's output edges.
+
 BSD's boot loaders return to real mode with a 32-bit stack segment, which used to
 take the slow path for every instruction. Loading NetBSD 1.1's kernel from its
 diskette, 330 million phases, fell from 42.5 and 41.7 s to 17.2 and 17.6 s of host CPU

@@ -2577,6 +2577,7 @@ export function createI80386DXMemoryBoard({
                 if (ata && isATAPort(address)) {
                     const register = address - ATA_PORT_BASE;
                     if (!ata.readsQuietly(register, width)) return -1;
+                    ata.sync(this.accessPhase(ahead));
                     const value = ata.peek(register);
                     if (ata.releasesRequest(register)) {
                         ata.read(register);
@@ -2638,6 +2639,7 @@ export function createI80386DXMemoryBoard({
                 }
                 if (ata && isATAPort(address)) {
                     if (address !== ATA_PORT_BASE || !ata.writesQuietly(width)) return false;
+                    ata.sync(this.accessPhase(ahead));
                     ata.write(0, value);
                     return true;
                 }
