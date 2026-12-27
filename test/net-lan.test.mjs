@@ -269,6 +269,22 @@ test('DNS: a known name resolves, case-insensitively; an unknown one is NXDOMAIN
     assert.deepEqual([aaaa.rcode, aaaa.answers], [0, 0], 'the name exists, but there is no such record');
 });
 
+test('DNS: the address of a known name leads back to it', () => {
+    const w = world();
+    w.node.arp.set(GUEST_IP, GUEST_MAC);
+    w.node.serveDns({'printer.lan': '10.0.0.42'}, {resolve: () => assert.fail('an address is not asked about elsewhere')});
+    w.send(dnsQuery('42.0.0.10.in-addr.arpa', {type: 12}));
+    const packet = w.take().subarray(14), m = packet.subarray(28, r16(packet, 2)), name = [7, ...Buffer.from('printer'), 3, ...Buffer.from('lan'), 0];
+    assert.deepEqual([m[3] & 15, r16(m, 6)], [0, 1]);
+    assert.deepEqual(Array.from(m.subarray(m.length - name.length - 12)), [0xc0, 12, 0, 12, 0, 1, 0, 0, 0, 60, 0, name.length, ...name]);
+    w.send(dnsQuery('43.0.0.10.in-addr.arpa', {type: 12}));
+    const missing = dnsAnswer(w.take());
+    assert.deepEqual([missing.rcode, missing.answers], [3, 0]);
+    w.send(dnsQuery('42.0.0.10.in-addr.arpa'));
+    const other = dnsAnswer(w.take());
+    assert.deepEqual([other.rcode, other.answers], [0, 0]);
+});
+
 test('two nodes find each other and exchange a datagram', () => {
     const lan = new Lan();
     const a = lan.attach(new Ipv4Node({mac: '02:00:00:00:00:01', ip: '192.168.4.1'}));
