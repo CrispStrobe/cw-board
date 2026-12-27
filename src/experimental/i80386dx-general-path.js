@@ -110,6 +110,16 @@ function needsPath(bytes, count) {
     return (bytes[index] & 0xf4) === 0xe4 || (bytes[index] & 0xfc) === 0x6c || bytes[index] === 0xf1;
 }
 
+/**
+ * Whether whole instructions can run here. The planned forms of real mode need
+ * 16-bit code and stack segments. At 0:0 the caller looks for a missing handler.
+ */
+function runsWhole(cpu) {
+    if (cpu.cr0 & 1) return true;
+    const {segmentCaches: caches} = cpu;
+    return (caches[1].default32 || caches[2].default32) && (cpu.eip !== 0 || cpu.cs !== 0);
+}
+
 // DOS, the BIOS and a memory manager use the same low address bits. With 16 K entries they evicted each other.
 const FETCHED_ENTRIES = 65536;
 const unfetched = () => ({
@@ -472,7 +482,8 @@ export class I80386DXGeneralPath {
 
     /**
      * Execute protected-mode instructions which the store answers completely
-     * within `limit` cycles. True means that the next one needs the ordinary
+     * within `limit` cycles, or real-mode ones with 32-bit segments left behind
+     * by a boot loader. True means that the next one needs the ordinary
      * path. A TLB miss, a fault, a task switch and a port which the store refuses do.
      */
     runWhole(store, limit, interruptPending) {
@@ -490,7 +501,7 @@ export class I80386DXGeneralPath {
         // What the core's own record of an instruction leaves out.
         let {cr0, cr3, gdtr, idtr, cycles} = cpu;
         try {
-            while ((cpu.cr0 & 1) && !cpu.halted && store.completed < limit && !store.paused &&
+            while (runsWhole(cpu) && !cpu.halted && store.completed < limit && !store.paused &&
                 !(interruptPending && (cpu.eflags & INTERRUPT_FLAG) && !cpu._interruptShadow)) {
                 blocked = true;
                 if (cpu.eflags & TRACE_FLAG || cpu._debugRegisters[7] & BREAKPOINT_ENABLES) break;
@@ -534,7 +545,7 @@ export class I80386DXGeneralPath {
                         codeAddress = at;
                         completed += entry.length + this.#cycles;
                         const next = cpu.eip, nextLinear = (base + next) >>> 0;
-                        if (nextLinear >>> 12 !== codePage || store.paused) break;
+                        if (nextLinear >>> 12 !== codePage || store.paused || next === 0) break;
                         at = codeBase + (nextLinear & 0xfff);
                         entry = fetched[at & (FETCHED_ENTRIES - 1)];
                         // The bytes of every plan lie in one page.
@@ -561,7 +572,8 @@ export class I80386DXGeneralPath {
                 let done = false;
                 try {
                     cpu.step();
-                    done = store.completed + entry.length + this.#cycles <= limit;
+                    // The ordinary path reports an empty vector at the instruction which met it.
+                    done = (cpu.eip !== 0 || cpu.cs !== 0) && store.completed + entry.length + this.#cycles <= limit;
                 } catch (error) {
                     if (error !== BLOCKED && !(error instanceof I80386Fault) && !(error instanceof UnsupportedI80386)) throw error;
                 }

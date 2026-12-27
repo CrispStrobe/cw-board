@@ -225,7 +225,7 @@ function machineState(template, mode, next) {
     instruction.esp = 0x4000 + next(64) * (next(4) ? 2 : 1);
     instruction.eflags = 2 | (next() & 0xcd5) | (next(12) ? 0 : 0x100) | (next(2) ? 0x200 : 0);
     const real = selector => cache(selector << 4, 0xffff);
-    if (mode === 'real') {
+    if (mode === 'real' || mode === 'wideReal') {
         const segments = [DATA_BASE, CODE, STACK, DATA_BASE + 0x800, DATA_BASE, 0].map(base => base >>> 4);
         ['es', 'cs', 'ss', 'ds', 'fs', 'gs'].forEach((name, id) => {
             instruction[name] = segments[id];
@@ -233,6 +233,11 @@ function machineState(template, mode, next) {
         });
         if (!next(4)) instruction.segmentCaches[3].limit = 0x0fff;
         if (!next(6)) instruction.segmentCaches[2].limit = 0x4010;
+        // A boot loader comes back from protected mode with the segments it had there.
+        if (mode === 'wideReal') {
+            for (const id of [0, 2, 3]) Object.assign(instruction.segmentCaches[id], {limit: 0xffffffff, default32: true});
+            if (!next(8)) instruction.segmentCaches[1].default32 = true;
+        }
         state.idtr = {base: 0, limit: next(8) ? 0x3ff : 0x1f};
     } else {
         const user = mode === 'user' || mode === 'virtual', wide = mode !== 'protected16';
@@ -387,6 +392,9 @@ const VIRTUAL_CODE = [
     [0x9f, 0x9e], [0x33, 0xd2, 0xf7, 0xf3], [0xf7, 0xeb], [0x0e, 0x68, 0, 0, 0x5a, 0x5a], [0x6a, 0x12, 0x8f, 0x07], [0xff, 0x1f]
 ];
 
+// Segment registers which keep their value, and LES of whatever lies at [BX].
+const REAL_CODE = [[0x1e, 0x1f], [0x06, 0x07], [0x16, 0x17], [0x8c, 0xd8, 0x8e, 0xd8], [0x8c, 0xd0, 0x8e, 0xd0], [0xc4, 0x37]];
+
 /** A loop of instructions which mostly end without a fault, around [BX] or [EBX]. */
 function loopCode(next, wide, mode) {
     const user = mode === 'user' || mode === 'virtual';
@@ -404,6 +412,7 @@ function loopCode(next, wide, mode) {
         if (!next(10)) code.push(0xf0, ...pick([[0xff, ...operand(0)], [0x01, ...operand(reg)], [0x0f, 0xab, ...operand(reg)]]));
         else if (!user && !next(12)) code.push(0x0f, 0x20, 0xd8, 0x0f, 0x22, 0xd8);
         else if (mode === 'virtual' && !next(5)) code.push(...pick(VIRTUAL_CODE));
+        else if (mode === 'wideReal' && !next(4)) code.push(...pick([...VIRTUAL_CODE, ...REAL_CODE]));
         else {
             if (!next(4)) code.push(0x66);
             code.push(...pick([
@@ -486,7 +495,7 @@ function compareBatches(mode, seed, stats, cycleLimit = 600, breakpoints = false
     }
 }
 
-const MODES = ['real', 'protected16', 'protected32', 'paged', 'user', 'virtual'];
+const MODES = ['real', 'wideReal', 'protected16', 'protected32', 'paged', 'user', 'virtual'];
 const RUNS = Number(process.env.I80386DX_GENERAL_RUNS ?? 120);
 for (const mode of (process.env.I80386DX_GENERAL_MODES?.split(',') ?? MODES)) {
     test(`${mode}: random code leaves the bare core and the wired CPU equal`, () => {

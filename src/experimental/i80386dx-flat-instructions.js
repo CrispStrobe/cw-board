@@ -1,5 +1,6 @@
 /*
  * Common protected-mode and virtual-8086 instructions from a decoded plan.
+ * Real mode uses them while its code or stack segment is a 32-bit one.
  *
  * `planFlat` turns the bytes of an instruction into a plan, or null for one
  * which only the core executes. `runFlat` checks everything which could stop
@@ -290,6 +291,9 @@ function stacked(cpu, memory, index, bytes) {
 /** Leave ESP `bytes` above register `index`. */
 function release(cpu, index, bytes) { cpu._setReg(4, stackWidth(cpu), cpu._reg(index, 32) + bytes); }
 
+/** Whether a segment register takes its base from the selector, without a descriptor. */
+const loadsPlainly = cpu => cpu.virtual8086 || !(cpu.cr0 & 1);
+
 /** Whether the current task may use a port. If not, the core repeats the check and faults. */
 function permits(cpu, port, width) {
     try {
@@ -556,9 +560,8 @@ export function runFlat(plan, cpu, memory) {
         if (!reserved(plan, cpu, memory)) return false;
         store(plan, cpu, memory, cpu._segValue(plan.register));
         break;
-    // Only virtual-8086 mode loads a segment without its descriptor.
     case TO_SEGMENT: {
-        const selector = cpu.virtual8086 ? operandOf(plan, cpu, memory, 16) : -1;
+        const selector = loadsPlainly(cpu) ? operandOf(plan, cpu, memory, 16) : -1;
         if (selector < 0) return false;
         cpu._loadSeg(plan.register, selector);
         break;
@@ -567,14 +570,14 @@ export function runFlat(plan, cpu, memory) {
         if (!push(cpu, memory, cpu._segValue(plan.operand), 2)) return false;
         break;
     case POP_SEGMENT: {
-        const selector = cpu.virtual8086 ? stacked(cpu, memory, 4, 2) : -1;
+        const selector = loadsPlainly(cpu) ? stacked(cpu, memory, 4, 2) : -1;
         if (selector < 0) return false;
         release(cpu, 4, 2);
         cpu._loadSeg(plan.operand, selector);
         break;
     }
     case FAR_POINTER: {
-        if (!cpu.virtual8086) return false;
+        if (!loadsPlainly(cpu)) return false;
         const bytes = width >>> 3, offset = offsetOf(plan, cpu);
         const first = linearOf(cpu, plan.segment, offset, bytes, false);
         const second = linearOf(cpu, plan.segment, ((offset + bytes) & plan.mask) >>> 0, 2, false);

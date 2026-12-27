@@ -228,6 +228,32 @@ test('a divider reset stops the clock, which goes on half a second after its rel
     assert.throws(() => writeRegister(0x0a, 0x06), /UNSUPPORTED_RTC_ACCESS|divider/);
 });
 
+test('a year of 100 since 1900 is the year 2000, as BSD writes it', () => {
+    const clock = new Wired386DXRTC({memoryKiB: 64, disketteType: 0, equipment: 0, seconds: START});
+    const writeRegister = (register, value) => {
+        clock.write(0, register);
+        clock.validate(1, true, value);
+        clock.write(1, value);
+    };
+    const year = () => new Date(clock.secondsAt(0) * 1000).getUTCFullYear();
+    writeRegister(0x09, 0xa1);
+    assert.equal(clock.read(1), 0x01);
+    assert.equal(year(), 2001);
+    for (const [mode, value] of [[0x02, 0xa0], [0x06, 100]]) {
+        writeRegister(0x0b, 0x82);
+        writeRegister(0x0b, 0x80 | mode);
+        writeRegister(0x04, mode & 4 ? 23 : 0x23);
+        writeRegister(0x02, 0);
+        writeRegister(0x00, 0);
+        writeRegister(0x07, 1);
+        writeRegister(0x08, mode & 4 ? 12 : 0x12);
+        writeRegister(0x09, value);
+        writeRegister(0x0b, mode);
+        assert.equal(year(), 2000);
+    }
+    assert.throws(() => writeRegister(0x08, 13), /UNSUPPORTED_RTC_ACCESS|month/);
+});
+
 for (const backend of ['reference', 'compiled']) {
     test(`${backend}: a program sets the time as Linux does`, () => {
         // Set mode, divider reset, a new minute, then both registers back.

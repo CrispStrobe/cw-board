@@ -57,7 +57,9 @@ IRQ13 terminal the logic for its errors. The role `reset_port` adds the
 [reset port](I80386DX-BOOT-CPU.md#kernel-vector-setup-and-startup-output). The role `a20_port` adds
 2 MiB from 1 MiB up, which also takes the `a20_gate` and four `as6c4008` chips.
 With both ports, wire `reset_port.a20_keyboard` to the same terminal of the gate.
-Four `as6c8008` chips make it 4 MiB. The two kinds cannot be mixed.
+Four `as6c8008` chips make it 4 MiB. Eight of them make it 8 MiB, with a part of
+the role `xram_bank` between the decoder's selects and theirs, and A22 on it. The
+two kinds cannot be mixed.
 The role `data_pullups` is a resistor pack on the data lines, for an
 [open bus](I80386DX-BOOT-CPU.md#kernel-vector-setup-and-startup-output).
 The role `ide`, or an IRQ14 terminal, is the

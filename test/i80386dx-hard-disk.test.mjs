@@ -563,6 +563,22 @@ test('only the selected drive answers, and a reset selects the first', () => {
     }
 });
 
+test('each drive describes itself by name and size', () => {
+    const disk = new Wired386DXATA({image: diskImage(), ...GEOMETRY, ...pair()});
+    for (const [drive, serial, size] of [[0xa0, 'WIRED386-1', GEOMETRY], [0xb0, 'WIRED386-2', SMALL]]) {
+        disk.write(6, drive);
+        disk.write(7, 0xec);
+        disk.sync(drive);
+        const words = Array.from({length: 256}, () => { const word = disk.peek(0); disk.read(0); return word; });
+        const text = (from, to) => words.slice(from, to).map(word => String.fromCharCode(word >> 8, word & 0xff)).join('');
+        assert.equal(text(27, 47), 'WIRED 386DX ATA DISK'.padEnd(40));
+        assert.equal(text(10, 20), serial.padEnd(20));
+        assert.equal(text(23, 27), '1.0     ');
+        assert.deepEqual({cylinders: words[1], heads: words[3], sectors: words[6]}, size);
+        assert.equal(disk.peek(7), 0x50);
+    }
+});
+
 test('a new command drops INTRQ long enough for another edge', () => {
     const disk = new Wired386DXATA({image: diskImage(), ...GEOMETRY});
     disk.sync(100);

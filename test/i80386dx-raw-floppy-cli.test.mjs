@@ -175,7 +175,7 @@ test('raw floppy CLI adds the INT 15h services on request', context => {
     assert.equal(extended.report.outcome, 'guest-halt');
     assert.deepEqual(extended.report.textScreen, Array(25).fill(''));
     assert.equal(extended.report.postByte, 0x5a);
-    for (const [option, kib] of [['--extended-memory', 2048], ['--extended-memory=4096', 4096]]) {
+    for (const [option, kib] of [['--extended-memory', 2048], ['--extended-memory=4096', 4096], ['--extended-memory=8192', 8192]]) {
         const large = runImage(context, raw => raw.set(assembleRaw(`
             mov ah,88h
             int 15h

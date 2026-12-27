@@ -12,6 +12,8 @@ const STATUS_B = 0x0b;
 const STATUS_C = 0x0c;
 const INTERRUPT_ENABLES = 0x70;
 const INTERRUPT_REQUEST = 0x80;
+const YEAR = 0x09;
+const BINARY = 0x04;
 const CENTURY = 0x32;
 // Divider codes 11x stop the clock. Its first update follows the release by half a second.
 const DIVIDER = 0x70;
@@ -98,7 +100,17 @@ export class Wired386DXRTC {
             throw new CircuitFault('UNSUPPORTED_RTC_MODE', 'the board has no second PIC for IRQ8');
         }
         this.#preview.setState(this.#clock.getState());
-        this.#guard(() => this.#preview.write(register, this.#dividerReset(register, value) ? this.#running(value) : value));
+        this.#guard(() => this.#preview.write(register, this.#dividerReset(register, value) ? this.#running(value) : this.#countable(register, value)));
+    }
+
+    /**
+     * Systems which count years from 1900 write 2000 as 100, in BCD A0h. The data sheet leaves
+     * such a value open, and here the clock keeps the last two digits.
+     */
+    #countable(register, value) {
+        if (register !== 1 || this.#clock.index !== YEAR) return value;
+        if (this.#clock.ram[STATUS_B] & BINARY) return value % 100;
+        return value >= 0xa0 ? value - 0xa0 : value;
     }
 
     #dividerReset(register, value) {
@@ -128,7 +140,7 @@ export class Wired386DXRTC {
             this.#clock.cyclePhase = RTC_PHASES_PER_SECOND / 2;
             this.#clock.periodicPhase = 0;
         }
-        this.#clock.write(register, value);
+        this.#clock.write(register, this.#countable(register, value));
         this.#schedule();
     }
 

@@ -165,8 +165,9 @@ or the debug state, so a run of them tests these once. That took
 session. The Lua script did not change measurably.
 
 16-bit protected and virtual-8086 code have such plans too, which DOS needs once
-a memory manager runs it in virtual-8086 mode. Loads of segment registers are
-planned in virtual-8086 mode only. An instruction whose bytes have not changed
+a memory manager runs it in virtual-8086 mode, and so does real mode while CS or SS
+keeps a 32-bit segment from protected mode, as BSD's boot loaders leave it. Loads of
+segment registers are planned in virtual-8086 and real mode only. An instruction whose bytes have not changed
 keeps its plan when something is written next to it. Starting the installed
 FreeDOS 1.4 from the hard disk and running `DIR` takes
 1,000,001,049 phases. Its host CPU time fell from 67.1 to 72.1 s to 44.2 to
@@ -624,7 +625,13 @@ seven controller result bytes at `0x0510`, and stores the PIC IRQ6
 poll result `0x86` at `0x0518`. The CLI verifies the whole sector and
 POST `0x5A`. Controller setup, READ ID and DMA READ DATA are supported.
 READ ID names the sectors of a track in turn, and an opcode the uPD765
-does not have returns the status 80h without an interrupt. READ TRACK, the
+does not have returns the status 80h without an interrupt. The end of a seek
+discards reset statuses which SENSE INTERRUPT has not fetched, as in
+[QEMU's controller](https://github.com/qemu/qemu/blob/master/hw/block/fdc.c). RECALIBRATE
+gives up after 77 steps like a uPD765; with `systemServices` it makes 80, the
+number of the later [Intel 82078](https://bitsavers.trailing-edge.com/components/intel/_dataSheets/82078_CHMOS_Single-Chip_Floppy_Disk_Controller_Jan94.pdf),
+because NetBSD 1.1 finds no drive when the head stands on the last cylinders.
+Drives 1 to 3 do not exist and never reach track 0. READ TRACK, the
 deleted data and scan commands and drive timing remain separate work.
 
 When SPECIFY turns DMA off, the program moves each byte of a sector through
@@ -1692,10 +1699,18 @@ without the new wire works from port 92h alone.
 places with A21 on their extra address pin. `true` and `0x200000` both mean 2 MiB.
 The chip is modelled on the AS6C8008, which a distributor lists for 2.7 to 5.5 V,
 without its second chip enable. The command line takes the size in KiB, as in
-`--extended-memory=4096`. A larger size would need another decoder, since this
-one has 32 outputs, all in use. `MEM` reports 4,096K of XMS. A Lua 5 script which
+`--extended-memory=4096`. `MEM` reports 4,096K of XMS. A Lua 5 script which
 fills 25,000 tables stops for lack of memory with 2 MiB. With 4 MiB, under
 HDPMI32, it prints the same results as on the host.
+
+`extendedMemory: 0x800000` fits 8 MiB, as two banks of those chips. The decoder's
+32 outputs are all in use, so one more part, `xram_bank`, takes its four selects
+and A22 and passes each select on to the chip in one bank or the other. Addresses
+from 4 to 8 MiB are in the upper bank and the rest in the lower. `MEM` reports
+8,192K of XMS. LPQ1 packs a 12,000-byte file there under HDPMI32 and unpacks it
+again, with the MD5 sum it has on the host. With 4 MiB it stops for lack of
+memory. The boot diskette of OpenBSD 2.2 starts to a shell, where 4 MiB left its
+kernel 340 KB and it hung.
 
 `openBus` lets software probe for hardware which is not there. A resistor pack
 on the 32 data lines, with its common pin at VCC, holds them high while nothing
@@ -1714,7 +1729,7 @@ same 86,356,678 phases (two runs each on a shared host, all within 0.1 s).
 
 Programs with 32-bit DOS extenders run on this board: CWSDPMI, HDPMI32 and
 PMODE/W. An LZOP archive made here passes LZOP's own test and MD5SUM matches the
-host, both with JEMM386 and without. LPQ1 stops for lack of memory, even with 4 MiB.
+host, both with JEMM386 and without. LPQ1 needs 8 MiB.
 
 `keyboardIRQ` moves the console's input from polling to IRQ4. Each byte from
 COM1 goes into the BIOS keyboard queue as it arrives, so typing ahead during
@@ -1747,7 +1762,8 @@ keyboard and a color display. Any other command does nothing, which is this
 board's choice, as the [list](https://aeb.win.tue.nl/linux/kbd/scancodes-11.html)
 it follows does not say what a controller does with commands it lacks. It always
 translates to scan codes of set 1, so a command byte without that bit faults. The keyboard
-answers EDh, EEh, F2h to F6h, FEh and FFh. Its lights and repeat rate have no
+answers EDh, EEh, F0h, F2h to F6h, FEh and FFh. It has scan code set 2 alone and
+asks for a repetition when F0h selects another. Its lights and repeat rate have no
 effect, and a key which is held down only repeats if the sender repeats it.
 
 The ROM's INT 9 handler fills the queue of INT 16h and keeps the shift state
@@ -1834,7 +1850,8 @@ its boot sector uses them on a type 06h partition too. With `rtc`, the setup byt
 signature, or with `boot: true`, the hard disk does. Seeks take no time, and
 the pause between sectors is the disk model's, so its speed says nothing about
 a real drive. How this board splits a doubleword at 1F0h, the width signal and
-some register details have not been checked against the ATA standard. A
+some register details have not been checked against the ATA standard. IDENTIFY
+names the drive `WIRED 386DX ATA DISK`. A
 [drawn circuit](I80386DX-CIRCUIT.md) can have the disk as well.
 
 `hardDisk.second` adds another disk on the same cable, as drive 81h. It takes
@@ -1866,6 +1883,20 @@ blank 39 MiB disk (80 cylinders, 16 heads, 63 sectors). It unpacked all six
 and reported the installation complete after 78,150 million phases, in 59 minutes on a
 busy shared host. That disk then started the board to `C:\>` with upper memory,
 XMS and EMS. Its CD driver found no drive, as the board has none.
+
+Minix 2.0.4 installs itself too, on a board with 4 MiB of extended memory. Its
+`setup` partitions a blank 49 MiB disk (100 cylinders, 16 heads, 63 sectors),
+makes swap space and file systems and copies itself over from the diskette, in 3
+minutes on a shared host. The disk needs a master boot sector before it can
+start the board, which `installboot -m /dev/c0d0 /usr/mdec/masterboot` writes.
+It then starts Minix in 32-bit protected mode to a login, with swap on.
+
+NetBSD 1.1 installs itself as well, with 4 MiB and the same disk geometry. Its
+diskettes label the disk, make the file systems and copy the kernel. The system
+then starts from the disk, where `Load_fd` read the `base11` and `etc11` sets
+from nine 1.2 MB DOS diskettes and `Extract` unpacked them. The next start runs
+`/etc/rc` with its daemons and reaches the login. There `root` got a shell, and
+`halt` stopped the system cleanly.
 
 Setup also uses indexed 16-bit displacements and absolute addresses
 that precede an immediate value. The adapter computes these addresses
@@ -2118,7 +2149,8 @@ A divider reset, codes 6 and 7 in bits 4 to 6 of register A, stops the clock;
 its next second begins half a second after the release. Linux sets the time this
 way: 1.0.9 and 2.0.30 boot to a shell on a board with 4 MiB of extended memory
 and a hard disk, and 1.0.9 partitions, formats and swaps to a second disk. It
-reads the year 00 as 1900. The other divider codes, daylight saving, the square
+reads the year 00 as 1900. NetBSD 1.1 writes the year 2000 as 100, in BCD A0h.
+The data sheet does not define that, and this board keeps the last two digits. The other divider codes, daylight saving, the square
 wave and invalid dates fault. Without the option the board has neither the part
 nor the ports, and its ROM and checkpoints are unchanged.
 
@@ -3087,6 +3119,11 @@ pair ended with identical snapshots:
 | --- | ---: | ---: | ---: | ---: |
 | Minix 2.0.4 `setup` preparing a hard disk, wall time | 400 million | 43.6 s | 16.0 s | 3/3 |
 | Linux 2.0.30, reset to a root shell and `ls`, host CPU | 4,501 million | 64.5 s | 53.6 s | 2/2 |
+
+BSD's boot loaders return to real mode with a 32-bit stack segment, which used to
+take the slow path for every instruction. Loading NetBSD 1.1's kernel from its
+diskette, 330 million phases, fell from 42.5 and 41.7 s to 17.2 and 17.6 s of host CPU
+in two pairs, against `3c7a708f`, with identical snapshots.
 
 Much of a short boot is the JavaScript engine's own warm-up: four identical
 shell-only boots in one process took 3.3 s, 2.3 s, 1.9 s and 1.6 s. V8

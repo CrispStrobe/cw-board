@@ -197,6 +197,21 @@ test('commands to the controller and the keyboard get the answers of an AT', () 
         [0x55, 0, 0x45, 0x01, 0x54, 0x1c, 0xee, 0xfa, 0xab, 0x41, 0xfa, 0xfa, 0xfa, 0xfe, 0xfa, 0xaa].map(byte => byte.toString(16)));
 });
 
+test('the keyboard names its scan code set and keeps to that one', () => {
+    const send = value => `mov al,${value}\n out 60h,al\n call wait_answer\n`;
+    const wired = board(drive(`
+        ${send(0xf0)} ${send(0x02)}
+        ${send(0xf0)} ${send(0x00)} call wait_answer
+        ${send(0xf0)} ${send(0x01)}
+        ${send(0x02)}
+        ${send(0xf4)}
+    `));
+    wired.stepPhase({reset: true});
+    while (wired.snapshot().postByte !== DONE) assert.ok(wired.runPhases(5000).phases < 4e6);
+    assert.deepEqual(Array.from({length: 9}, (_, index) => word(wired, WORDS + index) & 0xff),
+        [0xfa, 0xfa, 0xfa, 0xfa, 0x41, 0xfa, 0xfe, 0xfe, 0xfa]);
+});
+
 test('rare controller commands answer, and unknown ones do nothing', () => {
     const send = (port, ...bytes) => bytes.map(byte => `mov al,${byte}\n out ${port},al\n`).join('');
     const source = drive(`

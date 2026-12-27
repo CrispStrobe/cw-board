@@ -13,7 +13,7 @@ const FIXTURE_KIND = 'i80386dx_fixture';
 const RAM_KIND = '62256';
 const ROM_KIND = '28c256';
 const CHIP_ROLES = new Map([[RAM_KIND, /^(ram\d+|text[0-3])$/], [ROM_KIND, /^rom[0-3]$/],
-    ...[...I80386DX_EXTENDED_CHIPS.values()].map(kind => [kind, /^xram[0-3]$/])]);
+    ...[...I80386DX_EXTENDED_CHIPS.values()].map(kind => [kind, /^xram[0-7]$/])]);
 const BREADBOARD_KIND = 'breadboard';
 const SUPPLY_KINDS = new Set(['vcc', 'gnd']);
 const COLUMNS = {full: 63, half: 30, mini: 17};
@@ -22,11 +22,11 @@ const CHIP_DATA = bitPins('d', 8);
 const FIXTURE_ROLES = new Set(['decode', 'control', 'post', 'inputs', 'latch', 'com1', 'pit', 'pit_clock', 'pit_probe', 'port_b', 'speaker', 'refresh_toggle', 'rtc', 'npx', 'npx_port',
     'pic', 'pic_probe', 'pic_secondary', 'fdc', 'fdc_dma', 'isa_dma', 'isa_dma_page', 'dma', 'dma_peripheral', 'dma_secondary',
     'dma_secondary_page', 'dma_word_peripheral', 'dma_word_peripheral_6', 'dma_word_peripheral_7',
-    'dma_primary_eop', 'dma_secondary_eop', 'hold_switch', 'hlda_probe', 'halt_probe', 'nmi_switch', 'reset_port', 'a20_port', 'a20_gate', 'data_pullups', 'ide', 'cga']);
+    'dma_primary_eop', 'dma_secondary_eop', 'hold_switch', 'hlda_probe', 'halt_probe', 'nmi_switch', 'reset_port', 'a20_port', 'a20_gate', 'xram_bank', 'data_pullups', 'ide', 'cga']);
 // A terminal which only one fixture has. The other fixtures need a role or its id.
 const ROLE_BY_TERMINAL = new Map([
     ['rom_cs_n', 'decode'], ['ram_we_n', 'control'], ['clk2', 'inputs'], ['le', 'latch'], ['irq', 'com1'],
-    ['out0', 'pit'], ['clk', 'pit_clock'], ['gate2', 'port_b'], ['tone', 'speaker'], ['ir0', 'pic'], ['irq6', 'fdc'], ['irq13', 'npx_port'], ['irq14', 'ide'], ['a20_gated', 'a20_gate'], ['a20_open', 'a20_port'], ['cpu_reset', 'reset_port'], ['common', 'data_pullups'], ['pereq', 'npx'], ['dreq2', 'isa_dma'],
+    ['out0', 'pit'], ['clk', 'pit_clock'], ['gate2', 'port_b'], ['tone', 'speaker'], ['ir0', 'pic'], ['irq6', 'fdc'], ['irq13', 'npx_port'], ['irq14', 'ide'], ['a20_gated', 'a20_gate'], ['a20_open', 'a20_port'], ['lane0_n', 'xram_bank'], ['cpu_reset', 'reset_port'], ['common', 'data_pullups'], ['pereq', 'npx'], ['dreq2', 'isa_dma'],
     ['dreq5', 'dma_secondary'], ['ads_n', 'dma'], ['dack5_n', 'dma_word_peripheral'],
     ['dack6_n', 'dma_word_peripheral_6'], ['dack7_n', 'dma_word_peripheral_7']
 ]);
@@ -150,7 +150,7 @@ function assignRoles({parts, netOf}) {
     if (!roles.has('cpu')) refuse('DRAWN_PART', 'the drawing has no 386DX');
 
     // An unnamed chip is known by its select line, and a ROM also by its byte lane.
-    const cpu = roles.get('cpu'), decode = roles.get('decode');
+    const cpu = roles.get('cpu'), selectors = [roles.get('decode'), roles.get('xram_bank')];
     const lanes = new Map(bitPins('d', 32).map((signal, bit) => [i80386DXPackagePin(signal).toLowerCase(), bit >> 3]));
     for (const part of chips) {
         const isROM = part.kind === ROM_KIND;
@@ -160,7 +160,7 @@ function assignRoles({parts, netOf}) {
                 .map(({terminal}) => lanes.get(terminal)).find(value => value !== undefined);
             if (lane !== undefined) role = `rom${lane}`;
         } else {
-            role = netOf(part.id, 'csb').filter(end => end.part === decode)
+            role = netOf(part.id, 'csb').filter(end => selectors.includes(end.part))
                 .map(({terminal}) => /^(x?ram\d+|text\d)_cs_n$/.exec(terminal)?.[1]).find(Boolean);
         }
         assign(part, role ?? refuse('DRAWN_PART', isROM ? `no data pin of "${part.id}" reaches the 386DX` :
@@ -183,9 +183,10 @@ function boardOptions({parts, netOf}, roles) {
         sramBytes = ramChips === 4 && !wide ? 0x10000 : ramChips * 0x8000;
     }
     if (!I80386DX_SRAM_BYTES.includes(sramBytes)) refuse('DRAWN_PART', `${ramChips} SRAM chips do not fill a memory size`);
-    const extendedKinds = new Set([...roles.keys()].filter(role => role.startsWith('xram')).map(role => find(role).kind));
+    const extendedKinds = new Set([...roles.keys()].filter(role => /^xram\d$/.test(role)).map(role => find(role).kind));
     if (extendedKinds.size > 1) refuse('DRAWN_PART', 'the SRAM above 1 MiB mixes two kinds of chip');
-    const [extendedBytes] = [...I80386DX_EXTENDED_CHIPS].find(([, kind]) => extendedKinds.has(kind)) ?? [0x200000];
+    const [chipBytes] = [...I80386DX_EXTENDED_CHIPS].find(([, kind]) => extendedKinds.has(kind)) ?? [0x200000];
+    const extendedBytes = has('xram_bank') ? 0x800000 : chipBytes;
     const interrupts = has('pic') && netOf(roles.get('pic'), 'inta_n').length > 0;
     return {
         sramBytes, com1: has('com1'), pit: has('pit'), speaker: has('speaker'), refreshTimer: has('refresh_toggle'), haltCycle: has('halt_probe'), rtc: has('rtc'), pic: has('pic'), interrupts, atPIC: has('pic_secondary'), npx: has('npx'), npxPort: has('npx_port'), nmi: has('nmi_switch'),
