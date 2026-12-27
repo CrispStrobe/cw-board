@@ -492,6 +492,7 @@ export function runDirectInstructions(cpu, store, limit, interruptPending, planF
             } else if (operation === INPUT) {
                 const port = cpu.edx & 0xffff, value = store.pollPort(port, 1, completed + length - store.completed);
                 if (value < 0) break;
+                if (store.paused) limit = 0;
                 cpu._setReg8(0, value);
                 eip = next;
                 describe(last, 'io-read', port, 1);

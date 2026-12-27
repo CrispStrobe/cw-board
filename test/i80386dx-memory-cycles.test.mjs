@@ -927,6 +927,83 @@ test('clock, keyboard status, display and POST ports join a batch at the phase t
     }
 });
 
+test('interrupts through the secondary PIC join a batch', () => {
+    // The clock interrupts the handler of COM1 on IR12 only under special full nesting, and the timer interrupts both.
+    const save = 'push ax\npush dx\n', leave = 'pop dx\npop ax\niret\n';
+    const end = `
+        ${out(0xa0, 0x20, 0x0b)}
+        in al,dx
+        out 80h,al
+        cmp al,0
+        jne ended
+        ${out(0x20, 0x20)}
+    ended:
+        ${leave}`;
+    const handlers = {
+        0x20: `${save}inc bl\n${seen(0x40)}${out(0x20, 0x20)}${leave}`,
+        0x70: `${save}inc bh\n${out(0x70, 0x0c)}${seen(0x71)}${seen(0x71)}${end}`,
+        0x74: `${save}${seen(0x3fa)}
+            push cx
+            mov cx,60
+            sti
+        linger:
+            loop linger
+            cli
+            pop cx
+            ${end}`
+    };
+    const source = icw4 => `
+        xor ax,ax
+        mov ds,ax
+        mov ss,ax
+        mov sp,8000h
+        mov bx,0
+        ${Object.keys(handlers).map((vector, i) => `
+            mov word ptr [${vector * 4}],${0x800 + i * 0x100}
+            mov word ptr [${vector * 4 + 2}],0f000h`).join('')}
+        ${out(0x20, 0x11)}${out(0x21, 0x20, 4, icw4, 0xfa)}${out(0xa0, 0x11)}${out(0xa1, 0x70, 2, 1, 0xee)}
+        ${out(0x43, 0x34)}${out(0x40, 250, 0)}
+        ${out(0x70, 0x0a)}${out(0x71, 0x23)}${out(0x70, 0x0b)}${out(0x71, 0x42)}${out(0x3fc, 8)}
+        sti
+    again:
+        ${out(0x3f9, 0, 2)}
+        mov cx,40
+    wait_loop:
+        loop wait_loop
+        jmp again
+    `;
+    const editWires = wires => wires.map(link => link.from === 'com1' && link.fromTerminal === 'irq' ?
+        {from: 'inputs', fromTerminal: 'gnd', to: 'pic', toTerminal: 'ir4'} :
+        link.to === 'pic_secondary' && link.toTerminal === 'ir4' ? {...link, from: 'com1', fromTerminal: 'irq'} : link);
+    for (const icw4 of [0x01, 0x11]) {
+        const rom = program(source(icw4));
+        Object.values(handlers).forEach((handler, i) => rom.set(assembleRaw(handler, 0x800 + i * 0x100), 0x800 + i * 0x100));
+        const options = {pit: true, speaker: true, refreshTimer: true, pic: true, atPIC: true, interrupts: true, com1: true, rtc: true,
+            rom, editWires};
+        for (const [stepped, budgets] of [['reference', [1000]], ['compiled', BUDGETS], ['compiled', [250, 97]], ['compiled', [4096]]]) {
+            const vectors = new Set();
+            let nested = false;
+            const {state, direct, acknowledged} = compare(options, {
+                limit: 60000, stepped, budgets,
+                before(board) {
+                    const {cpu, picSecondary} = board.snapshot();
+                    vectors.add(cpu.lastVector);
+                    nested ||= picSecondary.isr === 0x11;
+                }
+            });
+            assert.equal(state.fault, null);
+            assert.ok(state.cpu.interruptCount > 100, String(state.cpu.interruptCount));
+            // Both controllers count a vector of the secondary one.
+            assert.ok(acknowledged > state.cpu.interruptCount, String(acknowledged));
+            assert.ok(direct * 4 / state.phases > 0.85, String(direct * 4 / state.phases));
+            if (budgets === BUDGETS) {
+                assert.deepEqual([0x20, 0x70, 0x74].filter(vector => !vectors.has(vector)), []);
+                assert.equal(nested, icw4 === 0x11);
+            }
+        }
+    }
+});
+
 test('protected code reads the timer and sets interrupt masks at the tick it does so', () => {
     // OUTSB reads its byte before the port cycle, and INSB writes its byte afterwards.
     const rom = createProtectedModeROM({timerWork: `

@@ -2330,7 +2330,7 @@ export function createI80386DXMemoryBoard({
     // unwaited memory cycle a fixed result: four phases, one word, no device
     // access except those which move no interrupt or DMA request: COM1 line-status
     // polls and sent bytes, floppy command and result bytes, DMA channel setup,
-    // 387 transfers without an error, timer counts, disk status without an interrupt,
+    // 387 transfers without an error, timer counts, disk status,
     // CGA registers, clock bytes, the keyboard controller's status, POST codes, and
     // PIC masks and EOIs without a request. An interrupt acknowledge is as regular.
     // Batches carry out such cycles directly and publish the closing levels of the last one.
@@ -2522,8 +2522,17 @@ export function createI80386DXMemoryBoard({
                 }
                 return value >>> 0;
             },
-            // Both acknowledge beats. Nothing else raises a request before the next batch.
-            acknowledgeInterrupt: () => controller.acknowledge(),
+            // Both acknowledge beats. Nothing but a further request in the
+            // secondary PIC, on IR2, raises one before the next batch.
+            acknowledgeInterrupt() {
+                const cascaded = secondary !== null && controller._serviceable() === SECONDARY_PIC_LEVEL;
+                const vector = controller.acknowledge();
+                if (!cascaded) return vector;
+                const own = secondary.acknowledge();
+                dropSecondaryInterrupt();
+                samplePIC();
+                return own;
+            },
             // The levels at the start of the next cycle, or -1.
             sampleCoprocessor() {
                 if (this.memoryOnly || !coprocessorQuiet()) return -1;
@@ -2569,7 +2578,10 @@ export function createI80386DXMemoryBoard({
                     const register = address - ATA_PORT_BASE;
                     if (!ata.readsQuietly(register, width)) return -1;
                     const value = ata.peek(register);
-                    if (register === 0) ata.read(0);
+                    if (ata.releasesRequest(register)) {
+                        ata.read(register);
+                        this.releaseRequest();
+                    } else if (register === 0) ata.read(0);
                     return value;
                 }
                 if (diskette && (address & ~7) === FDC_PORT_BASE) {
@@ -2590,8 +2602,8 @@ export function createI80386DXMemoryBoard({
                     return display.peek(address & 15);
                 }
                 if (dateClock && (address & ~1) === RTC_BASE) {
-                    if (!dateClock.readsQuietly(address & 1)) return -1;
                     dateClock.sync(this.accessPhase(ahead));
+                    if (dateClock.releasesRequest(address & 1)) this.releaseRequest();
                     return dateClock.read(address & 1);
                 }
                 if (restart && (address & ~7) === RESET_PORT_BASE && restart.matches(address & 7)) {
@@ -2600,6 +2612,11 @@ export function createI80386DXMemoryBoard({
                     return restart.peek(address & 7);
                 }
                 return address === COM1_BASE + 5 && uart && !uart.overrun ? uart.peek(5) : -1;
+            },
+            // The next phase drives a request which this instruction lowers.
+            releaseRequest() {
+                peripheralOutputsDirty = true;
+                this.paused = true;
             },
             // The phase which ends the cycle of an access.
             accessPhase(ahead) {
@@ -2716,8 +2733,9 @@ export function createI80386DXMemoryBoard({
         // and each instruction uses this object several times.
         Object.defineProperties(direct, {
             available: {get: () => models.every(chip => chip.usesRegisteredModel)},
-            // A vector from the secondary PIC moves the cascade lines and IR2.
-            interruptCascaded: {get: () => secondary !== null && controller._serviceable() === SECONDARY_PIC_LEVEL},
+            // Nothing answers the cascade address of a secondary PIC which is not set up.
+            interruptUnanswered: {get: () => secondary !== null && !picInitialized(secondary) &&
+                controller._serviceable() === SECONDARY_PIC_LEVEL},
             interruptLevel: {get: () => Number(controller.intActive)}
         });
         return permuted.length ? withPermutedChips() : direct;

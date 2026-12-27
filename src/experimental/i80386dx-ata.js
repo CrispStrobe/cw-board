@@ -166,11 +166,11 @@ export class Wired386DXATA {
     // Up to the last word of a sector, the data port only moves the buffer on.
     #movesOn(direction, width) { return width === 2 && this.#offers(direction) && this.#disk.wordIndex < SECTOR_WORDS - 1; }
 
-    /** Whether a read leaves INTRQ and the status as they are. */
-    readsQuietly(register, width) {
-        if (register === 0) return this.#movesOn('read', width);
-        return register !== STATUS || !(this.#disk._irqPending || this.#disk._irqOutput);
-    }
+    /** Whether a read leaves the status as it is. */
+    readsQuietly(register, width) { return register !== 0 || this.#movesOn('read', width); }
+
+    /** Whether a read lowers INTRQ, as the status register does. */
+    releasesRequest(register) { return register === STATUS && (this.#disk._irqPending || this.#disk._irqOutput); }
     writesQuietly(width) { return this.#movesOn('write', width); }
 
     inspect() {
