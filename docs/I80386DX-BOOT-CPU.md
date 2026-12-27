@@ -1675,7 +1675,7 @@ which on its own expects a machine that has just been powered on. FreeDOS
 restarts to its prompt this way. A PC with every option has a longer bootstrap
 than fits below the keyboard service, so the ROM then holds it at F000:3A00
 instead of F000:0800. INT 17h reports a time-out, an
-I/O error and no paper, because there is no printer. DOS then shows its usual error for `PRN`.
+I/O error and no paper unless the board has the [printer port](#printer-port). DOS then shows its usual error for `PRN`.
 
 `resetPort` adds the part of an AT keyboard controller which programs use to
 restart the machine. Command FEh at port 64h raises RESET of the CPU and its
@@ -2300,6 +2300,48 @@ nor the ports, and its ROM and checkpoints are unchanged.
 
 ```sh
 node --test test/i80386dx-rtc.test.mjs
+```
+
+## Printer port
+
+`printer: true` adds the first parallel port of a PC at 378h to 37Ah, the part
+`lpt`, and a printer at the end of its cable, the part `printer`. The byte goes
+over the eight data wires, STROBE# hands it over, and BUSY and ACK# answer. The
+printer is busy for 512 phases and then pulses ACK# for 64, about 16,000
+characters a second. `board.drainPrinter()` returns the bytes it has taken, and
+`board.setPrinter({online, paper})` takes it off line or its paper out. The
+option needs the JavaScript bus.
+
+With a PIC, IRQ7 follows ACK# while control bit 4 is set, so its edge comes as
+the pulse ends. Resistors at both ends hold the lines of an open cable high.
+A port without a printer therefore reads as busy. INIT# is low after a reset,
+which also keeps the printer busy until software writes 0Ch to the control port.
+
+With `floppyBIOS` the option also needs `systemServices`. INT 17h then prints a
+byte, initializes the printer and reads its status. The equipment word counts
+one printer, and the BIOS data area has the port at 0408h and the time-out at
+0478h. Other printer numbers still report a time-out, an I/O error and no paper.
+The register bits and the results of INT 17h follow
+[HelpPC](https://stanislavs.org/helppc/parallel_port.html) and the
+[IBM 5160 listing](https://sharktastica.co.uk/resources/docs/IBM_6139821_5155-5160-Tech-Ref_1986.pdf).
+The printer's times, the ones in the unused register bits and the level of IRQ7
+between pulses are this board's choices. The printer adds no line feeds and
+ignores SELECT IN#.
+
+On an installed FreeDOS 1.4, `COPY` to `LPT1` and redirection to `PRN` and `LPT1`
+print whole files. The `lp` driver of Linux 2.0.30 finds the port at 378h and
+prints with the checksum of the file unchanged, by polling and with
+`tunelp -i 7`. The driver looks at BUSY before it sleeps, and at the usual speed
+the printer was ready each time, so no interrupt came. With a copy of the printer
+slowed to 8,192 phases a byte and `tunelp -i 7 -c 1`, 5,575 bytes and the table of
+interrupts took 11,145 interrupts and arrived unchanged.
+
+On the command line, `--save-print=path` with `--system-services` adds the port
+and writes the printed bytes to a new file at the end of the run. Without the
+option the board, its ROM and its checkpoints are unchanged.
+
+```sh
+node --test test/i80386dx-printer-port.test.mjs
 ```
 
 ## Second PIC
