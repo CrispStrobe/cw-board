@@ -9,6 +9,7 @@ import {setImmediate as yieldPhaseBatch} from 'node:timers/promises';
 import {once} from 'node:events';
 import {CircuitFault} from '../src/experimental/digital-circuit.js';
 import {createLanWorld} from '../src/net/world.js';
+import {ADLIB_SAMPLE_RATE, AdLibSynthesizer} from '../src/experimental/i80386dx-adlib.js';
 import {terminalKeystrokes} from '../src/experimental/i80386dx-keystrokes.js';
 import {
     createI80386DX8237ROM, createI80386DX8237WordROM, createI80386DX8237WordWrapROM, createI80386DXFloppyDemoImage, createI80386DXFloppyROM,
@@ -146,6 +147,8 @@ if (!process.argv.includes('--experimental')) {
     const savePicture = pictureOptions[0]?.slice('--save-picture='.length);
     const printOptions = process.argv.filter(arg => arg === '--save-print' || arg.startsWith('--save-print='));
     const savePrint = printOptions[0]?.slice('--save-print='.length);
+    const soundOptions = process.argv.filter(arg => arg === '--save-sound' || arg.startsWith('--save-sound='));
+    const saveSound = soundOptions[0]?.slice('--save-sound='.length);
     const networkOptions = process.argv.filter(arg => arg === '--network' || arg.startsWith('--network='));
     const networkJumpers = networkOptions[0]?.split('=')[1];
     const network = networkJumpers === undefined ? networkOptions.length > 0 :
@@ -264,6 +267,9 @@ if (!process.argv.includes('--experimental')) {
     } else if (printOptions.length && (!systemServices || nativeBusPath !== undefined || printOptions.length > 1 || !savePrint)) {
         console.error('Use one --save-print=path with --system-services and the JavaScript bus.');
         process.exitCode = 1;
+    } else if (soundOptions.length && (!imagePath || nativeBusPath !== undefined || soundOptions.length > 1 || !saveSound)) {
+        console.error('Use one --save-sound=path.wav with --floppy-image and the JavaScript bus.');
+        process.exitCode = 1;
     } else if (networkOptions.length && (!imagePath || nativeBusPath !== undefined || networkOptions.length > 1 || !network)) {
         console.error('Use one --network or --network=0xPORT,IRQ with --floppy-image and the JavaScript bus.');
         process.exitCode = 1;
@@ -301,7 +307,7 @@ if (!process.argv.includes('--experimental')) {
     else if (imagePath) await runFloppyImage(netBackend, cpuPackage, imagePath, {
         phaseBudget, ramKiB, timing, serialReplies, serialUntil, serialMatch, saveFloppy, progressPhases, freedosShell,
         nextFloppyPaths, hardDiskPath, hardDiskCHS, saveHardDisk, bootHardDisk, secondDiskPath, secondDiskCHS, saveSecondDisk,
-        saveCheckpoint, resumeCheckpoint, nativeBusPath, nativeUARTPath, nativePITPath, speaker, refreshTimer, keyboard, rtc, rtcSeconds, atPIC, npx, systemServices, extendedMemory, openBus, textScreen, cga, vga, savePicture, savePrint, network, terminal, terminalBudget: budgetOptions.length ? phaseBudget : Infinity
+        saveCheckpoint, resumeCheckpoint, nativeBusPath, nativeUARTPath, nativePITPath, speaker, refreshTimer, keyboard, rtc, rtcSeconds, atPIC, npx, systemServices, extendedMemory, openBus, textScreen, cga, vga, savePicture, savePrint, saveSound, network, terminal, terminalBudget: budgetOptions.length ? phaseBudget : Infinity
     });
     else if (floppyWrite || floppyBIOSWrite) runFloppyWrite(netBackend, cpuPackage, floppyBIOSWrite);
     else if (floppyBoot) runFloppyBoot(netBackend, cpuPackage);
@@ -390,6 +396,25 @@ function writeNewFile(path, bytes) {
     }
 }
 
+/** A WAV file with one channel of 16 bits. */
+function encodeWave(samples) {
+    const rate = Math.round(ADLIB_SAMPLE_RATE), data = Buffer.alloc(samples.length * 2), header = Buffer.alloc(44);
+    samples.forEach((sample, index) => data.writeInt16LE(Math.round(sample * 32767), index * 2));
+    header.write('RIFF', 0);
+    header.writeUInt32LE(36 + data.length, 4);
+    header.write('WAVEfmt ', 8);
+    header.writeUInt32LE(16, 16);
+    header.writeUInt16LE(1, 20);
+    header.writeUInt16LE(1, 22);
+    header.writeUInt32LE(rate, 24);
+    header.writeUInt32LE(rate * 2, 28);
+    header.writeUInt16LE(2, 32);
+    header.writeUInt16LE(16, 34);
+    header.write('data', 36);
+    header.writeUInt32LE(data.length, 40);
+    return Buffer.concat([header, data]);
+}
+
 /** A router with DHCP and DNS at 10.0.0.1 and a web server, www.lan. Nothing reaches the real network. */
 function joinSimulatedLAN(board) {
     const world = createLanWorld();
@@ -402,7 +427,7 @@ function joinSimulatedLAN(board) {
 async function runFloppyImage(netBackend, cpuPackage, path, {
     phaseBudget, ramKiB, timing, serialReplies, serialUntil, serialMatch, saveFloppy, progressPhases, freedosShell,
     nextFloppyPaths, hardDiskPath, hardDiskCHS, saveHardDisk, bootHardDisk, secondDiskPath, secondDiskCHS, saveSecondDisk,
-    saveCheckpoint, resumeCheckpoint, nativeBusPath, nativeUARTPath, nativePITPath, speaker, refreshTimer, keyboard, rtc, rtcSeconds, atPIC, npx, systemServices, extendedMemory, openBus, textScreen, cga, vga, savePicture, savePrint, network, terminal, terminalBudget
+    saveCheckpoint, resumeCheckpoint, nativeBusPath, nativeUARTPath, nativePITPath, speaker, refreshTimer, keyboard, rtc, rtcSeconds, atPIC, npx, systemServices, extendedMemory, openBus, textScreen, cga, vga, savePicture, savePrint, saveSound, network, terminal, terminalBudget
 }) {
     const startup = timing ? performance.now() : 0;
     let floppyImage, floppyGeometry;
@@ -438,7 +463,7 @@ async function runFloppyImage(netBackend, cpuPackage, path, {
         process.exitCode = 1;
         return;
     }
-    let board, restored;
+    let board, restored, synthesizer;
     try {
         if (resumeCheckpoint && statSync(resumeCheckpoint).size > 16 * 1024 * 1024 + (hardDisk?.image.length ?? 0) + (hardDisk?.second?.image.length ?? 0)) {
             throw new RangeError(`wired checkpoint exceeds 16 MiB${hardDisk ? ' and the hard-disk images' : ''}`);
@@ -450,9 +475,10 @@ async function runFloppyImage(netBackend, cpuPackage, path, {
             if (!modules.has(path)) modules.set(path, new WebAssembly.Module(readFileSync(path)));
             return modules.get(path);
         };
+        if (saveSound) synthesizer = new AdLibSynthesizer(restored?.phases);
         board = createI80386DXMemoryBoard({
             enabled: true, netBackend, cpuPackage, sramBytes: ramKiB * 1024, atDMA: true, floppy: true, pit: true, speaker, refreshTimer, rtc, rtcSeconds, atPIC, npx, systemServices, extendedMemory, openBus, resetPort: systemServices && nativeBusPath === undefined,
-            cga, vga, printer: savePrint !== undefined, network, keyboard, keyboardIRQ: systemServices && nativeBusPath === undefined,
+            cga, vga, printer: savePrint !== undefined, network, adlib: saveSound !== undefined, onAdLib: synthesizer && ((...write) => synthesizer.write(...write)), keyboard, keyboardIRQ: systemServices && nativeBusPath === undefined,
             pic: true, interrupts: true, com1: true, floppyBIOS: true, floppyImage, floppyGeometry,
             floppyWritable: saveFloppy !== undefined, hardDisk, checkpoint: restored,
             nativeBusModule: loadKernel(nativeBusPath),
@@ -612,6 +638,16 @@ async function runFloppyImage(netBackend, cpuPackage, path, {
             report.savedPrint = {path: savePrint, bytes: printed.length};
         } catch (error) {
             console.error(`Could not save the printed bytes: ${error.message}`);
+            process.exitCode = 1;
+        }
+    }
+    if (saveSound) {
+        const samples = synthesizer.render(result.phases);
+        try {
+            writeNewFile(saveSound, encodeWave(samples));
+            report.savedSound = {path: saveSound, seconds: samples.length / ADLIB_SAMPLE_RATE, ...synthesizer.report()};
+        } catch (error) {
+            console.error(`Could not save the sound: ${error.message}`);
             process.exitCode = 1;
         }
     }

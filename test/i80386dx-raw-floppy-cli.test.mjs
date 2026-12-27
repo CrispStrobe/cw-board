@@ -201,6 +201,44 @@ test('raw floppy CLI joins a simulated LAN', context => {
     assert.match(refused.stderr, /Use one --network/);
 });
 
+test('raw floppy CLI saves the sound of an AdLib card', context => {
+    const directory = mkdtempSync(join(tmpdir(), 'wired-386dx-sound-'));
+    context.after(() => rmSync(directory, {recursive: true, force: true}));
+    const path = join(directory, 'tone.wav');
+    const {status, report} = runImage(context, raw => raw.set(assembleRaw(`
+        xor ax,ax
+        mov ds,ax
+        cld
+        mov si,offset tone
+        mov cx,10
+    next:
+        mov dx,388h
+        lodsb
+        out dx,al
+        inc dx
+        lodsb
+        out dx,al
+        loop next
+        mov cx,0ffffh
+    hold:
+        loop hold
+        cli
+        hlt
+    tone:
+        db 20h, 1, 40h, 10h, 60h, 0f0h, 80h, 77h, 0a0h, 98h, 23h, 1, 43h, 0, 63h, 0f0h, 83h, 77h, 0b0h, 31h
+    `, 0x7c00)), '--phase-budget=3000000', `--save-sound=${path}`);
+    assert.equal(status, 0);
+    assert.equal(report.adlib.keys, 1);
+    const wave = readFileSync(path);
+    assert.deepEqual([wave.toString('latin1', 0, 4), wave.readUInt32LE(24), wave.length - 44], ['RIFF', 49716, wave.readUInt32LE(40)]);
+    assert.equal((wave.length - 44) / 2, Math.floor(report.phases / 192));
+    assert.equal(wave.readInt16LE(44), 0);
+    assert.ok(new Int16Array(wave.buffer.slice(wave.byteOffset + 44, wave.byteOffset + wave.length)).slice(-1000).some(sample => sample > 5000));
+    const refused = spawnSync(process.execPath, [cli, '--experimental', '--floppy-image=boot.img', '--save-sound'], {encoding: 'utf8'});
+    assert.equal(refused.status, 1);
+    assert.match(refused.stderr, /Use one --save-sound/);
+});
+
 test('raw floppy CLI saves the picture of a VGA mode', context => {
     const directory = mkdtempSync(join(tmpdir(), 'wired-386dx-picture-'));
     context.after(() => rmSync(directory, {force: true, recursive: true}));

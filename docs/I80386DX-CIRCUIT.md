@@ -35,7 +35,7 @@ they keep working with an engine which does not have it.
 
 The fixtures are the decoder, bus controller, inputs, POST latch, UART,
 PIT, PIC, port 61h, speaker, real-time clock, DMA controllers, floppy controller,
-hard disk, printer port, printer, network card, reset port, A20 port, A20 gate and data bus resistors of the memory board. They are
+hard disk, printer port, printer, network card, AdLib card, reset port, A20 port, A20 gate and data bus resistors of the memory board. They are
 ideal parts with the pins listed by `describeTopology()`, not single chips
 from a catalogue.
 
@@ -71,6 +71,7 @@ The role `lpt`, or an IRQ7 terminal, is the
 The role `lan`, or a `lan_irq` terminal, is the
 [network card](I80386DX-BOOT-CPU.md#network-card). Its interrupt goes where the
 wire does, and the `network` option sets its port and station address.
+The role `adlib` is the [AdLib card](I80386DX-BOOT-CPU.md#adlib-card).
 An address latch turns on
 [pipelining](I80386DX-BUS.md#address-pipelining).
 

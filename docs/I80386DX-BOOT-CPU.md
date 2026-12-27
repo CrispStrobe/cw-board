@@ -2393,6 +2393,54 @@ checkpoints are unchanged.
 node --test test/i80386dx-network.test.mjs
 ```
 
+## AdLib card
+
+`adlib: true` adds an AdLib sound card, the part `adlib`, at ports 388h and 389h.
+It has the YM3812's address latch, its registers and its two timers. Programs
+find the card by the timers, which count in steps of 80 and 320 microseconds. The
+status port also shows the low bits which tell a YM3812 from later chips, and the
+data port reads FFh. The chip's interrupt is not connected, and its RESET pin is
+on the board's reset wire. The option needs the JavaScript bus.
+
+The registers follow
+[Jeffrey S. Lee's guide](http://www.shipbrook.net/jeff/sb.html) and the
+[ModdingWiki](https://www.shikadi.net/moddingwiki/OPL_chip). The card takes every
+write at once, though programs wait after each one for a real chip.
+
+The board makes no sound itself. `onAdLib(register, value, phase)` reports each
+write to a register except the ones that only clear the timer flags, and a board
+from a checkpoint first reports the registers as they stand. Like `onSpeaker` it
+may run before the snapshot reaches that phase. `AdLibSynthesizer` in
+`i80386dx-adlib.js` turns the writes into samples:
+
+```js
+const synthesizer = new AdLibSynthesizer();
+const board = createI80386DXMemoryBoard({...options, adlib: true,
+    onAdLib: (register, value, phase) => synthesizer.write(register, value, phase)});
+// Mono samples from -1 to 1 at ADLIB_SAMPLE_RATE, up to this phase.
+const samples = synthesizer.render(board.snapshot().phases);
+```
+
+It uses the repository's YM3812 model, so pitches and note lengths are right but
+the timbre is approximate: rhythm mode, key scale level, tremolo and vibrato are
+missing. `report()` lists the use of rhythm mode.
+
+FastDoom 1.3.0 plays Freedoom's music on it, after its setup program has saved
+"Adlib" as the music card. At the start of E1M1 the melody and bass notes have the
+times and pitches of the MIDI file in the WAD, about a tenth of a semitone flat.
+With "Adlib" also set for the sound effects the game did not start: it ran with
+interrupts off while the timer's and the keyboard's stayed pending. Playing
+samples at 11,025 Hz through this chip probably needs more timer interrupts than
+the board can serve.
+
+On the command line, `--save-sound=path.wav` with `--floppy-image` adds the card
+and writes its sound to a new file at the end of the run. Without the option the
+board, its ROM and its checkpoints are unchanged.
+
+```sh
+node --test test/i80386dx-adlib.test.mjs
+```
+
 ## Second PIC
 
 `atPIC: true` adds the second 8259 of an AT at ports A0h and A1h, the part
