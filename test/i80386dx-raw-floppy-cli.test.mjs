@@ -142,12 +142,34 @@ test('raw floppy CLI saves the picture of the color graphics adapter', context =
     assert.equal(bytes.length, header.length + 320 * 200 * 3);
     assert.deepEqual([...bytes.subarray(header.length, header.length + 9)], [0, 0, 0, 0xff, 0x55, 0xff, 0, 0, 0]);
     for (const [flags, message] of [
-        [['--cga'], /Use --cga with --system-services/], [['--system-services', `--save-picture=${picture}`], /Use one --save-picture/]
+        [['--cga'], /Use --cga with --system-services/], [['--vga'], /Use --vga without --cga/],
+        [['--vga', '--cga', '--system-services'], /Use --vga without --cga/],
+        [['--system-services', `--save-picture=${picture}`], /Use one --save-picture/]
     ]) {
         const refused = spawnSync(process.execPath, [cli, '--experimental', '--floppy-image=boot.img', ...flags], {encoding: 'utf8'});
         assert.equal(refused.status, 1);
         assert.match(refused.stderr, message);
     }
+});
+
+test('raw floppy CLI saves the picture of a VGA mode', context => {
+    const directory = mkdtempSync(join(tmpdir(), 'wired-386dx-picture-'));
+    context.after(() => rmSync(directory, {force: true, recursive: true}));
+    const picture = join(directory, 'screen.ppm');
+    const {status, report} = runImage(context, raw => raw.set(assembleRaw(`
+        mov ax,13h
+        int 10h
+        mov ax,0c2ch
+        mov cx,1
+        mov dx,0
+        int 10h
+        hlt
+    `, 0x7c00)), '--system-services', '--vga', '--phase-budget=3000000', `--save-picture=${picture}`);
+    assert.equal(status, 0);
+    assert.deepEqual(report.savedPicture, {path: picture, mode: 0x13, width: 320, height: 200});
+    const header = 'P6 320 200 255\n', bytes = readFileSync(picture);
+    assert.equal(bytes.length, header.length + 320 * 200 * 3);
+    assert.deepEqual([...bytes.subarray(header.length, header.length + 9)], [0, 0, 0, 0xff, 0xff, 0, 0, 0, 0]);
 });
 
 test('raw floppy CLI adds the INT 15h services on request', context => {

@@ -757,7 +757,7 @@ export class I80386DXBootCPU {
                         let address = 0, value = 0;
                         while (index < stop && offset + index <= cache.limit) {
                             const next = (cache.base + offset + index) >>> 0;
-                            const byte = store.read(next, 1);
+                            const byte = store.readCode(next);
                             if (byte < 0) break;
                             address = next;
                             value = byte;

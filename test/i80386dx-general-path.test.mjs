@@ -108,6 +108,9 @@ function wiredCPU(bytes, {direct = null, waits = () => 0, options = {}} = {}) {
         stamps: new Int32Array(STAMP_LINES), decoded: createDecodedInstructions(), fetched: createFetchedInstructions(),
         begin() { this.completed = this.lockedAt = 0; },
         peekCode: () => -1,
+        readCode(address) { return this.read(address, 1); },
+        readBack(kind, address, width) { return this.read(address, width); },
+        answersFromPicture: () => false,
         canWrite: address => direct(address),
         read(address, width) {
             if (!direct(address)) return -1;

@@ -1,0 +1,290 @@
+import {VGACard} from '../vga-card.js';
+import {RTC_PHASES_PER_SECOND} from './i80386dx-rtc.js';
+import {VGAMemory} from './vga-memory.js';
+
+export const VGA_PORT_BASE = 0x3c0;
+export const VGA_PORT_COUNT = 32;
+export const VGA_MEMORY_BASE = 0xa0000;
+const VGA_MEMORY_END = 0xc0000;
+const PLANE_BYTES = 0x10000;
+// Ports as offsets from 3C0h.
+const ATTRIBUTE = 0x00, MISC = 0x02, SEQUENCER_INDEX = 0x04, SEQUENCER = 0x05, DAC_DATA = 0x09, FEATURE = 0x0a,
+    GRAPHICS_INDEX = 0x0e, CRTC_INDEX = 0x14, CRTC = 0x15, STATUS = 0x1a;
+const INDEX_PORTS = new Set([SEQUENCER_INDEX, GRAPHICS_INDEX, CRTC_INDEX]);
+const PALETTE_SOURCE = 0x20;
+const DISPLAY_OFF = 0x01, RETRACE = 0x08;
+const CURSOR_FRAMES = 8, BLINK_FRAMES = 16;
+const PHASES_PER_FRAME = Math.round(RTC_PHASES_PER_SECOND / 70);
+// A frame of 80-column text, for registers which describe none.
+const DEFAULT_FRAME = {total: 449, shown: 400, retraceStart: 412, retraceEnd: 414};
+
+/**
+ * The registers of a VGA on the wired bus, the four planes of its memory and the picture they make.
+ * The retrace bits follow from the registers and the board's phases alone, so the card needs no
+ * attention between two accesses. It answers to the ports of a color monitor only.
+ */
+export class Wired386DXVGA {
+    #card = new VGACard(RTC_PHASES_PER_SECOND);
+    // The card's fields are the registers which the memory looks at.
+    #memory = new VGAMemory({getVideoState: () => this.#card});
+    #paletteShown = false;
+    #phases = 0;
+    #frame = null;
+    #revision = 0;
+    #shown = null;
+
+    reset(phases) {
+        this.#card.reset();
+        this.#paletteShown = false;
+        this.sync(phases);
+        this.#changed();
+    }
+
+    sync(phases) { this.#phases = phases; }
+
+    /** The value of a port, without the effects of reading it. */
+    peek(register) {
+        const card = this.#card;
+        switch (register) {
+            case ATTRIBUTE: return card._attrIndex | (this.#paletteShown ? PALETTE_SOURCE : 0);
+            case MISC:
+            case FEATURE: return 0;
+            case SEQUENCER_INDEX: return card._seqIndex;
+            case DAC_DATA: return card.dac[card._dacReadIndex * 3 + card._dacPhase];
+            case GRAPHICS_INDEX: return card._gcIndex;
+            case CRTC_INDEX: return card._crtcIndex;
+            case STATUS: return this.#status();
+            default: return card.read(register);
+        }
+    }
+
+    /** Status and palette data are the ports which a read changes. */
+    read(register) {
+        if (register === STATUS || register === DAC_DATA) this.#card.read(register);
+    }
+
+    write(register, value) {
+        const card = this.#card;
+        if (register === ATTRIBUTE && card._attrFlipFlop === 0) this.#paletteShown = (value & PALETTE_SOURCE) !== 0;
+        if (register === CRTC && card._crtcIndex < 8 && card.crtc[0x11] & 0x80) {
+            // Locked registers. Only the top bit of the line compare gets through.
+            if (card._crtcIndex !== 7) return;
+            value = (card.crtc[7] & ~0x10) | (value & 0x10);
+        }
+        card.write(register, value);
+        if (!INDEX_PORTS.has(register)) this.#changed();
+    }
+
+    #changed() {
+        this.#frame = null;
+        this.#revision++;
+    }
+
+    /** Whether the card answers a memory cycle at this address. */
+    decodes(address) {
+        if (address < VGA_MEMORY_BASE || address >= VGA_MEMORY_END || !(this.#card.misc & 2)) return false;
+        switch ((this.#card.gc[6] >>> 2) & 3) {
+            case 0: return true;
+            case 1: return address < 0xb0000;
+            case 2: return address >= 0xb0000 && address < 0xb8000;
+            default: return address >= 0xb8000;
+        }
+    }
+
+    /** Little-endian bytes from the lowest address on, one after the other as on an 8-bit card. */
+    readMemory(address, width) {
+        let value = 0;
+        for (let i = 0; i < width; i++) value |= this.#memory.read(address + i) << (i * 8);
+        return value >>> 0;
+    }
+
+    writeMemory(address, width, value) {
+        for (let i = 0; i < width; i++) this.#memory.write(address + i, (value >>> (i * 8)) & 0xff);
+        this.#revision++;
+    }
+
+    #measureFrame() {
+        const {crtc, seq, misc} = this.#card, overflow = crtc[7];
+        const tall = (low, bit8, bit9) => low | ((overflow >> bit8) & 1) << 8 | ((overflow >> bit9) & 1) << 9;
+        const dots = seq[1] & 1 ? 8 : 9;
+        const clock = (((misc >> 2) & 3) === 1 ? 28322000 : 25175000) / (seq[1] & 8 ? 2 : 1);
+        const wide = crtc[0] > crtc[1];
+        const line = (wide ? crtc[0] + 5 : 100) * (wide ? dots / clock : 8 / 25175000) * RTC_PHASES_PER_SECOND;
+        const active = wide ? (crtc[1] + 1) / (crtc[0] + 5) : 0.8;
+        const total = tall(crtc[6], 0, 5) + 2, shown = tall(crtc[0x12], 1, 6) + 1, retraceStart = tall(crtc[0x10], 2, 7);
+        // The end only has the low four bits of its line.
+        const retraceEnd = retraceStart + ((((crtc[0x11] & 15) - retraceStart) & 15) || 16);
+        const fits = shown <= retraceStart && retraceStart < total;
+        return {line, active, ...(fits ? {total, shown, retraceStart, retraceEnd} : DEFAULT_FRAME)};
+    }
+
+    #status() {
+        const {line, active, total, shown, retraceStart, retraceEnd} = this.#frame ??= this.#measureFrame();
+        const lines = (this.#phases / line) % total, row = Math.floor(lines);
+        return (row >= shown || lines - row >= active ? DISPLAY_OFF : 0) |
+            (row >= retraceStart && row < retraceEnd ? RETRACE : 0);
+    }
+
+    get #layout() {
+        const {crtc, seq, gc} = this.#card;
+        const text = !(gc[6] & 1), dots = text && !(seq[1] & 1) ? 9 : 8;
+        const lines = (crtc[0x12] | (crtc[7] & 2) << 7 | (crtc[7] & 0x40) << 3) + 1;
+        const double = crtc[9] & 0x80 ? 2 : 1, cell = (crtc[9] & 31) + 1;
+        const start = crtc[0x0c] << 8 | crtc[0x0d];
+        const shift = crtc[0x14] & 0x40 ? 2 : crtc[0x17] & 0x40 ? 0 : 1;
+        return {text, dots, lines, double, cell, start, shift, columns: crtc[1] + 1, pitch: crtc[0x13] * 2};
+    }
+
+    /** The codes of the characters on the screen, row by row, or null in a graphics mode. */
+    get text() {
+        const {text, lines, cell, start, shift, columns, pitch} = this.#layout;
+        if (!text || !this.#card.crtc[1]) return null;
+        return Array.from({length: Math.floor(lines / cell)}, (_, row) => Array.from({length: columns}, (__, column) =>
+            this.#memory.planes[0][((start + row * pitch + column) << shift) & 0xffff]));
+    }
+
+    /**
+     * The picture as RGBA pixels, one for each of the mode, or null before a program sets one. The
+     * same object comes back as long as the picture has not changed.
+     */
+    render(phases) {
+        if (!this.#card.crtc[1]) return null;
+        const frame = Math.floor(phases / PHASES_PER_FRAME);
+        const cursorOn = !(Math.floor(frame / CURSOR_FRAMES) & 1), blinkOn = !(Math.floor(frame / BLINK_FRAMES) & 1);
+        const last = this.#shown;
+        if (last?.revision === this.#revision && (!last.cursor || last.cursorOn === cursorOn) &&
+            (!last.blinks || last.blinkOn === blinkOn)) return last.picture;
+        this.#shown = {revision: this.#revision, cursorOn, blinkOn, ...this.#draw(cursorOn, blinkOn)};
+        return this.#shown.picture;
+    }
+
+    #draw(cursorOn, blinkOn) {
+        const {crtc, seq, gc, attr} = this.#card, {planes} = this.#memory, layout = this.#layout;
+        const {text, dots, lines, double, cell, start, shift, columns, pitch} = layout;
+        const direct = !text && (gc[5] & 0x40) !== 0, paired = !text && !direct && (gc[5] & 0x20) !== 0;
+        const perCell = direct ? 4 : dots;
+        const width = columns * perCell;
+        // Lines which a graphics mode only repeats are left out.
+        const repeat = text ? 1 : (crtc[0x17] & 3) === 3 ? double * cell : double;
+        const height = Math.floor(lines / repeat);
+        const rgba = new Uint8Array(width * height * 4), pixels = new Uint32Array(rgba.buffer);
+        const colors = this.#colors(direct);
+        const picture = {mode: modeNumber({text, direct, paired, columns, height, interleaved: !(crtc[0x17] & 1)}), width, height, rgba};
+        // A stopped sequencer or CRTC and a palette open to the CPU blank the screen.
+        if (seq[1] & 0x20 || (seq[0] & 3) !== 3 || !(crtc[0x17] & 0x80) || !this.#paletteShown) {
+            pixels.fill(colors.black);
+            return {picture};
+        }
+        const compare = crtc[0x18] | (crtc[7] & 0x10) << 4 | (crtc[9] & 0x40) << 3;
+        const panned = attr[0x13] & 15, bytePan = (crtc[8] >> 5) & 3;
+        const pan = direct ? (panned & 7) >> 1 : dots === 9 ? (panned > 7 ? 0 : panned + 1) : panned & 7;
+        const row = new Uint8Array(width + perCell);
+        const cursorAt = (crtc[0x0e] << 8 | crtc[0x0f]) + ((crtc[0x0b] >> 5) & 3);
+        const cursorFrom = crtc[0x0a] & 31, cursorTo = crtc[0x0b] & 31, cursorUsed = text && !(crtc[0x0a] & 0x20) && cursorFrom <= cursorTo;
+        const blinking = (attr[0x10] & 8) !== 0, wideLines = (attr[0x10] & 4) !== 0;
+        const fonts = [(seq[3] & 3) << 14 | (seq[3] & 0x10) << 9, (seq[3] & 0x0c) << 12 | (seq[3] & 0x20) << 8];
+        const enabled = attr[0x12] & 15;
+        let cursor = false, blinks = false;
+        for (let y = 0; y < height; y++) {
+            const line = y * repeat, split = line > compare;
+            const scan = split ? line - compare - 1 : line + (crtc[8] & 31) * double;
+            const inCell = Math.floor((scan % (double * cell)) / double);
+            const still = split && (attr[0x10] & 0x20) !== 0;
+            const first = (split ? 0 : start) + Math.floor(scan / (double * cell)) * pitch + (still ? 0 : bytePan);
+            const skip = still ? 0 : pan;
+            for (let column = 0, x = 0; column < columns + (skip ? 1 : 0); column++, x += perCell) {
+                const counter = first + column;
+                let at = (counter << shift) & 0xffff;
+                if (!(crtc[0x17] & 1)) at = (at & ~0x2000) | (inCell & 1) << 13;
+                if (!(crtc[0x17] & 2)) at = (at & ~0x4000) | (inCell & 2) << 13;
+                const p0 = planes[0][at], p1 = planes[1][at];
+                if (text) {
+                    let ink = p1 & 15, paper = p1 >> 4;
+                    if (blinking) {
+                        if (paper > 7) {
+                            blinks = true;
+                            if (!blinkOn) ink = paper & 7;
+                        }
+                        paper &= 7;
+                    }
+                    let glyph = planes[2][fonts[(p1 >> 3) & 1] + p0 * 32 + inCell];
+                    // Line-drawing characters reach into the ninth column, and so does the cursor.
+                    let joined = wideLines && p0 >= 0xc0 && p0 < 0xe0;
+                    if (cursorUsed && counter === cursorAt && inCell >= cursorFrom && inCell <= cursorTo) {
+                        cursor = true;
+                        if (cursorOn) {
+                            glyph = 0xff;
+                            ink = p1 & 15;
+                            joined = true;
+                        }
+                    }
+                    for (let bit = 0; bit < 8; bit++) row[x + bit] = glyph & (0x80 >> bit) ? ink : paper;
+                    if (dots === 9) row[x + 8] = joined && glyph & 1 ? ink : paper;
+                    continue;
+                }
+                const p2 = planes[2][at], p3 = planes[3][at];
+                if (direct) {
+                    row[x] = p0;
+                    row[x + 1] = p1;
+                    row[x + 2] = p2;
+                    row[x + 3] = p3;
+                } else if (paired) {
+                    for (let pair = 0; pair < 4; pair++) {
+                        const down = 6 - pair * 2;
+                        row[x + pair] = ((p0 >> down) & 3 | ((p2 >> down) & 3) << 2) & enabled;
+                        row[x + 4 + pair] = ((p1 >> down) & 3 | ((p3 >> down) & 3) << 2) & enabled;
+                    }
+                } else {
+                    for (let bit = 0; bit < 8; bit++) {
+                        const down = 7 - bit;
+                        row[x + bit] = ((p0 >> down) & 1 | ((p1 >> down) & 1) << 1 | ((p2 >> down) & 1) << 2 | ((p3 >> down) & 1) << 3) & enabled;
+                    }
+                }
+            }
+            for (let x = 0, to = y * width; x < width; x++) pixels[to++] = colors.table[row[x + skip]];
+        }
+        return {picture, cursor, blinks};
+    }
+
+    /** Pixels for the values which the planes give, through the attribute registers and the DAC. */
+    #colors(direct) {
+        const {attr, dac, dacMask} = this.#card;
+        const bytes = new Uint8Array(257 * 4), table = new Uint32Array(bytes.buffer);
+        const wide = level => (level << 2) | (level >> 4);
+        for (let value = 0; value < 256; value++) {
+            let index = value;
+            if (!direct) {
+                index = attr[value & 15] & 0x3f;
+                if (attr[0x10] & 0x80) index = (index & 15) | (attr[0x14] & 3) << 4;
+                index |= (attr[0x14] & 12) << 4;
+            }
+            index = (index & dacMask) * 3;
+            bytes.set([wide(dac[index]), wide(dac[index + 1]), wide(dac[index + 2]), 255], value * 4);
+        }
+        bytes[256 * 4 + 3] = 255;
+        return {table, black: table[256]};
+    }
+
+    getState() {
+        const {planes, latches} = this.#memory;
+        return {registers: this.#card.getState(), paletteShown: this.#paletteShown, planes: planes.map(plane => plane.slice()), latches: latches.slice()};
+    }
+
+    setState({registers, paletteShown, planes, latches}) {
+        if (planes?.length !== 4 || planes.some(plane => !(plane instanceof Uint8Array) || plane.length !== PLANE_BYTES)) throw new TypeError('VGA planes');
+        this.#card.setState(registers);
+        this.#paletteShown = paletteShown;
+        planes.forEach((plane, index) => this.#memory.planes[index].set(plane));
+        this.#memory.latches.set(latches);
+        this.#changed();
+    }
+}
+
+/** The BIOS number of the mode, or of the nearest one for a mode which programs make themselves. */
+function modeNumber({text, direct, paired, columns, height, interleaved}) {
+    if (text) return columns > 40 ? 3 : 1;
+    if (direct) return 0x13;
+    if (paired) return 4;
+    if (interleaved) return 6;
+    return columns <= 40 ? 0x0d : height <= 200 ? 0x0e : height <= 350 ? 0x10 : 0x12;
+}

@@ -59,6 +59,57 @@ report:
     hlt
 `;
 
+// A program which draws into the memory of an absent display, and the last bytes of SRAM.
+const DRAW = `
+    xor ax,ax
+    mov ds,ax
+    mov ax,0d000h
+    mov es,ax
+    mov ax,9001h
+    db 8eh, 0e0h
+    cld
+    mov bp,3
+frame:
+    xor di,di
+    mov ax,bp
+    mov cx,40
+    db 0f3h
+    stosw
+    mov cx,9
+    db 0f3h, 66h, 0abh
+    mov si,7c00h
+    mov cx,21
+    db 0f3h
+    movsb
+    mov cx,30
+dot:
+    mov [600h],cx
+    mov es:[di],cl
+    mov es:[di+3],cx
+    db 26h, 66h, 89h, 45h, 1
+    inc word ptr es:[di]
+    cmp [600h],cx
+    jne failed
+    cmp word ptr es:[di],0ffffh
+    jne failed
+    add di,3
+    loop dot
+    db 64h, 0c7h, 6, 0efh, 0ffh, 34h, 12h
+    db 64h, 80h, 3eh, 0efh, 0ffh, 34h
+    jne failed
+    dec bp
+    jnz frame
+    mov al,5ah
+    jmp report
+failed:
+    mov al,0ffh
+report:
+    out 80h,al
+    hlt
+`;
+
+// Writes to empty memory which direct batches carried out.
+let dropped = 0;
 // Reads of empty memory and of absent ports which direct batches carried out.
 let direct = 0, directPorts = 0;
 const counted = new WeakSet();
@@ -66,7 +117,12 @@ const {runMemoryCycles} = I80386DXPGA.prototype;
 I80386DXPGA.prototype.runMemoryCycles = function(limit, interruptLevel, store) {
     if (!counted.has(store)) {
         counted.add(store);
-        const {read, pollPort} = store;
+        const {read, write, pollPort} = store;
+        store.write = function(address, width, value) {
+            const taken = write.call(this, address, width, value);
+            if (taken && address >= 0xd0000 && address < 0xe0000) dropped++;
+            return taken;
+        };
         store.read = function(address, width) {
             if (address >= 0xd0000 && address < 0xe0000) direct++;
             return read.call(this, address, width);
@@ -143,6 +199,23 @@ for (const [hardware, options] of [['plain', {}], ['full', FULL], ['pipelined', 
         assert.deepEqual(compiled, reference);
     });
 }
+
+test('direct batches drop writes to empty memory at the phase the nets do', () => {
+    for (const options of [{}, FULL]) {
+        dropped = 0;
+        const stepped = start(DRAW, options), batched = start(DRAW, options);
+        let state = batched.snapshot();
+        for (let turn = 0; state.postByte === null || state.cpu.status !== 'halted'; turn++) {
+            assert.ok(state.phases < 120000);
+            state = batched.runPhases(BUDGETS[turn % BUDGETS.length]);
+            while (stepped.snapshot().phases < state.phases) stepped.stepPhase();
+            assert.deepEqual(state, stepped.snapshot());
+        }
+        assert.equal(state.postByte, PASS);
+        assert.ok(dropped > 300, String(dropped));
+        assert.deepEqual(finish(start(DRAW, {...options, netBackend: 'reference'})), finish(start(DRAW, options)));
+    }
+});
 
 test('direct batches and checkpoints keep every phase', () => {
     direct = 0;

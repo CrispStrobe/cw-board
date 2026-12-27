@@ -1741,6 +1741,14 @@ Direct batches read empty memory too. JEMM386 scans 192 KiB of it a byte at a
 time, and the start to the prompt fell from 11.4 to 7.0 s of host CPU for the
 same 86,356,678 phases (two runs each on a shared host, all within 0.1 s).
 
+They drop writes to empty memory as well. DOS games made for VGA draw at A0000h
+without a check for the display. Each such write used to go over the nets, and
+the next batch then discarded every decoded instruction. Up to a point 120
+million phases after their start, Flappy Bird went from 50.8 to 29.1 s of host
+CPU and Smiley from 60.5 to 30.3 s, boot included (means of two alternated runs
+on a shared host). Both end in the same state as before. They need the `vga` card
+below for a picture.
+
 Programs with 32-bit DOS extenders run on this board: CWSDPMI, HDPMI32 and
 PMODE/W. An LZOP archive made here passes LZOP's own test and MD5SUM matches the
 host, both with JEMM386 and without. LPQ1 needs 8 MiB.
@@ -1844,6 +1852,46 @@ memory at BC000h, snow, the light pen and BIOS text pages above 0 are left out.
 6845. The register tables and BIOS details have not been checked against a real
 card.
 
+OpenGEM 6 with its CGA driver runs in 640 by 200 pixels, from a second hard disk and
+with CuteMouse 2.1. Its desktop, menus and disk windows follow the PS/2 mouse, and its
+`2048.APP` starts from its icon and plays with the arrow keys. GEM takes no notice of the
+first click after it starts, wherever the pointer is.
+
+`vga` adds a VGA with 256 KiB in four planes instead, at A0000h to BFFFFh and
+ports 3C0h to 3DFh. It cannot be combined with `cga`, and with the floppy BIOS it
+needs `systemServices` and COM1. The card keeps the planes itself, so its memory is
+not on the SRAM chips. `renderDisplay()` works as with `cga` and shows text
+in 720 by 400 pixels.
+
+The ROM starts the card in mode 3 and offers INT 10h for modes 0 to 6 and 0Dh to
+13h: pages, scrolling, characters, strings, pixels, palette and DAC, fonts
+of 8, 14 and 16 lines, loaded characters, and the information calls AH=12h, 1Ah and 1Bh.
+AX=1112h gives 50 rows of text. The register values and calls follow the tables of
+SeaBIOS's [VGA BIOS](https://raw.githubusercontent.com/coreboot/seabios/master/vgasrc/stdvgamodes.c)
+and [Ralf Brown's list](http://www.ctyme.com/intr/rb-0221.htm); the program is this
+board's own. Only page 0 of the 80-column text with 25 rows is copied to COM1.
+
+These parts are left out: mode 7 and the ports at 3B0h, text with 200 or 350 lines,
+saving the state with AH=1Ch, the table of saved pointers at 40:A8h, a background
+color for characters in mode 13h, DMA into the window, and wait states. Program code in
+the window runs over the nets, which is slow. The retrace times follow the phases,
+which is this board's choice, and nothing has been checked against a real card.
+
+On the command line the card is `--vga`, with `--system-services`, and
+`--save-picture` works as above.
+
+These programs from the FreeDOS
+[games](https://www.ibiblio.org/pub/micro/pc-stuff/freedos/files/repositories/latest/games/)
+were started on the card from a second hard disk, with 8 MiB. Flappy Bird, Smiley,
+Space Invaders, EV4DE and Nibbles were seen in play. Dungeons of Noudar got as far as
+its loading screen, SaysWho to its board, Block Drop to its instructions, Hangman to
+its list of vocabularies and Vitetris to its game screen. NetHack 5.0.0 draws its first
+level, after a start of 1,500 to 3,000 million phases. Emeritus Pong shows its menu, but
+a page fault ends it when a game starts; its manual asks for a newer processor. EW Snake ends
+in a protection fault: where the AC flag cannot be changed, as on a 386, its processor
+test reads CR0, which the extender's ring 3 does not allow. With the `cga` card Zmiy, Sudoku86, Four in a Row
+and Simple Senet play. Linux 1.0.9 and FreeBSD 2.0.5 use the VGA for their text consoles.
+
 `hardDisk` adds an IDE hard disk as drive 80h, with ports 1F0h to 1F7h and 3F6h
 and its interrupt on IRQ14. It takes a raw image with its geometry, as in
 `{image, cylinders, heads, sectors}`, up to 1,024 cylinders of 16 heads and 63
@@ -1905,6 +1953,14 @@ minutes on a shared host. The disk needs a master boot sector before it can
 start the board, which `installboot -m /dev/c0d0 /usr/mdec/masterboot` writes.
 It then starts Minix in 32-bit protected mode to a login, with swap on.
 
+`setup /usr` then unpacked the binaries and the system sources from three and two
+diskettes. Minix's own `format -v` formatted and verified a diskette full of random
+data, which read back as F6h throughout. `make` in `/usr/src/tools` compiled the kernel,
+its servers and `init` in the guest, about 40,000 million phases, and the image was
+copied to `/minix/own`. The next start reports `Loading Minix own.` and reaches a shell.
+Without a set clock the board starts in 2000, so `make` takes every newer source as
+changed.
+
 NetBSD 1.1 installs itself as well, with 4 MiB and the same disk geometry. Its
 diskettes label the disk, make the file systems and copy the kernel. The system
 then starts from the disk, where `Load_fd` read the `base11` and `etc11` sets
@@ -1924,7 +1980,8 @@ installer partitioned and labelled the disk, and unpacked the `bin` distribution
 from a DOS partition on a second hard disk. After F1 in its boot manager the system
 starts from the disk to a login, where `root` got a shell. `halt` leaves the file
 system clean, and the next key restarts the board, from which FreeBSD comes up again.
-Without a CGA font file the installer reports `Unable to load font` and goes on.
+With the `cga` card the installer reports `Unable to load font` and goes on. With `vga`
+it starts without that message.
 
 Setup also uses indexed 16-bit displacements and absolute addresses
 that precede an immediate value. The adapter computes these addresses
@@ -2139,8 +2196,12 @@ option has no measurable cost: two FreeDOS runs of a thousand million phases too
 `--refresh-timer`, which needs `--speaker`. Without the option counter 1 is
 refused and bit 4 reads low.
 
-Counter 2 has the same modes as counter 0. A direct
-batch also stops before each OUT2 edge. Without the option the board has
+Counter 2 has the same modes as counter 0. Direct batches run across its edges
+and put the level on the OUT2 net afterwards, so `onSpeaker` may be called before
+the snapshot reaches the phase it names. The game SaysWho leaves the counter at
+some 60 kHz while it plays: 60 million such phases took about 32 s of CPU time when each
+edge ended a batch, and about 1 s now, with the same final state (one run each on a
+shared host). Without the option the board has
 neither the parts nor the port, and its checkpoints are unchanged. The option
 needs the JavaScript PIT. In modes 1 and 5, raising port B bit 0 triggers
 counter 2.
@@ -3175,8 +3236,13 @@ under FreeBSD. FreeBSD 2.0.5, from its hard disk to a login prompt in 2,500 mill
 phases, took 135.0 and 129.1 s of host CPU at `461ddff3`, 117.3 and 112.4 s with
 the changes above, and 109.2 and 103.9 s with this one. Taking the disk's commands and
 the last word of each sector into batches as well gave no repeatable gain, a mean of
-103.9 s before and 103.5 s after in four pairs, and was dropped. Most of the phases
-still on the nets there fall around the timer's output edges.
+103.9 s before and 103.5 s after in four pairs, and was dropped. So was
+setting the accessed and dirty bits of page tables in batches. It took a quarter of
+the remaining phases off the nets, 859,115 to 651,493, but five pairs averaged 105.4 s
+before and 103.2 s after with overlapping ranges, and five pairs of the Linux 1.0.9
+start 43.4 and 43.2 s. About a fifth of the phases still on the nets fall around the
+timer's output edges. The rest are spread over those updates, disk ports, wakeups from
+HLT and the disk's own events.
 
 BSD's boot loaders return to real mode with a 32-bit stack segment, which used to
 take the slow path for every instruction. Loading NetBSD 1.1's kernel from its

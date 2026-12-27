@@ -1068,6 +1068,61 @@ test('disk commands and whole transfers agree with a stepped board beside their 
     }
 });
 
+test('accessed and dirty bits of fresh pages are set at the phase a stepped board sets them', () => {
+    // Pages 4000h to 6000h lose their accessed and dirty bits, and so does the directory entry on every round.
+    const rom = createProtectedModeROM({timerWork: `
+        push es
+        push bx
+        push cx
+        push si
+        push di
+        mov ax,10h
+        mov es,ax
+        mov cx,6
+    renew:
+        push cx
+        mov bx,2000h
+        and word ptr [bx],0ff9fh
+        mov bx,3010h
+        and word ptr [bx],0ff9fh
+        and word ptr [bx+4],0ff9fh
+        and word ptr [bx+8],0ff9fh
+        db 0fh, 20h, 0d8h
+        db 0fh, 22h, 0d8h
+        test cx,1
+        jz strings
+        mov ax,[4100h]
+        mov [4102h],ax
+        inc word ptr [5100h]
+        xchg ax,[6100h]
+        jmp renewed
+    strings:
+        mov si,4ffch
+        mov di,5ffch
+        mov cx,4
+        cld
+        db 0f3h
+        movsw
+    renewed:
+        pop cx
+        dec cx
+        jnz renew
+        pop di
+        pop si
+        pop cx
+        pop bx
+        pop es
+    `});
+    const options = {pit: true, speaker: true, pic: true, interrupts: true, dma: true, rom};
+    for (const [stepped, budgets] of [['reference', [1000]], ['compiled', BUDGETS], ['compiled', [11, 97, 503]], ['compiled', [4096]]]) {
+        const {state, batched} = compare(options, {limit: 150000, stepped, budgets});
+        assert.equal(state.fault, null);
+        assert.equal(state.postByte, PROTECTED.exitPost);
+        const entries = sram(batched, 0x3010, 12);
+        assert.ok([0, 4, 8].every(at => entries[at] & 0x20), String(entries));
+    }
+});
+
 test('protected code reads the timer and sets interrupt masks at the tick it does so', () => {
     // OUTSB reads its byte before the port cycle, and INSB writes its byte afterwards.
     const rom = createProtectedModeROM({timerWork: `

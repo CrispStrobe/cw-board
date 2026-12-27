@@ -154,6 +154,54 @@ test('batches of every length give the clock-stepped waveform', () => {
     }
 });
 
+test('batches run across the edges of counter 2 in every mode', () => {
+    const latch = [...out(0x43, 0x80), 0xe4, 0x42, 0xe6, 0x80];
+    const portB = [0xe4, 0x61, 0xe6, 0x80];
+    for (const [control, count] of [
+        [0xb6, 2], [0xb6, 3], [0xb6, 9], [0xb6, 40], [0xb6, 0x1234], [0xb7, 0x15], [0xb7, 0x20],
+        [0xb4, 2], [0xb4, 5], [0xb5, 0x12], [0xb0, 30], [0xb2, 30], [0xb8, 30], [0xba, 30]
+    ]) {
+        const program = [
+            ...out(0x43, control), ...out(0x42, count & 0xff), ...out(0x42, count >> 8),
+            ...out(0x61, 1), ...pause, ...latch, ...portB,  // Counting without a sound
+            ...out(0x61, 3), ...pause, ...latch, ...portB,
+            ...out(0x42, 11), ...out(0x42, 0), ...pause,    // A new count while it sounds
+            ...out(0x61, 2), ...pause, ...portB,            // The gate stops it, or not
+            ...out(0x61, 3), ...pause, ...latch, ...portB
+        ];
+        for (const hardware of [{}, {pic: true, com1: true, dma: true, refreshTimer: true}]) {
+            const name = `${control.toString(16)} ${count}`;
+            const stepped = createBoard('reference', program, hardware);
+            const expected = run(stepped.board, 1);
+            for (const budget of [7, 5000]) {
+                const {board, edges} = createBoard('compiled', program, hardware);
+                assert.deepEqual(run(board, budget), expected, name);
+                assert.deepEqual(edges, stepped.edges, name);
+            }
+        }
+    }
+});
+
+test('a checkpoint between deferred edges holds their levels', () => {
+    const program = [...out(0x43, 0xb6), ...out(0x42, 6), ...out(0x42, 0), ...enable, ...pause, ...pause, ...pause, ...pause, ...disable];
+    const whole = createBoard('compiled', program), expected = run(whole.board);
+    const {board, edges} = createBoard('compiled', program);
+    let checks = 0;
+    while (board.snapshot().phases < expected.phases - 1000) {
+        board.runPhases(701);
+        while (!board.canCheckpoint()) board.stepPhase();
+        const single = createBoard('compiled', program).board;
+        while (single.snapshot().phases < board.snapshot().phases) single.stepPhase();
+        const checkpoint = board.saveCheckpoint(), before = edges.length;
+        assert.deepEqual(new Map(checkpoint.drives), new Map(single.saveCheckpoint().drives));
+        const rest = createBoard('compiled', program, {checkpoint});
+        assert.deepEqual(run(rest.board), expected);
+        assert.deepEqual([...edges.slice(0, before), ...rest.edges], whole.edges);
+        checks++;
+    }
+    assert.ok(checks > 5);
+});
+
 test('a checkpoint during the beep continues it', () => {
     const whole = createBoard('compiled', beep);
     const expected = run(whole.board);
