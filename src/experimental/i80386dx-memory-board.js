@@ -55,6 +55,7 @@ import {RESET_PORT_BASE, Wired386DXResetPort} from './i80386dx-reset-port.js';
 import {Wired386DXKeyboardPort} from './i80386dx-keyboard-port.js';
 import {CGA_MEMORY_BYTES, CGA_PORT_BASE, CGA_PORT_COUNT, Wired386DXCGA} from './i80386dx-cga.js';
 import {VGA_PORT_BASE, VGA_PORT_COUNT, Wired386DXVGA} from './i80386dx-vga.js';
+import {assembleWiredVGA, createWiredVGAFonts, WIRED_VGA_SETUP_ENTRY} from './i80386dx-vga-rom.js';
 import {assembleCGARings, assembleWiredCGA, createWiredCGAFont, WIRED_CGA_FONT, WIRED_CGA_SETUP_ENTRY} from './i80386dx-cga-rom.js';
 import {assembleWiredMouse, WIRED_MOUSE_SETUP_ENTRY} from './i80386dx-mouse-rom.js';
 import {assembleWiredScan, WIRED_SCAN_SETUP_ENTRY} from './i80386dx-scan-rom.js';
@@ -310,7 +311,7 @@ function biosDataWordInterrupt(address) {
     ];
 }
 
-export function createI80386DXFloppyBootROM({cascade = true, int13 = false, floppyGeometry, serialTeletype = false, sramBytes = 0x10000, pit = false, refreshTimer = false, rtc = false, atPIC = false, npx = false, npxPort = npx && atPIC, systemServices = false, resetPort = false, keyboardIRQ = false, keyboard = false, mouse = false, cga = false, extendedMemory = false, hardDisk = null} = {}) {
+export function createI80386DXFloppyBootROM({cascade = true, int13 = false, floppyGeometry, serialTeletype = false, sramBytes = 0x10000, pit = false, refreshTimer = false, rtc = false, atPIC = false, npx = false, npxPort = npx && atPIC, systemServices = false, resetPort = false, keyboardIRQ = false, keyboard = false, mouse = false, cga = false, vga = false, extendedMemory = false, hardDisk = null} = {}) {
     if (!I80386DX_SRAM_BYTES.includes(sramBytes)) throw new RangeError('SRAM must be 64, 128, 256 or 640 KiB');
     const rom = createI80386DXBootROM();
     const diskette = int13 ? wiredDisketteParameters(floppyGeometry) : null;
@@ -393,6 +394,7 @@ export function createI80386DXFloppyBootROM({cascade = true, int13 = false, flop
         ] : []),
         ...(keyboard ? [0x9a, WIRED_SCAN_SETUP_ENTRY & 0xff, WIRED_SCAN_SETUP_ENTRY >>> 8, 0x00, 0xf0] : []),
         ...(cga ? [0x9a, WIRED_CGA_SETUP_ENTRY & 0xff, WIRED_CGA_SETUP_ENTRY >>> 8, 0x00, 0xf0] : []),
+        ...(vga ? [0x9a, WIRED_VGA_SETUP_ENTRY & 0xff, WIRED_VGA_SETUP_ENTRY >>> 8, 0x00, 0xf0] : []),
         ...(mouse ? [0x9a, WIRED_MOUSE_SETUP_ENTRY & 0xff, WIRED_MOUSE_SETUP_ENTRY >>> 8, 0x00, 0xf0] : []),
         // Keep IRQ0, IRQ1 and IRQ4 masked while the bootstrap waits on the floppy IRQ.
         ...(int13 && (pit || keyboardIRQ || keyboard) ? [
@@ -445,6 +447,10 @@ export function createI80386DXFloppyBootROM({cascade = true, int13 = false, flop
             rom.set(assembleWiredCGA(videoVector), WIRED_CGA_SETUP_ENTRY);
             rom.set(low, WIRED_CGA_FONT);
             rom.set(high, highBase);
+        }
+        if (vga) {
+            rom.set(assembleWiredVGA(videoVector), WIRED_VGA_SETUP_ENTRY);
+            for (const [place, glyphs] of createWiredVGAFonts()) rom.set(glyphs, place);
         }
         if (mouse) rom.set(assembleWiredMouse(extendedMemory ? WIRED_EXTENDED_ENTRY : WIRED_SYSTEM_ENTRY), WIRED_MOUSE_SETUP_ENTRY);
     }
@@ -800,6 +806,7 @@ export function createI80386DXMemoryBoard({
     if (cga && floppyBIOS && !systemServices) throw new RangeError('cga with floppyBIOS requires systemServices');
     if (typeof vga !== 'boolean') throw new TypeError('vga');
     if (vga && cga) throw new RangeError('vga and cga answer to the same ports');
+    if (vga && floppyBIOS && !systemServices) throw new RangeError('vga with floppyBIOS requires systemServices');
     if (vga && nativeBusModule !== undefined) throw new RangeError('vga requires the JavaScript bus');
     if (typeof openBus !== 'boolean') throw new TypeError('openBus');
     if (openBus && nativeBusModule !== undefined) throw new RangeError('openBus requires the JavaScript bus');
@@ -833,11 +840,12 @@ export function createI80386DXMemoryBoard({
     if (diskGeometry?.boot && !floppyBIOS) throw new RangeError('hardDisk.boot requires floppyBIOS');
     const serialTeletype = floppyBIOS && com1 === true;
     if (keyboard && floppyBIOS && !serialTeletype) throw new RangeError('keyboard with floppyBIOS requires COM1 for its text service');
+    if (vga && floppyBIOS && !serialTeletype) throw new RangeError('vga with floppyBIOS requires COM1 for its text service');
     if (cga && floppyBIOS && !serialTeletype) throw new RangeError('cga with floppyBIOS requires COM1 for its text service');
     const diskette = floppy ? new Wired386DXFloppy(floppyImage, floppyGeometry, floppyWritable, {recalibratesFully: systemServices}) : null;
     if (rom === undefined) {
         rom = floppyBIOS
-            ? createI80386DXFloppyBootROM({cascade: atDMA, int13: true, floppyGeometry: diskette.geometry, serialTeletype, sramBytes, pit, refreshTimer, rtc, atPIC, npx, npxPort, systemServices, resetPort, keyboardIRQ, keyboard, mouse, cga, extendedMemory, hardDisk: diskGeometry})
+            ? createI80386DXFloppyBootROM({cascade: atDMA, int13: true, floppyGeometry: diskette.geometry, serialTeletype, sramBytes, pit, refreshTimer, rtc, atPIC, npx, npxPort, systemServices, resetPort, keyboardIRQ, keyboard, mouse, cga, vga, extendedMemory, hardDisk: diskGeometry})
             : createI80386DXBootROM();
     }
     const cpuOptions = {enabled, interrupts, nmi, hold, serialTeletype, floppyBIOS, atPIC, pipelining, haltCycle, npx, npxPort, systemServices, wordPort: hardDisk ? ATA_PORT_BASE : null, nativeBusModule};
@@ -895,7 +903,7 @@ export function createI80386DXMemoryBoard({
     const dateClock = !rtc ? null : new Wired386DXRTC({
         seconds: rtcSeconds, interrupts: atPIC, memoryKiB: sramBytes >>> 10, extendedKiB: extendedBytes >>> 10,
         disketteType: floppyBIOS ? wiredDisketteParameters(diskette.geometry).type : 0,
-        equipment: (diskette ? 0x01 : 0) | (npx ? 0x02 : 0) | (cga ? 0x20 : 0), hardDisks: !hardDisk ? 0 : diskGeometry.second ? 2 : 1
+        equipment: (diskette ? 0x01 : 0) | (npx ? 0x02 : 0) | (cga || vga ? 0x20 : 0), hardDisks: !hardDisk ? 0 : diskGeometry.second ? 2 : 1
     });
     const coprocessor = npx ? new Wired386DXNPX() : null;
     const coprocessorPort = npxPort ? new Wired386DXNPXPort() : null;
