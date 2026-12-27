@@ -2384,7 +2384,9 @@ OpenBSD 2.2 finds the card at 300h and IRQ10 as `ed2`, an NE2000. It pings the
 router, resolves `www.lan` and fetches 256 KiB over HTTP with the MD5 unchanged.
 The `ne` driver of Linux 2.0.30, from the `net.i` diskette of Slackware 3.3, finds
 the card at 300h and IRQ3 by itself. It pings the router, and `lynx` fetches the
-same file with the same MD5. Both used fixed addresses.
+same file with the same MD5. FreeBSD 2.0.5 finds the card at 300h and IRQ5 as
+`ed1`, pings the router, resolves `www.lan` and fetches the file with a short Perl
+program, also unchanged. All three used fixed addresses.
 
 FreeDOS uses the card through the Crynwr packet driver, `ne2000 0x60 3 0x300`, and
 [mTCP](https://www.brutman.com/mTCP/). Its DHCP client gets an address from the
