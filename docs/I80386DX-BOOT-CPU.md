@@ -1919,6 +1919,13 @@ sectors). Its own tools made the partition, the label and the file systems.
 also held the kernel, and `installboot` made the disk start the board. OpenBSD
 then comes up from it with its daemons, and `root` logs in. `halt` stops it cleanly.
 
+FreeBSD 2.0.5 went through its own installer with the same disk and 8 MiB. The
+installer partitioned and labelled the disk, and unpacked the `bin` distribution
+from a DOS partition on a second hard disk. After F1 in its boot manager the system
+starts from the disk to a login, where `root` got a shell. `halt` leaves the file
+system clean, and the next key restarts the board, from which FreeBSD comes up again.
+Without a CGA font file the installer reports `Unable to load font` and goes on.
+
 Setup also uses indexed 16-bit displacements and absolute addresses
 that precede an immediate value. The adapter computes these addresses
 before requesting a memory transfer and honors segment overrides.
@@ -2207,8 +2214,9 @@ node scripts/run-i80386dx-memory-board.mjs --experimental --compiled --pga \
   --floppy-image=freedos.img --rtc --at-pic
 ```
 
-Memory batches stop before an interrupt from the second PIC, and the nets carry
-its acknowledge. Without the option the board, its ROM and its checkpoints are
+Memory batches carry out the acknowledge of an interrupt from the second PIC once
+its ICWs are written. The PIC then lowers INT on the wire to IR2 and raises it
+again if another of its inputs waits. Without the option the board, its ROM and its checkpoints are
 unchanged.
 
 ```sh
@@ -2932,12 +2940,13 @@ registered models completes ordinary work without settling each phase in between
   setup of a DMA channel that is not waiting to transfer, and an EOI with no
   other request stay in the batch too.
 - So do counter latch commands and counter reads, which first count the timer
-  up to the cycle that reads it, and reads of the disk's status while it asks
-  for no interrupt.
+  up to the cycle that reads it, and reads of the disk's registers.
 - POST codes, CGA registers, register selection and reads of the clock, and the
-  keyboard controller's status stay in the batch as well. Reading the clock's
-  register C or a waiting keyboard byte can lower an interrupt, and a write to
-  port 70h can change the NMI mask. Those stay on the nets.
+  keyboard controller's status stay in the batch as well. Reading a waiting
+  keyboard byte lowers an interrupt, and a write to port 70h can change the NMI
+  mask. Those stay on the nets.
+- A read of the clock's register C or the disk's status which lowers IRQ8 or
+  IRQ14 ends the batch after its instruction, and the next phase drives the line.
 - Interrupt mask reads and writes stay in the batch while no unmasked request
   waits under the old or the new mask.
 - An interrupt runs both acknowledge beats and its frame in the batch, if the
@@ -3153,6 +3162,13 @@ against `461ddff3` on the shared host ended with identical state digests:
 | --- | ---: | ---: | ---: |
 | Linux 1.0.9, reset to a root shell, host CPU | 1,751 million | 52.9, 51.7 s | 45.9, 48.2 s |
 | Minix 2.0.4 from its hard disk to a shell, host CPU | 1,300 million | 14.6, 14.1 s | 12.0, 12.1 s |
+
+Two more changes help protected systems. Segment descriptors are read without a
+callback for each byte, which took the mean of three pairs of the same Linux 1.0.9 start
+from 47.0 to 44.2 s. Interrupts through the second PIC, and the reads which lower
+their lines, join the batch. OpenBSD 2.2, from its hard disk to a login prompt in
+2,500 million phases, took 140.2 and 137.1 s before both changes and 129.5 and
+125.5 s after, again with identical digests.
 
 BSD's boot loaders return to real mode with a 32-bit stack segment, which used to
 take the slow path for every instruction. Loading NetBSD 1.1's kernel from its
