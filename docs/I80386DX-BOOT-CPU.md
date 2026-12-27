@@ -195,6 +195,14 @@ virtual-8086 code halved the instructions which the core still runs in that
 boot, from 780,720 to 359,976. The time did not change: 25.8 to 26.9 s without
 them and 26.2 to 26.7 s with them. They were dropped.
 
+Some of these were tried again with guests which use them more. In OpenBSD 2.2,
+CLI, STI and the instruction after STI are 87% of what the core still runs from
+400 to 3,500 million phases. With plans for them, five alternating pairs over
+2,000 million phases had a median of 54.5 s, against 54.0 s without, and equal
+states. One-operand multiplications are 76% of what the core runs while LPQ1
+compresses. Plans for them without BigInt, on top of the others, gave a median
+of 23.8 s against 24.2 s in three pairs, inside the spread. Both were dropped.
+
 Moving the aligned transfers of a repeated MOVS, STOS or SCAS in one loop, up to
 the end of a page, was dropped too. It covered 2.2 million transfers of that
 boot, with the same phases, RAM and state hashes. Three alternating pairs on a
