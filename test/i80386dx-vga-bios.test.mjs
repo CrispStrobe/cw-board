@@ -388,6 +388,19 @@ test('the information services describe the mode', () => {
     assert.deepEqual([table[5], table[0x22], table[0x23], table[0x25], table[0x27], table[0x29], table[0x2a], table[0x31]], [80, 29, 16, 8, 16, 1, 3, 3]);
 });
 
+test('the CMOS RAM leaves the display type to the card, as systems expect of a VGA', () => {
+    for (const [card, display] of [[{}, 0], [{vga: false, cga: true}, 0x20]]) {
+        const wired = run(`
+            mov al,14h
+            out 70h,al
+            in al,71h
+            stosb
+            mov al,[410h]
+            stosb`, {rtc: true, ...card});
+        assert.deepEqual(bytes(wired, WORDS, 2).map(value => value & 0x30), [display, 0x20]);
+    }
+});
+
 test('the state of the card comes back after another mode', () => {
     const state = (action, address, parts = 7) => bios(0x1c00 | action, {bx: address, cx: parts});
     const PARTS = [1, 2, 4, 7];

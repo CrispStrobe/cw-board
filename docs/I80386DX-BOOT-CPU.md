@@ -1873,8 +1873,9 @@ in 720 by 400 pixels.
 
 The ROM starts the card in mode 3 and offers INT 10h for modes 0 to 6 and 0Dh to
 13h: pages, scrolling, characters, strings, pixels, palette and DAC, fonts
-of 8, 14 and 16 lines, loaded characters, the information calls AH=12h, 1Ah and 1Bh, and AH=1Ch to save and
-restore the state of the card. The layout of that saved state is this board's own.
+of 8, 14 and 16 lines, loaded characters, the information calls AH=12h, 1Ah and 1Bh,
+and AH=1Ch to save and restore the state of the card. The layout of that saved state
+is this board's own.
 AX=1112h gives 50 rows of text. The register values and calls follow the tables of
 SeaBIOS's [VGA BIOS](https://raw.githubusercontent.com/coreboot/seabios/master/vgasrc/stdvgamodes.c)
 and [Ralf Brown's list](http://www.ctyme.com/intr/rb-0221.htm); the program is this
@@ -2244,8 +2245,10 @@ checkpoint restores the saved time.
 
 With the option, the floppy BIOS reads and sets the time and date through INT
 1Ah AH=02h to 05h. The CMOS RAM also holds the diskette type, the equipment
-byte, the base memory size, their checksum and the century. FreeDOS takes its
-date from the clock:
+byte, the base memory size, their checksum and the century. With a VGA the display
+bits of that byte are 0, which is how OpenBSD's `pcvt` console finds the card; the
+equipment word at 40:10h shows 80 columns in color. FreeDOS takes its date from the
+clock:
 
 ```sh
 node scripts/run-i80386dx-memory-board.mjs --experimental --compiled --pga \
