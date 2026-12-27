@@ -38,6 +38,28 @@ test('the end of a seek replaces reset statuses which nobody asked for', () => {
     assert.deepEqual([sense(fdc), sense(fdc)], [[0x20, 0], [0x20, 0]], 'seeks do not replace each other');
 });
 
+test('a command takes back the interrupt of a reset which nobody asked about', () => {
+    const fdc = controller();
+    const levels = [];
+    fdc.hooks.onIrqChange = level => levels.push(level);
+    assert.equal(fdc.irq, true);
+    assert.equal(fdc.extendsCommand(3), false, 'IRQ6 moves with this byte');
+    send(fdc, 3);
+    assert.equal(fdc.irq, false);
+    assert.equal(fdc.extendsCommand(0xdf), true);
+    send(fdc, 0xdf, 2);
+    assert.equal(fdc.extendsCommand(7), true);
+    send(fdc, 7, 0);
+    assert.deepEqual(levels, [false, true], 'the end of the recalibration makes a new edge');
+    assert.deepEqual([sense(fdc), sense(fdc)], [[0x20, 0], [0x80]]);
+});
+
+test('the reset statuses outlast a command which reports nothing', () => {
+    const fdc = controller();
+    send(fdc, 3, 0xdf, 2);
+    assert.deepEqual(Array.from({length: 5}, () => sense(fdc)), [[0xc0, 0], [0xc1, 0], [0xc2, 0], [0xc3, 0], [0x80]]);
+});
+
 test('one recalibration comes home from the last cylinder only with recalibratesFully', () => {
     const recalibrated = options => {
         const fdc = controller(options);
