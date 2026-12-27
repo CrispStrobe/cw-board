@@ -172,6 +172,35 @@ test('raw floppy CLI saves what the printer got', context => {
     assert.match(refused.stderr, /Use one --save-print/);
 });
 
+test('raw floppy CLI joins a simulated LAN', context => {
+    // The low byte of the station address, read through the data port.
+    const {status, report} = runImage(context, raw => raw.set(assembleRaw(`
+        mov dx,280h
+        mov al,22h
+        out dx,al
+        mov dl,8ah
+        mov al,1
+        out dx,al
+        mov dl,88h
+        mov al,10
+        out dx,al
+        mov dl,80h
+        mov al,0ah
+        out dx,al
+        mov dl,90h
+        in al,dx
+        out 80h,al
+        hlt
+    `, 0x7c00)), '--phase-budget=1000000', '--network=0x280,5');
+    assert.equal(status, 0);
+    assert.equal(report.postByte, 1);
+    assert.deepEqual([report.network.mac, report.network.running], [[2, 0, 0, 0x8b, 0x86, 1], true]);
+    assert.deepEqual([report.lan.hosts, report.lan.egress.mode, report.lan.frames.sent], [[{name: 'www.lan', address: '10.0.0.2'}], 'off', 0]);
+    const refused = spawnSync(process.execPath, [cli, '--experimental', '--floppy-image=boot.img', '--network=3'], {encoding: 'utf8'});
+    assert.equal(refused.status, 1);
+    assert.match(refused.stderr, /Use one --network/);
+});
+
 test('raw floppy CLI saves the picture of a VGA mode', context => {
     const directory = mkdtempSync(join(tmpdir(), 'wired-386dx-picture-'));
     context.after(() => rmSync(directory, {force: true, recursive: true}));

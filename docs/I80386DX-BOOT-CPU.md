@@ -2344,6 +2344,55 @@ option the board, its ROM and its checkpoints are unchanged.
 node --test test/i80386dx-printer-port.test.mjs
 ```
 
+## Network card
+
+`network: true` adds an NE2000 card, the part `lan`, at ports 300h to 31Fh and
+IRQ3. `network: {port, irq, mac}` sets its jumpers and station address. The port
+is 280h, 300h, 320h or 340h and the interrupt 3, 5, 9, 10 or 11, where 9 to 11
+need `atPIC`. The option needs the JavaScript bus. There is no boot ROM and no
+BIOS support, so an operating system needs its own driver.
+
+`board.networkCard` is the end of the cable. `lan.attach(board.networkCard)`
+joins the simulated LAN of `src/net`, which other boards and simulated hosts can
+share. Without a `link`, frames go nowhere. The card uses the repository's
+NE2000 model, with these additions:
+
+- A frame takes its time at 10 Mbit/s in each direction. A frame of 1,500 bytes
+  takes about 11,600 phases.
+- A remote transfer that reaches the end of the receive ring goes on at its
+  start, as the
+  [DP8390D datasheet](https://media.digikey.com/pdf/Data%20Sheets/Texas%20Instruments%20PDFs/DP8390D,NS32490D.pdf)
+  describes.
+- An abort without a transfer does not report the end of one, and a command with
+  neither the start nor the stop bit leaves the card as it was. The BSD and Linux
+  drivers rely on these.
+
+Some behavior is this board's choice, because the simulated hosts never send a
+frame twice. A frame waits while the ring is full, where a real card would report
+an overrun. If a program clears the receive status with frames left in the ring,
+the status comes back after two milliseconds. The Linux driver does this after
+nine frames. There are no collisions, transmission errors or Send Packet command,
+and 16-bit accesses to the data port are split into two bytes.
+
+Checkpoints include the card and the frames on its wire. They do not include the
+LAN, so connections open at that moment are lost.
+
+OpenBSD 2.2 finds the card at 300h and IRQ10 as `ed2`, an NE2000. It pings the
+router, resolves `www.lan` and fetches 256 KiB over HTTP with the MD5 unchanged.
+The `ne` driver of Linux 2.0.30, from the `net.i` diskette of Slackware 3.3, finds
+the card at 300h and IRQ3 by itself. It pings the router, and `lynx` fetches the
+same file with the same MD5. Both used fixed addresses. DHCP, DOS packet drivers
+and other systems have not been tried.
+
+On the command line, `--network` or `--network=0x300,10` with `--floppy-image`
+joins a LAN with a router at 10.0.0.1 and a web server, `www.lan`. Nothing
+reaches the real network. Without the option the board, its ROM and its
+checkpoints are unchanged.
+
+```sh
+node --test test/i80386dx-network.test.mjs
+```
+
 ## Second PIC
 
 `atPIC: true` adds the second 8259 of an AT at ports A0h and A1h, the part
