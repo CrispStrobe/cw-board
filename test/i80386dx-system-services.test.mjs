@@ -79,6 +79,10 @@ const configuration = `
     jne failed
     cmp byte ptr es:[0fffeh],0fch
     jne failed
+    cmp byte ptr es:[0fff7h],2fh
+    jne failed
+    cmp byte ptr es:[0fffah],2fh
+    jne failed
     ${calls.slice(calls.indexOf('cmp sp'))}`;
 
 for (const backend of ['reference', 'compiled']) {
@@ -289,7 +293,9 @@ test('the system services change only the entry jump, vectors and disk scratch a
     const extended = createI80386DXFloppyBootROM({...options, systemServices: true});
     const changed = [...stock.keys()].filter(index => stock[index] !== extended[index]);
     assert.ok(changed.length > 0);
-    assert.ok(changed.every(index => (index >= 0x100 && index < 0x103) || (index >= 0x200 && index < 0x700) || (index >= 0x800 && index < 0xa00) || (index >= 0x1b00 && index < 0x1d80) || (index >= 0x1d80 && index < 0x1e20) || index === 0xfffe));
+    assert.match(String.fromCharCode(...extended.slice(0xfff5, 0xfffd)), /^\d\d\/\d\d\/\d\d$/);
+    assert.deepEqual(extended.slice(0xfff0, 0xfff5), stock.slice(0xfff0, 0xfff5));
+    assert.ok(changed.every(index => (index >= 0x100 && index < 0x103) || (index >= 0x200 && index < 0x700) || (index >= 0x800 && index < 0xa00) || (index >= 0x1b00 && index < 0x1d80) || (index >= 0x1d80 && index < 0x1e20) || (index >= 0xfff5 && index < 0xfffd) || index === 0xfffe));
     assert.throws(() => run('compiled', 'int 15h\nhlt', {systemServices: false}), {code: 'UNINITIALIZED_BOOT_VECTOR'});
     assert.throws(() => createI80386DXMemoryBoard({enabled: true, systemServices: true}), /systemServices requires/);
 });

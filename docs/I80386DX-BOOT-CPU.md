@@ -1621,7 +1621,7 @@ returns with carry set. Every other function returns with carry set and
 AH=86h, the answer for a function the BIOS lacks; so does the wait on a
 board without `pit`. On a board with `rtc` and `atPIC`, AH=C0h points ES:BX at a
 table which describes an AT with model byte FCh, submodel 1, a second 8259 and a
-real-time clock, and F000:FFFE holds the model byte. The layout follows
+real-time clock, F000:FFFE holds the model byte, and F000:FFF5 the date of the ROM. The layout follows
 [Ralf Brown's list](http://www.ctyme.com/intr/rb-1594.htm). HimemX reads the
 table to rule out a Micro Channel. With the model byte, `MEM` shows the full 2,048K
 of XMS under FDXMS, where it showed only the free 1,889K before. The other services then also answer functions

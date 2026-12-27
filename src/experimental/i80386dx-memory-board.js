@@ -44,9 +44,9 @@ import {
 import {I80386DXPGA, I80386DX_PGA132, I80386DX_PGA_IDLE_INPUTS, i80386DXPackagePin} from './i80386dx-pga.js';
 import {assembleWiredPICSetup, WIRED_PIC_SETUP_ENTRY} from './i80386dx-pic-rom.js';
 import {
-    assembleWiredExtendedServices, assembleWiredSystemServices, assembleWiredSystemVideo, WIRED_EXTENDED_ENTRY,
-    WIRED_MODEL, WIRED_MODEL_ADDRESS, WIRED_RESTART_ENTRY, WIRED_SYSTEM_CLOCK_ENTRY, WIRED_SYSTEM_ENTRY,
-    WIRED_SYSTEM_KEYBOARD_ENTRY, WIRED_SYSTEM_VIDEO_ENTRY
+    assembleWiredExtendedServices, assembleWiredSystemServices, assembleWiredSystemVideo, WIRED_BIOS_DATE,
+    WIRED_BIOS_DATE_ADDRESS, WIRED_EXTENDED_ENTRY, WIRED_MODEL, WIRED_MODEL_ADDRESS, WIRED_RESTART_ENTRY,
+    WIRED_SYSTEM_CLOCK_ENTRY, WIRED_SYSTEM_ENTRY, WIRED_SYSTEM_KEYBOARD_ENTRY, WIRED_SYSTEM_VIDEO_ENTRY
 } from './i80386dx-system-rom.js';
 import {NPX_DATA_PORT, NPX_OPCODE_PORT, Wired386DXNPX} from './i80386dx-npx.js';
 import {NPX_BUSY_N, NPX_ERROR_N, NPX_PEREQ} from './i80386dx-npx-cpu.js';
@@ -421,7 +421,10 @@ export function createI80386DXFloppyBootROM({cascade = true, int13 = false, flop
         }
         rom.set(diskBIOS, WIRED_INT13_ENTRY);
         if (systemServices) rom.set(assembleWiredSystemServices({clockEntry, clockFunctions: atPIC ? 8 : 6, pit, bootstrap, at: rtc && atPIC, keyboard}), WIRED_SYSTEM_ENTRY);
-        if (systemServices && rtc && atPIC) rom[WIRED_MODEL_ADDRESS] = WIRED_MODEL;
+        if (systemServices && rtc && atPIC) {
+            rom[WIRED_MODEL_ADDRESS] = WIRED_MODEL;
+            rom.set([...WIRED_BIOS_DATE].map(char => char.charCodeAt(0)), WIRED_BIOS_DATE_ADDRESS);
+        }
         if (hardDisk) rom.set(assembleWiredDisk(hardDisk), WIRED_DISK_SETUP_ENTRY);
         if (systemServices && extendedMemory) rom.set(assembleWiredExtendedServices(extendedBytesOf(extendedMemory), {keyboard: resetPort}), WIRED_EXTENDED_ENTRY);
     } else {
