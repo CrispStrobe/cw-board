@@ -765,6 +765,24 @@ test('floppy, DMA and interrupt controller setup joins a batch until it has anot
     assert.ok(ended > 10, `${ended} reads`);
 });
 
+test('a recalibration interrupts again after a reset interrupt which nobody asked about', () => {
+    const base = {floppy: true, atDMA: true, pic: true, pit: true, com1: true, ...createI80386DXFloppyDemoImage()};
+    let address = 0x600;
+    const kept = port => `mov dx,${port}\nin al,dx\nmov [${address++}],al\n`;
+    const poll = () => out(0x20, 0x0c) + kept(0x20);
+    const source = [
+        'xor ax,ax\nmov ds,ax\n', out(0x20, 0x13), out(0x21, 8, 1, 0xbf), out(0x3f2, 0x0c),
+        poll(), out(0x20, 0x20), poll(), out(0x3f5, 3, 0xdf, 2), poll(), out(0x3f5, 7, 0), poll(), out(0x20, 0x20),
+        out(0x3f5, 8), kept(0x3f5), kept(0x3f5), out(0x3f5, 8), kept(0x3f5), poll(), 'cli\nhlt'
+    ].join('');
+    for (const [stepped, budgets] of [['reference', [1000]], ['compiled', BUDGETS], ['compiled', [4096]]]) {
+        const {state, batched} = compare({...base, rom: program(source)}, {limit: 20000, stepped, budgets});
+        assert.equal(state.fault, null);
+        assert.equal(state.cpu.status, 'halted');
+        assert.deepEqual([...sram(batched, 0x600, 8)], [0x86, 0, 0, 0x86, 0x20, 0, 0x80, 0]);
+    }
+});
+
 test('READ ID names each sector in turn, and an invalid command returns 80h', () => {
     const base = {floppy: true, atDMA: true, pic: true, pit: true, com1: true, floppyImage: new Uint8Array(9 * 512),
         floppyGeometry: {cylinders: 1, heads: 1, sectors: 9, bytesPerSector: 512}};

@@ -635,7 +635,13 @@ POST `0x5A`. Controller setup, READ ID and DMA READ DATA are supported.
 READ ID names the sectors of a track in turn, and an opcode the uPD765
 does not have returns the status 80h without an interrupt. The end of a seek
 discards reset statuses which SENSE INTERRUPT has not fetched, as in
-[QEMU's controller](https://github.com/qemu/qemu/blob/master/hw/block/fdc.c). RECALIBRATE
+[QEMU's controller](https://github.com/qemu/qemu/blob/master/hw/block/fdc.c). Any
+command but SENSE INTERRUPT also takes back the IRQ6 of a reset nobody has asked
+about, so that its own end makes a new edge for the PIC. The
+[FreeBSD 2.0.5 driver](https://raw.githubusercontent.com/freebsd/freebsd-src/releng/2.0.5/sys/i386/isa/fd.c)
+ignores the reset interrupt and then waits for the one of RECALIBRATE. MAME's
+[uPD765 model](https://github.com/mamedev/mame/blob/master/src/devices/machine/upd765.cpp)
+lets the line fall at a command byte too; a datasheet statement is missing. RECALIBRATE
 gives up after 77 steps like a uPD765; with `systemServices` it makes 80, the
 number of the later [Intel 82078](https://bitsavers.trailing-edge.com/components/intel/_dataSheets/82078_CHMOS_Single-Chip_Floppy_Disk_Controller_Jan94.pdf),
 because NetBSD 1.1 finds no drive when the head stands on the last cylinders.
@@ -1905,6 +1911,13 @@ then starts from the disk, where `Load_fd` read the `base11` and `etc11` sets
 from nine 1.2 MB DOS diskettes and `Extract` unpacked them. The next start runs
 `/etc/rc` with its daemons and reaches the login. There `root` got a shell, and
 `halt` stopped the system cleanly.
+
+OpenBSD 2.2 was installed from the shell of its boot diskette, not through its
+installer's menu, with 8 MiB and a blank 98 MiB disk (200 cylinders, 16 heads, 63
+sectors). Its own tools made the partition, the label and the file systems.
+`gzip` and `tar` unpacked `base22` and `etc22` from a raw second hard disk, which
+also held the kernel, and `installboot` made the disk start the board. OpenBSD
+then comes up from it with its daemons, and `root` logs in.
 
 Setup also uses indexed 16-bit displacements and absolute addresses
 that precede an immediate value. The adapter computes these addresses
