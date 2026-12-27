@@ -14,6 +14,7 @@ import {Ipv4Node, ip, ipText} from './ipv4-node.js';
 import {Gateway} from './gateway.js';
 import {serveHttp} from './http.js';
 import {serveFtp} from './ftp.js';
+import {serveTime} from './time.js';
 
 /**
  * @param {object} [opts]
@@ -69,6 +70,9 @@ export function createLanWorld (opts = {}) {
         /** Serve files over FTP from a host of this world, by name (ftp.js). */
         serveFtp (name, files, port = 21) { serveFtp(named(name), files, port); },
 
+        /** Serve the time from a host of this world, by name (time.js). `now` is a clock like `Date.now`. */
+        serveTime (name, now) { serveTime(named(name), now); },
+
         /** For an application with a clock, about once a second: hosts send again what a guest has lost. */
         tick () { for (const node of [router, ...hosts.values()]) node.tcp.tick(); },
 
@@ -95,4 +99,5 @@ export {Gateway} from './gateway.js';
 export {serveHttp, parseRequest, formatResponse} from './http.js';
 export {serveFiles} from './files.js';
 export {serveFtp} from './ftp.js';
+export {serveTime} from './time.js';
 export {decide, classify, normalize, DEFAULT_EGRESS, EGRESS_MODES, SAFETY_NOTES} from './egress-policy.js';

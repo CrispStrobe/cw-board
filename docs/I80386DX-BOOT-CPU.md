@@ -2432,8 +2432,15 @@ the one of OpenBSD 2.2, which also fetched it in passive mode. Both copies on th
 host had the MD5 of the original. In ASCII mode lines end in LF on the host. An
 application uses `world.serveFtp`, described in `src/net/ftp.js`.
 
+`www.lan` tells the time of the host as well, in UTC, over SNTP and the older Time
+protocol. With `--rtc` alone the board starts in the year 2000. mTCP's
+`sntp -set www.lan` sets the clock of FreeDOS, once `TZ` names the time zone, and
+`rdate www.lan` that of OpenBSD. An application uses `world.serveTime(name, now)`
+with a clock of its choice.
+
 ```sh
-node --test test/i80386dx-network.test.mjs test/net-files.test.mjs test/net-ftp.test.mjs
+node --test test/i80386dx-network.test.mjs test/net-files.test.mjs test/net-ftp.test.mjs \
+    test/net-time.test.mjs
 ```
 
 ## AdLib card

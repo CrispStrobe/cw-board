@@ -433,14 +433,15 @@ function encodeWave(samples) {
 }
 
 /**
- * A router with DHCP and DNS at 10.0.0.1 and a web server, www.lan. If a folder
- * is shared, it has the files of that, also over FTP. That takes files into a
- * second folder. Nothing reaches the real network.
+ * A router with DHCP and DNS at 10.0.0.1 and a web server, www.lan, which
+ * also tells the host's time. If a folder is shared, it has the files of that,
+ * also over FTP. That takes files into a second folder. Nothing reaches the real network.
  */
 function joinSimulatedLAN(board, files, receive) {
     const world = createLanWorld();
     world.addHost('www');
     world.serveHttp('www', files ? serveFiles(files) : () => ({status: 200, headers: {'content-type': 'text/plain'}, body: 'Hello from the simulated LAN\n'}));
+    world.serveTime('www');
     if (files || receive) world.serveFtp('www', {find: files ?? (names => names.length ? null : {entries: []}), receive});
     world.lan.attach(board.networkCard);
     return world;
