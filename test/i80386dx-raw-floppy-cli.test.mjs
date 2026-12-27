@@ -239,6 +239,33 @@ test('raw floppy CLI saves the sound of an AdLib card', context => {
     assert.match(refused.stderr, /Use one --save-sound/);
 });
 
+test('raw floppy CLI adds the DAC of a Sound Blaster to the saved sound', context => {
+    const directory = mkdtempSync(join(tmpdir(), 'wired-386dx-sound-'));
+    context.after(() => rmSync(directory, {recursive: true, force: true}));
+    const path = join(directory, 'level.wav');
+    const {status, report} = runImage(context, raw => raw.set(assembleRaw(`
+        mov dx,22ch
+        mov al,0d1h
+        out dx,al
+        mov al,10h
+        out dx,al
+        mov al,0c0h
+        out dx,al
+        mov cx,2000
+    hold:
+        loop hold
+        cli
+        hlt
+    `, 0x7c00)), '--phase-budget=3000000', '--sound-blaster', `--save-sound=${path}`);
+    assert.equal(status, 0);
+    assert.deepEqual([report.soundBlaster.speaker, report.soundBlaster.level], [true, 0xc0]);
+    const wave = readFileSync(path);
+    assert.deepEqual([wave.readInt16LE(44), wave.readInt16LE(wave.length - 2)], [0, Math.round(0.25 * 32767)]);
+    const refused = spawnSync(process.execPath, [cli, '--experimental', '--sound-blaster'], {encoding: 'utf8'});
+    assert.equal(refused.status, 1);
+    assert.match(refused.stderr, /Use --sound-blaster with/);
+});
+
 test('raw floppy CLI saves the picture of a VGA mode', context => {
     const directory = mkdtempSync(join(tmpdir(), 'wired-386dx-picture-'));
     context.after(() => rmSync(directory, {force: true, recursive: true}));

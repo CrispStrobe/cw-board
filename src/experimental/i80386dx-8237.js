@@ -22,6 +22,9 @@ const pagePort = (core, mapPort) => ({
     setState: state => core.setState(state)
 });
 
+// Ports 81h to 83h.
+const PAGE_CHANNELS = [undefined, 2, 3, 1];
+
 const wiredMode = (value, firstChannel, lastChannel, allowVerify = false) => {
     const channel = value & 3;
     const direction = value & 0x0c;
@@ -38,14 +41,16 @@ export class Wired386DX8237 {
     #terminalCounts = 0;
     #externalEnds = 0;
 
-    constructor({core = new I8237(), channel = 2, width = 1, systemChannel = channel, sramBytes = 0x10000, extendedBytes = 0, floppy = null} = {}) {
+    constructor({core = new I8237(), channel = 2, width = 1, systemChannel = channel, sramBytes = 0x10000, extendedBytes = 0, attached = null, connected = [channel]} = {}) {
         this.core = core;
         this.channel = channel;
+        // The byte channels whose DREQ reaches a device.
+        this.connected = connected;
         this.width = width;
         this.systemChannel = systemChannel;
         this.sramBytes = sramBytes;
         this.extendedBytes = extendedBytes;
-        this.floppy = floppy;
+        this.attached = attached;
         if (width === 1) {
             this.preview = new I8237();
             this.page = pagePort(core, register => 0x80 + register);
@@ -68,22 +73,22 @@ export class Wired386DX8237 {
 
     validate = (register, write, value) => {
         if (!write) return;
-        // No DREQ reaches channels 0, 1 and 3, so their settings have no effect.
+        // Settings of a channel have no effect while no DREQ reaches it.
         // A software request would start a transfer without a device. Bit 2 clear takes one back.
         if (register === 9 && (value & 4)) {
             throw new CircuitFault('UNSUPPORTED_DMA_CHANNEL', 'a software request needs a connected device');
         }
         if ((register === 11 && !this.#acceptsMode(value)) || (register === 8 && value !== 0 && value !== 4)) {
-            throw new CircuitFault('UNSUPPORTED_DMA_MODE', 'requires byte transfers with single, block or demand mode on channel 2');
+            throw new CircuitFault('UNSUPPORTED_DMA_MODE', `requires byte transfers with single, block or demand mode on channel ${this.connected.join(' and ')}`);
         }
     };
 
     #acceptsMode(value) {
-        return (value & 3) !== 2 || wiredMode(value, 2, 2, Boolean(this.floppy));
+        return !this.connected.includes(value & 3) || wiredMode(value, 1, 2, (value & 3) === 2 && Boolean(this.attached));
     }
 
     validatePage = (register, write, value) => {
-        if (write && register === 1) requirePage(value << 16, this);
+        if (write && this.connected.includes(PAGE_CHANNELS[register])) requirePage(value << 16, this);
     };
 
     /** Whether a register write only programs the channel, as no request waits for it. */
@@ -98,7 +103,7 @@ export class Wired386DX8237 {
     }
 
     stage(dataOrLength) {
-        if (this.floppy || this.#hasUnit) return false;
+        if (this.attached || this.#hasUnit) return false;
         const ArrayType = this.width === 1 ? Uint8Array : Uint16Array;
         const intoMemory = dataOrLength instanceof ArrayType;
         const length = intoMemory ? dataOrLength.length : dataOrLength;
@@ -111,13 +116,13 @@ export class Wired386DX8237 {
     }
 
     setRequest(asserted) {
-        if (this.floppy) return false;
+        if (this.attached) return false;
         this.#requestEnabled = asserted;
         return true;
     }
 
     get requesting() {
-        return this.floppy ? this.floppy.requesting : this.#requestEnabled && this.#hasUnit;
+        return this.attached ? this.attached.requesting : this.#requestEnabled && this.#hasUnit;
     }
 
     get #hasUnit() {
@@ -135,11 +140,11 @@ export class Wired386DX8237 {
         const channel = granted ? this.core.channels[this.channel] : this.core.pendingChannel();
         if (channel?.n !== this.channel) return null;
         const device = this.#peripheral;
-        if (!(this.floppy ? this.floppy.requesting : this.#hasUnit)) {
+        if (!(this.attached ? this.attached.requesting : this.#hasUnit)) {
             throw new CircuitFault('DMA_PERIPHERAL_UNDERRUN', 'the granted stream has no transfer unit');
         }
-        const intoMemory = this.floppy ? this.floppy.toMemory : device.intoMemory;
-        const verify = Boolean(this.floppy && intoMemory && channel.transferType === 0);
+        const intoMemory = this.attached ? this.attached.toMemory : device.intoMemory;
+        const verify = Boolean(this.attached && intoMemory && channel.transferType === 0);
         if ((!verify && channel.transferType !== (intoMemory ? 1 : 2)) ||
             channel.mode === 3) {
             throw new CircuitFault('DMA_PERIPHERAL_DIRECTION', 'program the DMA channel for the attached stream');
@@ -150,23 +155,33 @@ export class Wired386DX8237 {
         if (address + this.width > memoryEnd(address, this.sramBytes, this.extendedBytes)) throw new CircuitFault('DMA_SRAM_SELECT', 'DMA address is outside wired SRAM');
         return {
             kind: intoMemory ? 'memory-write' : 'memory-read',
-            address, width: this.width, value: !this.floppy && intoMemory ? this.writeUnit : 0
+            address, width: this.width, value: !this.attached && intoMemory ? this.writeUnit : 0
         };
     }
 
     get writeUnit() {
-        return this.floppy ? this.floppy.dmaByte : this.#peripheral.data[this.#peripheral.offset];
+        return this.attached ? this.attached.dmaByte : this.#peripheral.data[this.#peripheral.offset];
     }
 
     /** Single-mode floppy bytes to or from SRAM before the one ending a sector, the count or the page. */
     get plainFloppyBytes() {
         const channel = this.core.channels[this.channel];
-        if (!this.floppy?.requesting || this.core.pendingChannel() !== channel || !channel.dreqLevel ||
-            channel.mode !== 1 || channel.transferType !== (this.floppy.toMemory ? 1 : 2) || channel.decrement) return 0;
-        const {idx, secLen} = this.floppy.exec;
+        if (!this.attached?.requesting || this.core.pendingChannel() !== channel || !channel.dreqLevel ||
+            channel.mode !== 1 || channel.transferType !== (this.attached.toMemory ? 1 : 2) || channel.decrement) return 0;
+        const {idx, secLen} = this.attached.exec;
         const address = channel.page * 0x10000 + channel.curAddr;
         return Math.max(0, Math.min(secLen - 1 - idx, channel.curCount, 0xffff - channel.curAddr,
             memoryEnd(address, this.sramBytes, this.extendedBytes) - address));
+    }
+
+    /** Whether a request of the attached device now moves a single-mode byte to or from memory which does not end the count. */
+    get takesPlainByte() {
+        const {core} = this, channel = core.channels[this.channel];
+        // Bit 2 of the command disables the controller.
+        return !(core.command & 4) && !channel.masked && channel.mode === 1 && channel.curCount > 0 &&
+            channel.transferType === (this.attached.toMemory ? 1 : 2) &&
+            !core.channels.some(({dreqLevel, swRequest}) => dreqLevel || swRequest) &&
+            memoryEnd(channel.page * 0x10000 + channel.curAddr, this.sramBytes, this.extendedBytes) > 0;
     }
 
     continuesGrant(requestLevel) {
@@ -186,8 +201,8 @@ export class Wired386DX8237 {
         if (!this.core.completeExternalTransfer(this.channel, {endOfProcess})) {
             throw new CircuitFault('DMA_COUNTER_MISMATCH', 'DMA acknowledged without a serviceable channel');
         }
-        if (this.floppy) {
-            this.floppy.acceptPinByte(readValue ?? 0, terminalCount);
+        if (this.attached) {
+            this.attached.acceptPinByte(readValue ?? 0, terminalCount);
         } else {
             if (kind === 'memory-read') device.data[device.offset] = readValue;
             device.offset++;

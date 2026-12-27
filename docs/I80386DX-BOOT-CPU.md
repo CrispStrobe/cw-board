@@ -2441,6 +2441,65 @@ board, its ROM and its checkpoints are unchanged.
 node --test test/i80386dx-adlib.test.mjs
 ```
 
+## Sound Blaster
+
+`soundBlaster: true` adds the digital half of a Sound Blaster 2.0 to the AdLib card,
+so `adlib` must be on. It sits at port 220h with IRQ 5, or as
+`soundBlaster: {port: 0x240, irq: 7}` says, and uses channel 1 of the wired 8237.
+IRQ 7 cannot be shared with the printer. It has two parts: `sound_blaster` holds the
+ports and the interrupt, and `sound_blaster_dma` is the card's side of DREQ1, DACK1#
+and terminal count. The registers of the FM chip also appear at 228h and 229h. The
+option needs `interrupts`, `isa8237` and the JavaScript bus.
+
+The DSP reports version 2.01. It plays 8-bit mono sound byte by byte (10h), in single
+blocks (14h), in repeated blocks (1Ch) and in high speed (90h, 91h), at the rate which
+the time constant sets. Pausing, silence for a time (80h), the speaker switch, and the
+end of repeated blocks at the block's end work. The commands follow Creative's
+[Hardware Programming Guide](https://pdos.csail.mit.edu/6.1810/2004/readings/hardware/SoundBlaster.pdf).
+Two more are not in it: E0h, which
+[returns its parameter inverted](https://dosbox-x.com/wiki/Hardware%3ASound-Blaster%3ADSP-commands:0xE0),
+and F2h, an immediate interrupt, which Linux names in its `sb.h`.
+
+These are our own choices where the guide is silent:
+
+- The DSP asks for the next byte when it puts one out, and the interrupt comes when
+  it has the last byte of a block. If a byte is late, the level stays.
+- A reset in high speed only ends the transfer, and AAh does not follow.
+- With the speaker off, the level is 128.
+- There is no input, so recording gives 80h. ADPCM and MIDI commands do nothing.
+  `snapshot().soundBlaster.unsupported` lists the ones used.
+
+`onSoundBlaster(level, phase)` reports each change of the output, 0 to 255 around 128.
+`SoundBlasterSamples` in `i80386dx-sound-blaster.js` turns them into samples at the
+AdLib synthesizer's rate:
+
+```js
+const samples = new SoundBlasterSamples();
+const board = createI80386DXMemoryBoard({...options, adlib: true, soundBlaster: true,
+    onSoundBlaster: (level, phase) => samples.write(level, phase)});
+const sound = samples.render(board.snapshot().phases);
+```
+
+FastDoom 1.3.0 plays Freedoom's sound effects on it at 11 kHz while the AdLib half
+plays the music, with `BLASTER=A220 I5 D1 T3` set and "Sound Blaster" chosen in its
+setup program. The sound which its menu made was the WAD's pistol shot. Effects
+during the game itself have not been checked yet.
+
+On the recovered map a byte moves as a whole: the CPU's open cycle, the DMA cycle and
+the release of the bus take the same phases as on the nets. The bytes which end a
+block or the count still go over the nets, as do block-mode and demand-mode
+transfers. 100 million phases of a busy program took 1.3 s of CPU time on a shared
+4-CPU host without sound, 3.1 s with sound at 11 kHz and 5.1 s at 22 kHz. With every
+byte on the nets the last two took 11 s and 20 s.
+
+On the command line, `--sound-blaster` with `--floppy-image` adds the card, and
+`--save-sound=path.wav` then mixes both halves, the digital one at half its size.
+Without the option the board, its ROM and its checkpoints are unchanged.
+
+```sh
+node --test test/i80386dx-sound-blaster.test.mjs
+```
+
 ## Second PIC
 
 `atPIC: true` adds the second 8259 of an AT at ports A0h and A1h, the part
