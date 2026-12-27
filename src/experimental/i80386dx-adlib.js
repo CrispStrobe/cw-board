@@ -1,5 +1,5 @@
-import {YM3812} from '../ym3812.js';
 import {RTC_PHASES_PER_SECOND} from './i80386dx-rtc.js';
+import {OPL2Synthesizer} from './opl2-synthesizer.js';
 
 export const ADLIB_PORT_BASE = 0x388;
 export const ADLIB_PORT_COUNT = 2;
@@ -106,7 +106,7 @@ export class Wired386DXAdLib {
  * -1 and 1 at `ADLIB_SAMPLE_RATE`.
  */
 export class AdLibSynthesizer {
-    #chip = new YM3812();
+    #chip = new OPL2Synthesizer();
     #writes = [];
     #samples = 0;
 
@@ -122,19 +122,21 @@ export class AdLibSynthesizer {
         let filled = 0, next = 0;
         const fill = sample => {
             const until = Math.min(output.length, filled + Math.max(0, sample - this.#samples));
-            for (; filled < until; filled++, this.#samples++) output[filled] = this.#chip._sample();
+            for (; filled < until; filled++, this.#samples++) output[filled] = this.#chip.sample() / 32768;
         };
         for (; next < this.#writes.length && this.#writes[next].sample <= end; next++) {
             const {register, value, sample} = this.#writes[next];
             fill(sample);
-            this.#chip.write(0, register);
-            this.#chip.write(1, value);
+            this.#chip.write(register, value);
         }
         this.#writes.splice(0, next);
         fill(end);
         return output;
     }
 
-    /** What the model of the chip lacks and the program used, such as the rhythm voices. */
-    report() { return this.#chip.report(); }
+    /** What the synthesizer lacks and the program used. */
+    report() {
+        const count = this.#chip.speechRequests;
+        return {unsupported: count ? [{what: 'speech synthesis (08h bit 7)', count}] : []};
+    }
 }
