@@ -2620,12 +2620,13 @@ node --test test/i80386dx-at-pic.test.mjs
 `npx: true` adds an 80387, the part `npx`. M/IO# is wired to its NPS1#, A31 to
 NPS2 and A2 to CMD0#, STEN is high, and its BUSY#, ERROR# and PEREQ go to the
 CPU. The CPU writes each opcode to 800000F8h and moves operands as 32-bit
-cycles at 800000FCh once PEREQ asks for them. `WAIT` and the waiting
+cycles at 800000FCh once PEREQ asks for them. These connections and bus
+cycles are those of the data sheet. `WAIT` and the waiting
 instructions hold until BUSY# is high, then raise #MF if ERROR# is low.
 Rewiring any of these pins has the effect it has on a bench: without STEN the
 opcode finds no target, and with BUSY# held low the CPU waits for ever.
 
-After RESET the 387 holds ERROR# low, from which the CPU sets CR0.ET. The
+After RESET the 387 holds ERROR# low, as its data sheet says, from which the CPU sets CR0.ET. The
 floppy BIOS then runs `FNINIT` and reports the coprocessor in INT 11h and in
 the clock's equipment byte. A ROM of your own has to run `FNINIT` itself.
 
@@ -2644,9 +2645,11 @@ kept in registers have more precision or range than those in memory.
 
 These details are choices of the model, or not checked against a datasheet:
 
-- Execution times are rough figures. Do not measure 387 timing with them.
-- The layout of the opcode word, CMD0# on A2, and the order in which the 387's
-  own state crosses the bus.
+- Each instruction takes the middle of the range of clocks which the Intel387 DX
+  data sheet (240448-005) gives for it, less the bus cycles of its operands.
+  Where in the range a real part ends depends on the operands; here it does not.
+- The layout of the opcode word and the order in which the 387's own state
+  crosses the bus.
 - The 387 answers when the board acknowledges a cycle. It has no ADS#, READY#
   or READYO# of its own and adds no wait states.
 
@@ -2677,6 +2680,8 @@ goes through the nets. A Lua 5 script with 5,000 tables under HDPMI32 takes
 A wait no longer ends the batch either, unless an interrupt request is pending
 or the wait reaches the next clock edge. With HDPMI32 already loaded, the same
 script fell from 9.9 to 10.2 s to 7.9 to 8.5 s in three further pairs.
+
+These runs predate the data sheet's execution times, which change the number of phases.
 
 The option needs the JavaScript bus. Without it the board, its ROM and its checkpoints are
 unchanged. FreeDOS boots with it:
