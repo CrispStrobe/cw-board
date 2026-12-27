@@ -227,6 +227,18 @@ test('IRQ7 asks for the next byte as ACK# ends', () => {
     assert.deepEqual(loose.drainPrinter(), []);
 });
 
+test('a fitted 387 cannot consume the pending printer edge between batches', () => {
+    const options = pc(INTERRUPTS, {npx: true, npxPort: true});
+    const ends = [1, 600, 500000].map(budget => {
+        const board = start(options);
+        const state = finish(board, budget, 1000000);
+        assert.equal(text(board.drainPrinter()), 'By interrupt');
+        return state;
+    });
+    assert.deepEqual(ends[1], ends[0]);
+    assert.deepEqual(ends[2], ends[0]);
+});
+
 const SERVICES = `
     mov di,600h
     int 11h
