@@ -880,6 +880,53 @@ test('timer counts and interrupt masks join a batch at the tick they fall on', (
     }
 });
 
+test('clock, keyboard status, display and POST ports join a batch at the phase they fall on', () => {
+    const clock = (register, port = 0x71) => `mov al,${register}\nout 70h,al\n` + seen(port);
+    const base = {pit: true, speaker: true, refreshTimer: true, pic: true, atPIC: true, interrupts: true, com1: true, rtc: true,
+        resetPort: true, cga: true};
+    const source = keyboard => `
+        ${out(0x20, 0x11)}${out(0x21, 8, 4, 1, 0xfb)}${out(0xa0, 0x11)}${out(0xa1, 0x70, 2, 1, 0xfe)}
+        ${out(0x70, 0x0a)}${out(0x71, 0x26)}
+        ${out(0x70, 0x0b)}${out(0x71, 0x42)}
+        ${out(0x3d8, 0x29)}
+        mov cx,20
+    again:
+        ${clock(0)}${clock(0x0a)}${clock(0x8b)}${clock(0x0d)}${clock(0x0e, 0x70)}
+        ${seen(0x64)}${seen(0x64)}
+        ${out(0x3d4, 0x0e)}${out(0x3d5, 1)}${out(0x3d4, 0x0f)}${out(0x3d5, 0x23)}${seen(0x3d5)}${seen(0x3da)}
+        ${clock(0x0c)}${clock(0x0c)}
+        nop
+        ${seen(0x3da)}${seen(0x64)}
+        dec cx
+        jz done
+        jmp near ptr again
+    done:
+        ${keyboard ? seen(0x64) + seen(0x60) : out(0x80, 0x5a)}
+        cli
+        hlt
+    `;
+    for (const keyboard of [false, true]) {
+        const options = {...base, keyboard, rom: program(source(keyboard))};
+        for (const [stepped, budgets] of [['reference', [1000]], ['compiled', BUDGETS], ['compiled', [4, 9]], ['compiled', [4096]]]) {
+            const {state, direct, polls, sends, checkpoints} = compare(options, {
+                limit: 90000, stepped, budgets,
+                // The byte arrives between two status reads.
+                before(board, turn) { if (keyboard && turn === 1) assert.equal(board.keyboardIn([0x1e]), true); }
+            });
+            assert.equal(state.fault, null);
+            assert.equal(state.cpu.status, 'halted');
+            assert.equal(state.postByte, keyboard ? 0x1e : 0x5a);
+            // Budgets of 4 and 9 leave half of the cycles out of step.
+            const share = direct * 4 / state.phases;
+            assert.ok(share > (budgets.length === 2 ? 0.4 : 0.8), String(share));
+            if (stepped === 'compiled' && budgets.length > 1) {
+                assert.ok(polls > 5 && sends > 5, `${polls} reads, ${sends} writes`);
+                assert.ok(checkpoints > 0);
+            }
+        }
+    }
+});
+
 test('protected code reads the timer and sets interrupt masks at the tick it does so', () => {
     // OUTSB reads its byte before the port cycle, and INSB writes its byte afterwards.
     const rom = createProtectedModeROM({timerWork: `

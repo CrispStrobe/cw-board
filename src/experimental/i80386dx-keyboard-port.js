@@ -92,6 +92,8 @@ export class Wired386DXKeyboardPort extends Wired386DXResetPort {
         return this.#output;
     }
 
+    readsQuietly(register) { return register === COMMAND_REGISTER || !this.#full; }
+
     read(register) {
         if (register !== DATA_REGISTER || !this.#full) return;
         this.#full = false;

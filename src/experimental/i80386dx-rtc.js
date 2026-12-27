@@ -126,6 +126,12 @@ export class Wired386DXRTC {
         return this.#held && register === 1 && index === STATUS_A ? (ram[STATUS_A] & ~DIVIDER) | this.#held : this.#clock.read(register);
     }
 
+    /** Whether a read leaves IRQ# as it is, which reading register C does not. */
+    readsQuietly(register) { return register === 0 || this.#clock.index !== STATUS_C; }
+
+    /** Whether this byte for port 70h only selects a register. */
+    selectsQuietly(value) { return ((value & 0x80) !== 0) === this.#nmiMasked; }
+
     read(register) {
         return this.#held && register === 1 && this.#clock.index === STATUS_A ? this.peek(register) : this.#clock.read(register);
     }

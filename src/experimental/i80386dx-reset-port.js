@@ -52,6 +52,9 @@ export class Wired386DXResetPort {
         return this.#answer ?? 0;
     }
 
+    /** Whether a read changes nothing. */
+    readsQuietly(register) { return register === COMMAND_REGISTER || this.#answer === null; }
+
     read(register) { if (register === DATA_REGISTER) this.#answer = null; }
 
     write(register, value) {

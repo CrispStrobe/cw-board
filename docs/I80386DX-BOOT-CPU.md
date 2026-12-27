@@ -1917,7 +1917,7 @@ installer's menu, with 8 MiB and a blank 98 MiB disk (200 cylinders, 16 heads, 6
 sectors). Its own tools made the partition, the label and the file systems.
 `gzip` and `tar` unpacked `base22` and `etc22` from a raw second hard disk, which
 also held the kernel, and `installboot` made the disk start the board. OpenBSD
-then comes up from it with its daemons, and `root` logs in.
+then comes up from it with its daemons, and `root` logs in. `halt` stops it cleanly.
 
 Setup also uses indexed 16-bit displacements and absolute addresses
 that precede an immediate value. The adapter computes these addresses
@@ -2934,6 +2934,10 @@ registered models completes ordinary work without settling each phase in between
 - So do counter latch commands and counter reads, which first count the timer
   up to the cycle that reads it, and reads of the disk's status while it asks
   for no interrupt.
+- POST codes, CGA registers, register selection and reads of the clock, and the
+  keyboard controller's status stay in the batch as well. Reading the clock's
+  register C or a waiting keyboard byte can lower an interrupt, and a write to
+  port 70h can change the NMI mask. Those stay on the nets.
 - Interrupt mask reads and writes stay in the batch while no unmasked request
   waits under the old or the new mask.
 - An interrupt runs both acknowledge beats and its frame in the batch, if the
@@ -3140,6 +3144,15 @@ pair ended with identical snapshots:
 | --- | ---: | ---: | ---: | ---: |
 | Minix 2.0.4 `setup` preparing a hard disk, wall time | 400 million | 43.6 s | 16.0 s | 3/3 |
 | Linux 2.0.30, reset to a root shell and `ls`, host CPU | 4,501 million | 64.5 s | 53.6 s | 2/2 |
+
+Older systems also read the clock's registers and the keyboard's status often, and Linux
+writes to port 80h as a delay. With those ports in the batch, two alternated pairs
+against `461ddff3` on the shared host ended with identical state digests:
+
+| Workload | Phases | Before | After |
+| --- | ---: | ---: | ---: |
+| Linux 1.0.9, reset to a root shell, host CPU | 1,751 million | 52.9, 51.7 s | 45.9, 48.2 s |
+| Minix 2.0.4 from its hard disk to a shell, host CPU | 1,300 million | 14.6, 14.1 s | 12.0, 12.1 s |
 
 BSD's boot loaders return to real mode with a 32-bit stack segment, which used to
 take the slow path for every instruction. Loading NetBSD 1.1's kernel from its
