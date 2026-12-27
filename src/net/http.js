@@ -13,7 +13,7 @@
 const MAX_HEAD = 8192;
 const MAX_BODY = 1 << 20;
 const REASONS = {200: 'OK', 204: 'No Content', 301: 'Moved Permanently', 302: 'Found', 304: 'Not Modified',
-    400: 'Bad Request', 403: 'Forbidden', 404: 'Not Found', 411: 'Length Required', 413: 'Content Too Large',
+    400: 'Bad Request', 403: 'Forbidden', 404: 'Not Found', 405: 'Method Not Allowed', 411: 'Length Required', 413: 'Content Too Large',
     431: 'Request Header Fields Too Large', 500: 'Internal Server Error', 502: 'Bad Gateway', 504: 'Gateway Timeout'};
 
 const latin1 = bytes => { let s = ''; for (const b of bytes) s += String.fromCharCode(b); return s; };

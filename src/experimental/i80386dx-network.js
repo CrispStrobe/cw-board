@@ -9,6 +9,7 @@ const DATA_PORT = 0x10, RESET_PORT = 0x18;
 const COMMAND = 0, BOUNDARY = 3, INTERRUPT_STATUS = 7, INTERRUPT_MASK = 0x0f;
 const STOP = 0x01, START = 0x02, TRANSMIT = 0x04, REMOTE = 0x38, REMOTE_READ = 0x08, REMOTE_WRITE = 0x10;
 const RECEIVED = 0x01, TRANSMITTED = 0x02, REMOTE_DONE = 0x40, RESET_STATUS = 0x80;
+const WORDS = 0x01;
 const MONITOR = 0x20, LOOPBACK = 0x06;
 const SHORTEST_FRAME = 60, LONGEST_FRAME = 1514, PAGE = 256;
 // Preamble, check sequence and the gap between frames, at 10 Mbit/s.
@@ -41,12 +42,16 @@ export function networkSettings(network) {
  * remote transfer of no bytes, one which goes on at the start of the ring when
  * it reaches the end, the reset status of a stopped card and page 2. An
  * abort without a transfer does not count as the end of one: the interrupt
- * handler of BSD aborts each time and would never see the last interrupt.
+ * handler of BSD aborts each time and would never see the last interrupt. In
+ * word mode each access moves a word. A bus which splits one accesses an even
+ * port and the odd one after it, and the odd one does not count: the packet
+ * driver of DOS reads single bytes and gets every other byte of the station
+ * address, which the card has twice.
  *
  * `link` is the wire, anything with `send(frame, card)`, such as the `Lan` of
  * `src/net`. A frame which comes in through `deliver` waits for its turn on
  * the wire, and further while the ring has no room for it: the simulated
- * hosts never send a frame twice, so the card does not lose one either. Linux
+ * hosts seldom send a frame twice, so the card does not lose one. Linux
  * takes nine frames, clears the receive status and leaves the rest in the ring
  * until another comes in. None may, so the card then raises the status again.
  * `clock` returns the board's phase.
@@ -61,6 +66,9 @@ export class Wired386DXNetwork {
     #arrivesAt = Infinity;
     #held = false;
     #remindAt = Infinity;
+    // The high half of the word under way, and where a write puts it.
+    #high = 0xff;
+    #highAt = 0;
     #counts = {sent: 0, received: 0, ignored: 0, dropped: 0};
     link = null;
     /** The request has fallen, and the wire does not show it yet. */
@@ -166,7 +174,7 @@ export class Wired386DXNetwork {
     peek(register) {
         const nic = this.#nic;
         if (register >= RESET_PORT) return 0xff;
-        if (register >= DATA_PORT) return nic._rd(nic.rsar);
+        if (register >= DATA_PORT) return this.#isHighHalf(register) ? this.#high : nic._rd(nic.rsar);
         if (register === COMMAND) return nic.cr | (this.#sending ? TRANSMIT : 0);
         if (nic.page === 2) {
             return {1: nic.pstart, 2: nic.pstop, 4: nic.tpsr, 12: nic.rcr, 13: nic.tcr, 14: nic.dcr, 15: nic.imr}[register] ?? 0;
@@ -176,20 +184,39 @@ export class Wired386DXNetwork {
 
     read(register) {
         if (register >= RESET_PORT) this.reset();
-        else if (register >= DATA_PORT) {
+        else if (register >= DATA_PORT && !this.#isHighHalf(register)) {
             this.#nic.read(DATA_PORT);
+            if (this.#nic.dcr & WORDS) this.#high = this.#nic.read(DATA_PORT);
             this.#wrap();
         }
+    }
+
+    /** Whether an access to the data port is the second one of a word. */
+    #isHighHalf(register) { return (register & 1) !== 0 && (this.#nic.dcr & WORDS) !== 0; }
+
+    #writeData(register, value) {
+        const nic = this.#nic;
+        if (this.#isHighHalf(register)) {
+            nic._wr(this.#highAt, value);
+            return;
+        }
+        nic.write(DATA_PORT, value);
+        if (nic.dcr & WORDS) {
+            this.#highAt = nic.rsar;
+            // Nothing drives the high lines for a single byte.
+            nic.write(DATA_PORT, 0xff);
+        }
+        this.#wrap();
     }
 
     write(register, value) {
         const nic = this.#nic, raised = nic._irq;
         if (this.#leavesFrames(register, value)) this.#remindAt = this.#clock() + REMINDER_PHASES;
         if (register >= RESET_PORT) this.reset();
+        else if (register >= DATA_PORT) this.#writeData(register, value);
         else if (register === COMMAND) this.#command(value);
         // The reset status is not cleared by writing to it.
         else nic.write(register, register === INTERRUPT_STATUS && nic.page === 0 ? value & ~RESET_STATUS : value);
-        if (register >= DATA_PORT && register < RESET_PORT) this.#wrap();
         if (register === BOUNDARY) this.#retry();
         if (raised && !nic._irq) this.lowered = true;
     }
@@ -227,7 +254,7 @@ export class Wired386DXNetwork {
     }
 
     /** Whether the end of a remote transfer would raise the interrupt. */
-    #endsTransfer() { return this.#nic.rbcr <= 1 && (this.#nic.imr & REMOTE_DONE) !== 0; }
+    #endsTransfer() { return this.#nic.rbcr <= 2 && (this.#nic.imr & REMOTE_DONE) !== 0; }
 
     /** Whether a read neither raises an interrupt nor resets the card. */
     readsQuietly(register) { return register < DATA_PORT || (register < RESET_PORT && !this.#endsTransfer()); }
@@ -252,10 +279,10 @@ export class Wired386DXNetwork {
     getState() {
         const nic = this.#nic;
         return {nic: nic.getState(), txStatus: nic.txStatus, rsr: nic.rsr, sending: this.#sending, sentAt: this.#sentAt, waiting: [...this.#waiting], wireFreeAt: this.#wireFreeAt,
-            arrivesAt: this.#arrivesAt, held: this.#held, remindAt: this.#remindAt, lowered: this.lowered, counts: {...this.#counts}};
+            arrivesAt: this.#arrivesAt, held: this.#held, remindAt: this.#remindAt, high: this.#high, highAt: this.#highAt, lowered: this.lowered, counts: {...this.#counts}};
     }
 
-    setState({nic, txStatus, rsr, sending, sentAt, waiting, wireFreeAt, arrivesAt, held, remindAt, lowered, counts}) {
+    setState({nic, txStatus, rsr, sending, sentAt, waiting, wireFreeAt, arrivesAt, held, remindAt, high, highAt, lowered, counts}) {
         this.#nic.setState(nic);
         this.#nic.txStatus = txStatus;
         this.#nic.rsr = rsr;
@@ -266,6 +293,8 @@ export class Wired386DXNetwork {
         this.#arrivesAt = arrivesAt;
         this.#held = held;
         this.#remindAt = remindAt;
+        this.#high = high;
+        this.#highAt = highAt;
         this.lowered = lowered;
         this.#counts = {...counts};
     }

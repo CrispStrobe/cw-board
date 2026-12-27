@@ -7,10 +7,15 @@
  * a reset for a segment that belongs to no connection. A SYN carries the MSS
  * option (1460); every other option is ignored.
  *
+ * SENDING AGAIN. A guest short of buffers drops frames which the LAN did
+ * deliver. The third duplicate acknowledgement resends the missing segment
+ * (RFC 5681), and each partial one after it the next (RFC 6582). A guest which
+ * lost the last segments has nothing to acknowledge; for that an application
+ * with a clock calls `tick()` about once a second.
+ *
  * WHAT IT DOES NOT, said rather than faked.
- *   - NO RETRANSMISSION AND NO TIMERS. The LAN this runs on delivers every
- *     frame, in order, at once, and time does not pass in it. A segment the
- *     peer never acknowledges is never sent again; there is no TIME-WAIT
+ *   - NO TIMERS OF ITS OWN. The LAN this runs on delivers every frame, in
+ *     order, at once, and time does not pass in it. There is no TIME-WAIT
  *     delay, no keep-alive, no persist timer. A guest's own retransmissions
  *     are handled: a segment already received is acknowledged again and not
  *     delivered twice.
@@ -48,9 +53,17 @@ export class TcpConnection {
         this.sndUna = 0; this.sndNxt = 0; this.sndWnd = 0;
         this.rcvNxt = 0;
         this.peerMss = 536;                 // RFC 1122's default when the peer states none
-        /** Bytes accepted by write() and not yet sent. */
+        /** Bytes accepted by write(); those before `sentTo` have gone out. */
         this.unsent = [];
+        this.sentTo = 0;
         this.finQueued = false; this.finSent = false;
+        /** Segments sent and not yet acknowledged in full: {flags, seq, data}. */
+        this.inFlight = [];
+        this.duplicateAcks = 0;
+        /** While segments are sent again: what was sent when that began. */
+        this.recover = null;
+        /** `sndUna` at the last tick with something unacknowledged. */
+        this.tickedAt = null;
         this.handlers = {data: [], end: [], close: [], open: []};
         /** Why the connection ended, once it has: 'closed' | 'reset' | 'refused'. */
         this.outcome = null;
@@ -96,22 +109,74 @@ export class TcpConnection {
     /** Send what the window allows, then the FIN if one is due. */
     pump () {
         const sending = this.state === 'ESTABLISHED' || this.state === 'CLOSE-WAIT';
-        if (!sending) return;
+        if (!sending || this.recover !== null) return;
         for (;;) {
             const inFlight = (this.sndNxt - this.sndUna) >>> 0;
             const room = this.sndWnd - inFlight;
-            const n = Math.min(this.unsent.length, this.peerMss, room);
+            const n = Math.min(this.unsent.length - this.sentTo, this.peerMss, room);
             if (n <= 0) break;
-            const data = this.unsent.splice(0, n);
-            this.tcp.send(this, ACK | (this.unsent.length ? 0 : PSH), this.sndNxt, data);
-            this.sndNxt = add(this.sndNxt, n);
+            const data = this.unsent.slice(this.sentTo, this.sentTo + n);
+            this.sentTo += n;
+            // Dropping them each time would move a long file once for every segment.
+            if (this.sentTo * 2 >= this.unsent.length) {
+                this.unsent = this.unsent.slice(this.sentTo);
+                this.sentTo = 0;
+            }
+            this.sendKept(ACK | (this.unsent.length ? 0 : PSH), data);
         }
         if (this.finQueued && !this.finSent && this.unsent.length === 0) {
-            this.tcp.send(this, FIN | ACK, this.sndNxt, []);
-            this.sndNxt = add(this.sndNxt, 1);
+            this.sendKept(FIN | ACK, []);
             this.finSent = true;
             this.state = this.state === 'ESTABLISHED' ? 'FIN-WAIT-1' : 'LAST-ACK';
         }
+    }
+
+    /** Send the next segment and keep it until the peer has it. */
+    sendKept (flags, data) {
+        const seq = this.sndNxt;
+        this.inFlight.push({flags, seq, data});
+        this.sndNxt = add(seq, data.length + (flags & FIN ? 1 : 0));
+        this.tcp.send(this, flags, seq, data);
+    }
+
+    /** Send the first segment the peer lacks once more, and then one for each step it takes, up to here. */
+    resend () {
+        if (this.recover === null) this.recover = this.sndNxt;
+        const [first] = this.inFlight;
+        if (!first) return;
+        this.tcp.counters.resent++;
+        this.tcp.send(this, first.flags, first.seq, first.data);
+    }
+
+    /** The peer has everything before `ack`, and room for `window` bytes. `bare`: the segment said only that. */
+    acknowledged (ack, window, bare) {
+        const news = ack !== this.sndUna;
+        const duplicate = !news && bare && window === this.sndWnd && this.inFlight.length > 0;
+        this.sndUna = ack;
+        this.sndWnd = window;
+        if (news) {
+            this.duplicateAcks = 0;
+            while (this.inFlight.length) {
+                const {flags, seq, data} = this.inFlight[0];
+                if (before(ack, add(seq, data.length + (flags & FIN ? 1 : 0)))) break;
+                this.inFlight.shift();
+            }
+            if (this.recover !== null) {
+                if (before(ack, this.recover)) this.resend();
+                else this.recover = null;
+            }
+        } else if (duplicate && ++this.duplicateAcks === 3 && this.recover === null) this.resend();
+    }
+
+    /** Some time has passed: what was unacknowledged at the last tick, and still is, goes out again. */
+    tick () {
+        const waiting = this.sndUna !== this.sndNxt;
+        const stuck = waiting && this.tickedAt === this.sndUna;
+        this.tickedAt = waiting ? this.sndUna : null;
+        if (!stuck) return;
+        if (this.state === 'SYN-SENT') this.tcp.send(this, SYN, this.sndUna, [], true);
+        else if (this.state === 'SYN-RECEIVED') this.tcp.send(this, SYN | ACK, this.sndUna, [], true);
+        else this.resend();
     }
 }
 
@@ -122,7 +187,7 @@ export class Tcp {
         this.connections = new Map();
         this.nextIss = 0x1000;
         this.nextPort = 49152;
-        this.counters = {badChecksum: 0, resetsSent: 0, duplicates: 0, outOfOrder: 0};
+        this.counters = {badChecksum: 0, resetsSent: 0, duplicates: 0, outOfOrder: 0, resent: 0};
         /** Set by a gateway: `(dstIp, dstPort, srcIp) => onConnection | null` for addresses beyond the LAN. */
         this.intercept = null;
     }
@@ -156,6 +221,11 @@ export class Tcp {
         if (setup) setup(c);
         this.node.run(() => this.send(c, SYN, c.sndUna, [], true));
         return c;
+    }
+
+    /** For an application with a clock, about once a second: send again what a peer has lost. */
+    tick () {
+        this.node.run(() => { for (const c of [...this.connections.values()]) c.tick(); });
     }
 
     /** Build and send one segment of a connection. */
@@ -264,7 +334,7 @@ export class Tcp {
         } else {
             // An acknowledgement of something not yet sent is answered and otherwise ignored.
             if (before(c.sndNxt, ack)) return this.send(c, ACK, c.sndNxt, []);
-            if (!before(ack, c.sndUna)) { c.sndUna = ack; c.sndWnd = window; }
+            if (!before(ack, c.sndUna)) c.acknowledged(ack, window, length === 0);
         }
 
         const finAcked = c.finSent && c.sndUna === c.sndNxt;

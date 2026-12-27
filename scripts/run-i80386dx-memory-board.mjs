@@ -8,7 +8,9 @@ import {deserialize, serialize} from 'node:v8';
 import {setImmediate as yieldPhaseBatch} from 'node:timers/promises';
 import {once} from 'node:events';
 import {CircuitFault} from '../src/experimental/digital-circuit.js';
-import {createLanWorld} from '../src/net/world.js';
+import {createLanWorld, serveFiles} from '../src/net/world.js';
+import {sharedFolder} from './lib/shared-folder.mjs';
+import {RTC_PHASES_PER_SECOND} from '../src/experimental/i80386dx-rtc.js';
 import {ADLIB_SAMPLE_RATE, AdLibSynthesizer} from '../src/experimental/i80386dx-adlib.js';
 import {SoundBlasterSamples} from '../src/experimental/i80386dx-sound-blaster.js';
 import {terminalKeystrokes} from '../src/experimental/i80386dx-keystrokes.js';
@@ -155,6 +157,8 @@ if (!process.argv.includes('--experimental')) {
     const networkJumpers = networkOptions[0]?.split('=')[1];
     const network = networkJumpers === undefined ? networkOptions.length > 0 :
         /^0x[0-9a-f]+,\d+$/i.test(networkJumpers) ? {port: Number(networkJumpers.split(',')[0]), irq: Number(networkJumpers.split(',')[1])} : null;
+    const shareOptions = process.argv.filter(arg => arg === '--share' || arg.startsWith('--share='));
+    const share = shareOptions[0]?.slice('--share='.length);
     const rtcOptions = process.argv.filter(arg => arg === '--rtc' || arg.startsWith('--rtc='));
     const rtc = rtcOptions.length > 0;
     // The board's clock has no time zone, so read the given time as it stands.
@@ -278,6 +282,9 @@ if (!process.argv.includes('--experimental')) {
     } else if (networkOptions.length && (!imagePath || nativeBusPath !== undefined || networkOptions.length > 1 || !network)) {
         console.error('Use one --network or --network=0xPORT,IRQ with --floppy-image and the JavaScript bus.');
         process.exitCode = 1;
+    } else if (shareOptions.length && (!network || shareOptions.length > 1 || !share)) {
+        console.error('Use one --share=folder with --network.');
+        process.exitCode = 1;
     } else if (timing && !imagePath) {
         console.error('Use --timing with --floppy-image.');
         process.exitCode = 1;
@@ -312,7 +319,7 @@ if (!process.argv.includes('--experimental')) {
     else if (imagePath) await runFloppyImage(netBackend, cpuPackage, imagePath, {
         phaseBudget, ramKiB, timing, serialReplies, serialUntil, serialMatch, saveFloppy, progressPhases, freedosShell,
         nextFloppyPaths, hardDiskPath, hardDiskCHS, saveHardDisk, bootHardDisk, secondDiskPath, secondDiskCHS, saveSecondDisk,
-        saveCheckpoint, resumeCheckpoint, nativeBusPath, nativeUARTPath, nativePITPath, speaker, refreshTimer, keyboard, rtc, rtcSeconds, atPIC, npx, systemServices, extendedMemory, openBus, textScreen, cga, vga, savePicture, savePrint, saveSound, soundBlaster, network, terminal, terminalBudget: budgetOptions.length ? phaseBudget : Infinity
+        saveCheckpoint, resumeCheckpoint, nativeBusPath, nativeUARTPath, nativePITPath, speaker, refreshTimer, keyboard, rtc, rtcSeconds, atPIC, npx, systemServices, extendedMemory, openBus, textScreen, cga, vga, savePicture, savePrint, saveSound, soundBlaster, network, share, terminal, terminalBudget: budgetOptions.length ? phaseBudget : Infinity
     });
     else if (floppyWrite || floppyBIOSWrite) runFloppyWrite(netBackend, cpuPackage, floppyBIOSWrite);
     else if (floppyBoot) runFloppyBoot(netBackend, cpuPackage);
@@ -420,19 +427,43 @@ function encodeWave(samples) {
     return Buffer.concat([header, data]);
 }
 
-/** A router with DHCP and DNS at 10.0.0.1 and a web server, www.lan. Nothing reaches the real network. */
-function joinSimulatedLAN(board) {
+/**
+ * A router with DHCP and DNS at 10.0.0.1 and a web server, www.lan, with the
+ * files of a folder if one is shared. Nothing reaches the real network.
+ */
+function joinSimulatedLAN(board, files) {
     const world = createLanWorld();
     world.addHost('www');
-    world.serveHttp('www', () => ({status: 200, headers: {'content-type': 'text/plain'}, body: 'Hello from the simulated LAN\n'}));
+    world.serveHttp('www', files ? serveFiles(files) : () => ({status: 200, headers: {'content-type': 'text/plain'}, body: 'Hello from the simulated LAN\n'}));
     world.lan.attach(board.networkCard);
     return world;
+}
+
+/** The board with its long runs cut at each second, when the hosts look for segments to send again. */
+function withLANClock(board, world) {
+    let next = board.snapshot().phases + RTC_PHASES_PER_SECOND;
+    const inSeconds = run => (budget, ...rest) => {
+        const end = board.snapshot().phases + budget;
+        for (;;) {
+            const stop = Math.min(next, end), state = run(stop - board.snapshot().phases, ...rest);
+            if (state.phases >= next) {
+                world.tick();
+                next += RTC_PHASES_PER_SECOND;
+            }
+            // Short of it, the CPU has halted for good or there is serial output.
+            if (state.phases < stop || state.phases >= end) return state;
+        }
+    };
+    return Object.create(board, {
+        runPhases: {value: inSeconds(board.runPhases)},
+        runWhileSerialQuiet: {value: inSeconds(board.runWhileSerialQuiet)}
+    });
 }
 
 async function runFloppyImage(netBackend, cpuPackage, path, {
     phaseBudget, ramKiB, timing, serialReplies, serialUntil, serialMatch, saveFloppy, progressPhases, freedosShell,
     nextFloppyPaths, hardDiskPath, hardDiskCHS, saveHardDisk, bootHardDisk, secondDiskPath, secondDiskCHS, saveSecondDisk,
-    saveCheckpoint, resumeCheckpoint, nativeBusPath, nativeUARTPath, nativePITPath, speaker, refreshTimer, keyboard, rtc, rtcSeconds, atPIC, npx, systemServices, extendedMemory, openBus, textScreen, cga, vga, savePicture, savePrint, saveSound, soundBlaster, network, terminal, terminalBudget
+    saveCheckpoint, resumeCheckpoint, nativeBusPath, nativeUARTPath, nativePITPath, speaker, refreshTimer, keyboard, rtc, rtcSeconds, atPIC, npx, systemServices, extendedMemory, openBus, textScreen, cga, vga, savePicture, savePrint, saveSound, soundBlaster, network, share, terminal, terminalBudget
 }) {
     const startup = timing ? performance.now() : 0;
     let floppyImage, floppyGeometry;
@@ -497,7 +528,19 @@ async function runFloppyImage(netBackend, cpuPackage, path, {
         process.exitCode = 1;
         return;
     }
-    const lanWorld = network ? joinSimulatedLAN(board) : null;
+    let lanWorld = null;
+    if (network) {
+        let files;
+        try {
+            files = share && sharedFolder(share);
+        } catch (error) {
+            console.error(`Could not share the folder: ${error.message}`);
+            process.exitCode = 1;
+            return;
+        }
+        lanWorld = joinSimulatedLAN(board, files);
+        board = withLANClock(board, lanWorld);
+    }
     if (!resumeCheckpoint) board.stepPhase({reset: true});
     const initial = board.snapshot();
     const startupMilliseconds = timing ? performance.now() - startup : undefined;

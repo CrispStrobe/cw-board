@@ -2366,13 +2366,16 @@ NE2000 model, with these additions:
 - An abort without a transfer does not report the end of one, and a command with
   neither the start nor the stop bit leaves the card as it was. The BSD and Linux
   drivers rely on these.
+- In word mode each access to the data port moves a word, also when a program reads
+  one byte. The DOS packet driver reads the station address this way.
 
-Some behavior is this board's choice, because the simulated hosts never send a
-frame twice. A frame waits while the ring is full, where a real card would report
+Some behavior is this board's choice, so that the simulated hosts seldom have to
+send a frame twice. A frame waits while the ring is full, where a real card would report
 an overrun. If a program clears the receive status with frames left in the ring,
 the status comes back after two milliseconds. The Linux driver does this after
 nine frames. There are no collisions, transmission errors or Send Packet command,
-and 16-bit accesses to the data port are split into two bytes.
+and 16-bit accesses to the data port are split into two bytes at an even and an odd
+port.
 
 Checkpoints include the card and the frames on its wire. They do not include the
 LAN, so connections open at that moment are lost.
@@ -2381,16 +2384,44 @@ OpenBSD 2.2 finds the card at 300h and IRQ10 as `ed2`, an NE2000. It pings the
 router, resolves `www.lan` and fetches 256 KiB over HTTP with the MD5 unchanged.
 The `ne` driver of Linux 2.0.30, from the `net.i` diskette of Slackware 3.3, finds
 the card at 300h and IRQ3 by itself. It pings the router, and `lynx` fetches the
-same file with the same MD5. Both used fixed addresses. DHCP, DOS packet drivers
-and other systems have not been tried.
+same file with the same MD5. FreeBSD 2.0.5 finds the card at 300h and IRQ5 as
+`ed1`, pings the router, resolves `www.lan` and fetches the file with a short Perl
+program, also unchanged. All three used fixed addresses.
+
+FreeDOS uses the card through the Crynwr packet driver, `ne2000 0x60 3 0x300`, and
+[mTCP](https://www.brutman.com/mTCP/). Its DHCP client gets an address from the
+router, `ping` finds `www.lan` by name, and `htget` fetches 256 KiB of random bytes.
+Its web server `httpserv` works too: a simulated host fetched its directory page, a
+file and the download, both files with the right MD5. A program on the LAN's side
+does that with `node.tcp.connect(address, 80, setup)`. Serving 256 KiB took 33
+seconds of the board's time, because mTCP sleeps until the next timer tick after
+each segment. With mTCP's sleep turned off (`set MTCPSLEEP=0`) it took 4.
+
+Two of these boards on one LAN also reach each other. Each has its own `mac`, and
+both got their addresses from the router. One pinged the other and downloaded the
+same file from its web server onto its own hard disk, with the MD5 unchanged. To run
+two boards, give them `runPhases` in turns, here 10,000 phases each.
+
+A DOS program short of buffers drops frames which the card did receive. The
+simulated hosts send those again when the acknowledgements show the gap. If the last
+frames of a burst are lost, no acknowledgement does, so an application should call
+`world.tick()` about once a second. The command line does.
 
 On the command line, `--network` or `--network=0x300,10` with `--floppy-image`
 joins a LAN with a router at 10.0.0.1 and a web server, `www.lan`. Nothing
 reaches the real network. Without the option the board, its ROM and its
 checkpoints are unchanged.
 
+`--share=FOLDER` with `--network` lets the machine fetch the files of a folder on
+the host, for example with `htget -o game.zip http://www.lan/game.zip`. Folders show
+a listing, names match in either case, and files may have up to 32 MiB. The machine
+cannot write to the folder. Names with a leading dot and links out of the folder are
+left out. FreeDOS fetched a file of 3,000,000 bytes this way, and the copy on the
+saved disk had the same MD5. An application can serve its own files with
+`serveFiles` of `src/net/files.js`.
+
 ```sh
-node --test test/i80386dx-network.test.mjs
+node --test test/i80386dx-network.test.mjs test/net-files.test.mjs
 ```
 
 ## AdLib card
