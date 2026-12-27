@@ -22,7 +22,8 @@
  * There is no routing: the node talks to its own subnet.
  *
  * NOTHING HERE TOUCHES A REAL NETWORK, and time does not pass: there are no
- * retransmissions, lease timers or cache expiry.
+ * lease timers or cache expiry, and TCP needs `tcp.tick()` to notice a loss
+ * which the peer cannot report.
  *
  * @module
  */

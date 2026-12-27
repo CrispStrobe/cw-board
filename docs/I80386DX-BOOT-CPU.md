@@ -2381,8 +2381,21 @@ OpenBSD 2.2 finds the card at 300h and IRQ10 as `ed2`, an NE2000. It pings the
 router, resolves `www.lan` and fetches 256 KiB over HTTP with the MD5 unchanged.
 The `ne` driver of Linux 2.0.30, from the `net.i` diskette of Slackware 3.3, finds
 the card at 300h and IRQ3 by itself. It pings the router, and `lynx` fetches the
-same file with the same MD5. Both used fixed addresses. DHCP, DOS packet drivers
-and other systems have not been tried.
+same file with the same MD5. Both used fixed addresses.
+
+FreeDOS uses the card through the Crynwr packet driver, `ne2000 0x60 3 0x300`, and
+[mTCP](https://www.brutman.com/mTCP/). Its DHCP client gets an address from the
+router, `ping` finds `www.lan` by name, and `htget` fetches 256 KiB of random bytes.
+Its web server `httpserv` works too: a simulated host fetched its directory page, a
+file and the download, both files with the right MD5. A program on the LAN's side
+does that with `node.tcp.connect(address, 80, setup)`. Serving 256 KiB took 33
+seconds of the board's time, because mTCP sleeps until the next timer tick after
+each segment. With mTCP's sleep turned off (`set MTCPSLEEP=0`) it took 4.
+
+A DOS program short of buffers drops frames which the card did receive. The
+simulated hosts send those again when the acknowledgements show the gap. If the last
+frames of a burst are lost, no acknowledgement does, so an application should call
+`world.tick()` about once a second. The command line does not call it.
 
 On the command line, `--network` or `--network=0x300,10` with `--floppy-image`
 joins a LAN with a router at 10.0.0.1 and a web server, `www.lan`. Nothing

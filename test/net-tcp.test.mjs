@@ -259,3 +259,73 @@ test('two nodes talk to each other over the LAN, end to end', () => {
     client.tcp.connect('192.168.4.1', 7001, up => up.on('open', () => up.write(payload)));
     assert.deepEqual(big, payload, '5000 bytes arrive whole and in order across several segments');
 });
+
+test('a segment the guest dropped is sent again on the third duplicate acknowledgement, then the next on each partial one', () => {
+    const w = world();
+    w.node.tcp.listen(80, c => { c.write(text('AAAABBBBCCCCDDDDEEEE')); c.end(); });
+    const iss = open(w, 80, {mss: 4});
+    const seqs = () => { const list = []; for (let s = w.take(); s; s = w.take()) list.push([s.seq - iss - 1, s.data, s.flags & FIN]); return list; };
+    assert.deepEqual(seqs(), [[0, 'AAAA', 0], [4, 'BBBB', 0], [8, 'CCCC', 0], [12, 'DDDD', 0], [16, 'EEEE', 0], [20, '', FIN]]);
+    // BBBB and CCCC are lost: DDDD, EEEE and the FIN bring one duplicate each.
+    const ack = (n, options) => w.send(4000, 80, 1001, iss + 1 + n, ACK, [], options);
+    ack(4);
+    ack(4);
+    ack(4, {window: 4000});
+    ack(4, {window: 4000});
+    assert.deepEqual(seqs(), [], 'a new window is not a duplicate');
+    ack(4, {window: 4000});
+    assert.deepEqual(seqs(), [[4, 'BBBB', 0]]);
+    ack(4, {window: 4000});
+    assert.deepEqual(seqs(), [], 'further duplicates send nothing');
+    ack(8);
+    assert.deepEqual(seqs(), [[8, 'CCCC', 0]]);
+    ack(21);
+    assert.deepEqual(seqs(), []);
+    assert.equal(w.node.tcp.counters.resent, 2);
+    w.send(4000, 80, 1001, iss + 22, FIN | ACK);
+    assert.equal(w.node.tcp.connections.size, 0);
+});
+
+test('new data waits while lost segments are sent again', () => {
+    const w = world();
+    let connection;
+    w.node.tcp.listen(80, c => { connection = c; c.write(text('AAAABBBBCCCC')); });
+    const iss = open(w, 80, {mss: 4});
+    for (let n = 0; n < 3; n++) w.take();
+    for (let n = 0; n < 4; n++) w.send(4000, 80, 1001, iss + 1, ACK, []);
+    assert.equal(w.take().data, 'AAAA');
+    connection.write(text('DDDD'));
+    assert.equal(w.take(), null);
+    w.send(4000, 80, 1001, iss + 13, ACK, []);
+    assert.deepEqual([w.take().data, w.take()], ['DDDD', null]);
+});
+
+test('ticks send again what stayed unacknowledged from one to the next', () => {
+    const w = world();
+    w.node.tcp.listen(80, c => c.write(text('AAAABBBB')));
+    // The SYN+ACK is lost.
+    w.send(4000, 80, 1000, 0, SYN, [], {mss: 4});
+    const first = w.take();
+    w.node.tcp.tick();
+    assert.equal(w.take(), null);
+    w.node.tcp.tick();
+    assert.deepEqual(w.take(), first);
+    const iss = first.seq;
+    w.send(4000, 80, 1001, iss + 1, ACK, []);
+    assert.deepEqual([w.take().data, w.take().data], ['AAAA', 'BBBB']);
+    w.node.tcp.tick();
+    assert.equal(w.take(), null);
+    w.node.tcp.tick();
+    assert.equal(w.take().data, 'AAAA');
+    w.send(4000, 80, 1001, iss + 5, ACK, []);
+    assert.equal(w.take().data, 'BBBB');
+    w.send(4000, 80, 1001, iss + 9, ACK, []);
+    for (let n = 0; n < 3; n++) w.node.tcp.tick();
+    assert.equal(w.take(), null, 'nothing is left');
+    // A SYN of this node's own.
+    w.node.tcp.connect('10.0.0.50', 7);
+    const syn = w.take();
+    w.node.tcp.tick();
+    w.node.tcp.tick();
+    assert.deepEqual([syn.flags, w.take()], [SYN, syn]);
+});

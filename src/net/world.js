@@ -62,6 +62,9 @@ export function createLanWorld (opts = {}) {
             serveHttp(node, port, handler);
         },
 
+        /** For an application with a clock, about once a second: hosts send again what a guest has lost. */
+        tick () { for (const node of [router, ...hosts.values()]) node.tcp.tick(); },
+
         /** The user changed the bridge setting. */
         setEgress (settings) { gateway.setSettings(settings); },
 
