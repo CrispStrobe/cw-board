@@ -1038,7 +1038,7 @@ Pass `--save-floppy=updated.img` together with `--floppy-image=boot.img`
 to let the guest write to a copy of the input image. The CLI saves the
 copy after a successful guest halt or serial stop, once the floppy
 transfer has finished. The output path must be new. A phase-budget
-stop or a fault leaves no saved image.
+stop or a fault leaves no saved image, and the CLI says so.
 
 ### Save and resume a wired boot
 

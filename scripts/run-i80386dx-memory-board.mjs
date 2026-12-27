@@ -790,6 +790,10 @@ async function runFloppyImage(netBackend, cpuPackage, path, {
     if (nativeUARTPath) report.uartEngine = 'wasm';
     if (nativePITPath) report.pitEngine = 'wasm';
     if (resumeCheckpoint) report.resumedFromPhase = initial.phases;
+    if (!succeeded && [saveFloppy, saveHardDisk, saveSecondDisk].some(path => path !== undefined)) {
+        console.error(`Did not save the changed disks, because the run ended with ${outcome}.${
+            outcome === 'phase-budget' && !saveCheckpoint ? ' With --save-checkpoint a later run can go on from there.' : ''}`);
+    }
     if (succeeded && saveFloppy !== undefined) {
         try {
             if (result.floppy.phase === 'exec') throw new Error('floppy transfer is still in progress');
