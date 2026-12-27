@@ -1902,9 +1902,12 @@ and Simple Senet play. Linux 1.0.9 and FreeBSD 2.0.5 use the VGA for their text 
 
 [FastDoom](https://github.com/viti95/FastDoom/releases) 1.3.0 also runs there, with 8 MiB
 and the levels of [Freedoom](https://github.com/freedoom/freedoom/releases) 0.13.0. It
-showed its title picture and played its first demo in E1M6. Keyboard play was not tried. The
-WAD file was cut down to the levels E1M1 and E1M6 with that one demo, because FreeDOS
-follows the file's cluster chain again at every backward seek.
+showed its title picture and played its first demo in E1M6. A new game in E1M1, started from
+the menu, took the keys for walking, turning and firing. A press of 8 million phases fired no
+shot, while one of 60 million did. With `snd_sfxdevice 1` in `FDOOM.CFG` the shots and the
+menu sound on the PC speaker. The WAD file was cut down to the levels E1M1 and E1M6 with
+that one demo, because FreeDOS follows the file's cluster chain again at every
+backward seek.
 
 `hardDisk` adds an IDE hard disk as drive 80h, with ports 1F0h to 1F7h and 3F6h
 and its interrupt on IRQ14. It takes a raw image with its geometry, as in
