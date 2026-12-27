@@ -119,8 +119,9 @@ where a boot stopped at the time.
 
 On wiring with a proven memory map, protected-mode code runs in direct batches,
 paged or not. An instruction which memory and the TLB answer completely runs
-once, and its writes, locked ones included, follow when it has ended. A TLB miss,
-a fault, a task switch, a port access or a batch without room for the whole
+once, and its writes, locked ones included, follow when it has ended. It may miss the
+TLB once if the page tables need no new accessed or dirty bit; the batch then makes
+the two reads itself. Another TLB miss, a fault, a task switch, a port access or a batch without room for the whole
 instruction takes it back and starts it again cycle by cycle, so its transfers
 and phases stay the same. Other wiring still settles every phase on the nets,
 as does address pipelining.
@@ -202,6 +203,13 @@ CLI, STI and the instruction after STI are 87% of what the core still runs from
 states. One-operand multiplications are 76% of what the core runs while LPQ1
 compresses. Plans for them without BigInt, on top of the others, gave a median
 of 23.8 s against 24.2 s in three pairs, inside the spread. Both were dropped.
+
+FastDoom uses other instructions: SHLD and SHRD with a constant are about 600,000 of what
+the core runs in 400 million phases of its demo, and one-operand multiplications and
+divisions 200,000. Three rounds on a busy host, each to 1,200 million phases after the
+title, took 129.5, 134.8 and 140.2 s of host CPU without plans for them, 130.1, 130.7 and
+146.8 s with SHLD and SHRD, and 134.7, 136.9 and 143.5 s with all of them. The states
+were equal. These plans were dropped as well.
 
 Moving the aligned transfers of a repeated MOVS, STOS or SCAS in one loop, up to
 the end of a page, was dropped too. It covered 2.2 million transfers of that
@@ -1892,6 +1900,12 @@ in a protection fault: where the AC flag cannot be changed, as on a 386, its pro
 test reads CR0, which the extender's ring 3 does not allow. With the `cga` card Zmiy, Sudoku86, Four in a Row
 and Simple Senet play. Linux 1.0.9 and FreeBSD 2.0.5 use the VGA for their text consoles.
 
+[FastDoom](https://github.com/viti95/FastDoom/releases) 1.3.0 also runs there, with 8 MiB
+and the levels of [Freedoom](https://github.com/freedoom/freedoom/releases) 0.13.0. It
+showed its title picture and played its first demo in E1M6. Keyboard play was not tried. The
+WAD file was cut down to the levels E1M1 and E1M6 with that one demo, because FreeDOS
+follows the file's cluster chain again at every backward seek.
+
 `hardDisk` adds an IDE hard disk as drive 80h, with ports 1F0h to 1F7h and 3F6h
 and its interrupt on IRQ14. It takes a raw image with its geometry, as in
 `{image, cylinders, heads, sectors}`, up to 1,024 cylinders of 16 heads and 63
@@ -3243,6 +3257,19 @@ before and 103.2 s after with overlapping ranges, and five pairs of the Linux 1.
 start 43.4 and 43.2 s. About a fifth of the phases still on the nets fall around the
 timer's output edges. The rest are spread over those updates, disk ports, wakeups from
 HLT and the disk's own events.
+
+A page missing from the TLB used to send its instruction to the slow path, even where the
+tables needed no update. The batch now reads them itself. The start of FreeBSD above
+then sends 270,211 instead of 1,595,387 operations there, and Linux 1.0.9 66,563 instead
+of 159,609. Host CPU in three alternating pairs, with equal digests and each side sorted:
+
+| Workload | Before | After |
+| --- | ---: | ---: |
+| FreeBSD 2.0.5 to a login prompt | 106.5, 112.1, 115.6 s | 90.8, 97.4, 106.1 s |
+| Linux 1.0.9 to a root shell | 43.7, 45.0, 45.1 s | 41.6, 43.5, 47.1 s |
+| Minix 2.0.4 compiling two files | 61.1, 63.1, 64.6 s | 61.3, 61.7, 68.9 s |
+
+Only FreeBSD gains clearly. Minix sends the same 206,591 operations there as before.
 
 BSD's boot loaders return to real mode with a 32-bit stack segment, which used to
 take the slow path for every instruction. Loading NetBSD 1.1's kernel from its

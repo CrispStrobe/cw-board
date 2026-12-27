@@ -718,6 +718,32 @@ test('batches run port instructions from their plans', () => {
     }
 });
 
+test('batches walk the page tables for a missing page', () => {
+    // mov eax,cr3 / mov cr3,eax / nop / mov eax,[ebx] / jmp
+    const code = [0x0f, 0x20, 0xd8, 0x0f, 0x22, 0xd8, 0x90, 0x8b, 0x03, 0xeb, 0xf5];
+    const {bare, wired, equal} = pair('paged', code, {direct: () => true});
+    const {cpu, store} = wired, {step} = ExperimentalI80386.prototype;
+    // The first round sets the accessed bits.
+    for (let count = 0; count < 10; count++) wired.step();
+    let steps = 0;
+    ExperimentalI80386.prototype.step = function(...rest) {
+        steps++;
+        return step.apply(this, rest);
+    };
+    try {
+        store.begin();
+        cpu.runMemoryCycles(640, 0, store);
+    } finally {
+        ExperimentalI80386.prototype.step = step;
+    }
+    // Sixteen cycles a round, and only the two moves of CR3 need the core.
+    assert.ok(store.completed > 600, `${store.completed} cycles`);
+    assert.ok(steps < 90, `${steps} steps`);
+    wired.step();
+    while (bare.cpu.cycles < cpu.saveState().cycles) bare.cpu.step();
+    equal();
+});
+
 // Virtual-8086 mode with IOPL 3 and a stack on a page without restrictions.
 function ordinaryStack({instruction}) {
     instruction.ss = instruction.ds;
