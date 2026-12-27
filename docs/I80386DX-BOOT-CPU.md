@@ -2018,6 +2018,11 @@ have left, the page daemon stops in `_pmap_changebit` with a page fault. A Perl 
 million bytes is enough. QEMU with 8 MiB pages the same program out as a 486, and stops
 in the same place when the kernel's test for the processor is changed to answer 386.
 
+Memtest86+ 1.70 and 2.01 start unmodified from their own diskettes with 2 MiB of extended
+memory. Both name the processor 386 and find 2,688 KiB. 1.70 ran for 50,000 million phases,
+through the first 69 percent of a pass including tests 0 to 6, without a memory error. 4.20 executes
+`RDTSC` without asking for the processor first, which a 386 does not have.
+
 Slackware 3.3 went through its `setup` with the `vga` card, the same disk and 8 MiB. The
 boot diskette starts Linux 2.0.30 and the second diskette holds the installer. `fdisk` made
 the partitions, and `setup` checked and enabled the swap space, made an ext2 file system and
