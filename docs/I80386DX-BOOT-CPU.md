@@ -119,8 +119,9 @@ where a boot stopped at the time.
 
 On wiring with a proven memory map, protected-mode code runs in direct batches,
 paged or not. An instruction which memory and the TLB answer completely runs
-once, and its writes, locked ones included, follow when it has ended. A TLB miss,
-a fault, a task switch, a port access or a batch without room for the whole
+once, and its writes, locked ones included, follow when it has ended. It may miss the
+TLB once if the page tables need no new accessed or dirty bit; the batch then makes
+the two reads itself. Another TLB miss, a fault, a task switch, a port access or a batch without room for the whole
 instruction takes it back and starts it again cycle by cycle, so its transfers
 and phases stay the same. Other wiring still settles every phase on the nets,
 as does address pipelining.
@@ -1891,6 +1892,12 @@ a page fault ends it when a game starts; its manual asks for a newer processor. 
 in a protection fault: where the AC flag cannot be changed, as on a 386, its processor
 test reads CR0, which the extender's ring 3 does not allow. With the `cga` card Zmiy, Sudoku86, Four in a Row
 and Simple Senet play. Linux 1.0.9 and FreeBSD 2.0.5 use the VGA for their text consoles.
+
+[FastDoom](https://github.com/viti95/FastDoom/releases) 1.3.0 also runs there, with 8 MiB
+and the levels of [Freedoom](https://github.com/freedoom/freedoom/releases) 0.13.0. It
+showed its title picture and played its first demo in E1M6. Keyboard play was not tried. The
+WAD file was cut down to the levels E1M1 and E1M6 with that one demo, because FreeDOS
+follows the file's cluster chain again at every backward seek.
 
 `hardDisk` adds an IDE hard disk as drive 80h, with ports 1F0h to 1F7h and 3F6h
 and its interrupt on IRQ14. It takes a raw image with its geometry, as in

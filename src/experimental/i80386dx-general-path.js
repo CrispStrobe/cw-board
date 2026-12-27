@@ -203,6 +203,9 @@ export class I80386DXGeneralPath {
     // still finds the pages of the old address space.
     #tlb = new Map();
     #generation = 0;
+    // The page which the instruction of a batch has brought into the TLB, or -1.
+    #walked = -1;
+    #limit = 0;
 
     /** Take over the core's translation and its count of delivered interrupts. */
     attach(cpu, staged) {
@@ -493,7 +496,8 @@ export class I80386DXGeneralPath {
      * Execute protected-mode instructions which the store answers completely
      * within `limit` cycles, or real-mode ones with 32-bit segments left behind
      * by a boot loader. True means that the next one needs the ordinary
-     * path. A TLB miss, a fault, a task switch and a port which the store refuses do.
+     * path. A fault, a task switch, a port which the store refuses, a second TLB
+     * miss and one which has to update the page tables do.
      */
     runWhole(store, limit, interruptPending) {
         const cpu = this.#cpu, staged = this.#staged, {bytes} = staged;
@@ -501,12 +505,16 @@ export class I80386DXGeneralPath {
         this.#operation = WHOLE_STEP;
         this.#softwareInterrupts = 0;
         this.#store = store;
+        this.#limit = limit;
+        this.#walked = -1;
         this.active = this.#whole = true;
         let retired = false, blocked = false, length = 0, codeAddress = 0;
         // The last cycle of a retired instruction. One which is taken back leaves others behind.
         let operandKind = '', operandAddress = 0, operandWidth = 0;
         // The page of the last fetch, which stays while decoded instructions run.
         let codePage = -1, codeBase = 0;
+        // The cycles of a walk for the code itself, taken before the instruction.
+        let codeWalk = 0;
         // What the core's own record of an instruction leaves out.
         let {cr0, cr3, gdtr, idtr, cycles} = cpu;
         try {
@@ -518,8 +526,11 @@ export class I80386DXGeneralPath {
                 if (!code.present || code.null || code.expandDown || eip > code.limit) break;
                 const linear = (code.base + eip) >>> 0;
                 if (linear >>> 12 !== codePage) {
+                    this.#locking = false;
+                    this.#writeCount = this.#cycles = 0;
                     codeBase = (cpu._translate(linear) & 0xfffff000) >>> 0;
                     codePage = linear >>> 12;
+                    if (this.#walked >= 0) store.completed += codeWalk = this.#cycles;
                 }
                 const address = codeBase + (linear & 0xfff);
                 let entry = fetched[address & (FETCHED_ENTRIES - 1)];
@@ -539,11 +550,15 @@ export class I80386DXGeneralPath {
                     const {base, limit: codeLimit, default32} = code;
                     let {completed} = store, at = address, ran = false;
                     this.#writeCount = 0;
+                    this.#locking = false;
                     while (completed + entry.length + FLAT_CYCLES <= limit) {
                         this.#cycles = 0;
                         // A port access needs its place in the batch.
                         store.completed = completed + entry.length;
-                        if (!runFlat(entry.plan, cpu, this)) break;
+                        if (!runFlat(entry.plan, cpu, this)) {
+                            if (!codeWalk) this.#forgetWalk();
+                            break;
+                        }
                         ran = true;
                         cpu.cycles++;
                         cpu._instructionBytes = entry.length;
@@ -553,6 +568,13 @@ export class I80386DXGeneralPath {
                         operandWidth = this.#lastWidth;
                         codeAddress = at;
                         completed += entry.length + this.#cycles;
+                        if (this.#walked >= 0) {
+                            // The page may have taken the place of the code's.
+                            this.#keepWalk();
+                            codePage = -1;
+                            codeWalk = 0;
+                            break;
+                        }
                         const next = cpu.eip, nextLinear = (base + next) >>> 0;
                         if (nextLinear >>> 12 !== codePage || store.paused || next === 0) break;
                         at = codeBase + (nextLinear & 0xfff);
@@ -597,7 +619,8 @@ export class I80386DXGeneralPath {
                     const {address, width, value} = this.#writes[i];
                     store.write(address, width, value);
                 }
-                if (generation !== this.#generation) this.#trimTLB();
+                if (generation !== this.#generation || this.#walked >= 0) this.#keepWalk();
+                codeWalk = 0;
                 blocked = false;
                 retired = true;
                 length = this.#cycles ? 0 : entry.length;
@@ -613,6 +636,8 @@ export class I80386DXGeneralPath {
         } finally {
             this.active = this.#whole = false;
             staged.bytes = bytes;
+            this.#forgetWalk();
+            store.completed -= codeWalk;
         }
         if (retired) {
             last.kind = length ? 'code-read' : operandKind;
@@ -625,15 +650,56 @@ export class I80386DXGeneralPath {
         return blocked || !retired;
     }
 
-    /** The physical address of an operand inside one page which the TLB holds, or -1. */
+    /**
+     * The page of an address which the TLB does not hold, from two reads of the
+     * tables, or undefined where the ordinary path has to look: for a fault, for
+     * bits to set in the tables and for the second miss of an instruction, as a
+     * plan may ask for its pages in another order than the core.
+     */
+    #walk(linear, write, user) {
+        const store = this.#store, key = this.#generation * 0x100000 + (linear >>> 12);
+        if (this.#walked >= 0 || this.#writeCount || this.#locking || this.#tlb.has(key) ||
+            store.completed + this.#cycles + 2 + FLAT_CYCLES > this.#limit) return undefined;
+        const pde = store.read(((this.#cpu.cr3 & 0xfffff000) + ((linear >>> 20) & 0xffc)) >>> 0, 4);
+        if (pde < 0 || (pde & (PAGE_PRESENT | PAGE_ACCESSED)) !== (PAGE_PRESENT | PAGE_ACCESSED)) return undefined;
+        const table = ((pde & 0xfffff000) + ((linear >>> 10) & 0xffc)) >>> 0, pte = store.read(table, 4);
+        const bits = PAGE_PRESENT | PAGE_ACCESSED | (write ? PAGE_DIRTY : 0), rights = pde & pte;
+        if (pte < 0 || (pte & bits) !== bits ||
+            (user && (!(rights & PAGE_USER) || (write && !(rights & PAGE_WRITABLE))))) return undefined;
+        const page = {
+            base: (pte & 0xfffff000) >>> 0, user: !!(rights & PAGE_USER), writable: !!(rights & PAGE_WRITABLE), dirty: !!(pte & PAGE_DIRTY)
+        };
+        this.#tlb.set(key, page);
+        this.#walked = key;
+        this.#cycles += 2;
+        this.#lastKind = 'memory-read';
+        this.#lastAddress = table;
+        this.#lastWidth = 4;
+        return page;
+    }
+
+    /** The instruction has ended, and with it the walk. */
+    #keepWalk() {
+        this.#walked = -1;
+        this.#trimTLB();
+    }
+
+    /** The instruction starts again on another path. */
+    #forgetWalk() {
+        if (this.#walked >= 0) this.#tlb.delete(this.#walked);
+        this.#walked = -1;
+    }
+
+    /** The physical address of an operand inside one page, or -1. */
     #flatTranslation(linear, bytes, write) {
         const cpu = this.#cpu;
         // The core reads and writes across a page in single bytes.
         if ((linear & 0xfff) + bytes > 0x1000) return -1;
         if (!(cpu.cr0 & 0x80000000)) return linear;
-        const page = this.#tlb.get(this.#generation * 0x100000 + (linear >>> 12));
+        const user = cpu.currentPrivilegeLevel === 3;
+        const page = this.#tlb.get(this.#generation * 0x100000 + (linear >>> 12)) ?? this.#walk(linear, write, user);
         if (page === undefined || (write && !page.dirty) ||
-            (cpu.currentPrivilegeLevel === 3 && !(page.user && (!write || page.writable)))) return -1;
+            (user && !(page.user && (!write || page.writable)))) return -1;
         return (page.base | (linear & 0xfff)) >>> 0;
     }
 
@@ -676,6 +742,8 @@ export class I80386DXGeneralPath {
 
     /** A port which the store answers in one cycle, or -1. */
     readPort(port, bytes) {
+        // The core may use the port before it looks for the page.
+        if (this.#walked >= 0) return -1;
         const value = bytes === 1 || port === this.wordPort ? this.#store.pollPort(port, bytes, this.#cycles) : -1;
         if (value >= 0) this.#notePort('io-read', port, bytes, value);
         return value;
@@ -683,7 +751,7 @@ export class I80386DXGeneralPath {
 
     /** Whether the store has taken a value for this port in one cycle. */
     writePort(port, bytes, value) {
-        if ((bytes !== 1 && port !== this.wordPort) || !this.#store.sendPort(port, value, bytes, this.#cycles)) return false;
+        if (this.#walked >= 0 || (bytes !== 1 && port !== this.wordPort) || !this.#store.sendPort(port, value, bytes, this.#cycles)) return false;
         this.#notePort('io-write', port, bytes, value);
         return true;
     }
@@ -856,7 +924,11 @@ export class I80386DXGeneralPath {
             (!user || (cached.user && (!write || cached.writable)))) {
             return (cached.base | (linear & 0xfff)) >>> 0;
         }
-        if (this.#whole) throw BLOCKED;
+        if (this.#whole) {
+            const page = this.#walk(linear, write, user);
+            if (page === undefined) throw BLOCKED;
+            return (page.base | (linear & 0xfff)) >>> 0;
+        }
         const start = this.#cursor;
         // A walk inside a locked operand sequence must not release the bus.
         const locked = this.#locking && start > 0 && this.#log[start - 1].locked;
