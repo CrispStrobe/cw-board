@@ -2015,6 +2015,19 @@ have left, the page daemon stops in `_pmap_changebit` with a page fault. A Perl 
 million bytes is enough. QEMU with 8 MiB pages the same program out as a 486, and stops
 in the same place when the kernel's test for the processor is changed to answer 386.
 
+Slackware 3.3 went through its `setup` with the `vga` card, the same disk and 8 MiB. The
+boot diskette starts Linux 2.0.30 and the second diskette holds the installer. `fdisk` made
+the partitions, and `setup` checked and enabled the swap space, made an ext2 file system and
+unpacked the A series from a DOS partition on a second hard disk. It then formatted a
+diskette, wrote a boot diskette, loaded a screen font of 14 lines and put LILO on the disk.
+From there the system starts to a login, and `halt` stops it cleanly.
+
+`installpkg` added XFree86 3.3.1 and `fvwm` to that system. `startx` brings up the desktop with
+the `XF86_VGA16` server. The PS/2 mouse opens the menus, and an `xterm` started from them
+runs commands. Ctrl-Alt-F2 leads to a text console, Alt-F7 back to the same picture, and
+Ctrl-Alt-Backspace ends the server. These chords must come at the pace of a hand: when all their
+codes arrived back to back, the server ignored them.
+
 FreeBSD 2.0.5 went through its own installer with the same disk and 8 MiB. The
 installer partitioned and labelled the disk, and unpacked the `bin` distribution
 from a DOS partition on a second hard disk. After F1 in its boot manager the system
