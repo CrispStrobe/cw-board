@@ -8,9 +8,10 @@ import {I80387, UnsupportedI80387, i80387Operand} from './i80387.js';
  * PEREQ asks for each operand, BUSY# is low until the result is ready and
  * ERROR# is low while an unmasked exception is pending.
  *
- * The addresses, the pins and their meaning follow the Intel documents. Three
- * things are choices of this model: the layout of the opcode word, the order in
- * which FNSTENV and FNSAVE move the 387's own state, and the execution times.
+ * The addresses, the pins and their meaning follow the Intel documents, and the
+ * execution times are the middle of the ranges given there. Two things are choices
+ * of this model: the layout of the opcode word and the order in which FNSTENV
+ * and FNSAVE move the 387's own state.
  */
 
 export const NPX_OPCODE_PORT = 0x800000f8;
@@ -32,19 +33,82 @@ export function npxTransfer(opcode) {
 
 const PHASES_PER_CLOCK = 2;
 
-/** Rough execution times in CPU clocks, by the kind of operation. They are not datasheet figures. */
-function executionClocks(opcode) {
+/*
+ * Clock counts of whole instructions from section 5 of the Intel387 DX data
+ * sheet (240448-005), as ranges or single figures. They assume a prefetched
+ * instruction and no wait states.
+ */
+const IN_REGISTERS = {
+    add: [12, 26], compare: [13, 21], divide: [77, 80]
+};
+// Real and integer operands, by the format in bits 9 and 10 of the opcode:
+// 32-bit real, 32-bit integer, 64-bit real, 16-bit integer.
+const FROM_MEMORY = {
+    add: [[12, 29], [34, 56], [15, 34], [38, 64]],
+    multiply: [[19, 32], [43, 71], [23, 53], [46, 74]],
+    compare: [[13, 25], [34, 52], [14, 27], [39, 62]],
+    divide: [[77, 85], [101, 114], [81, 91], [105, 124]]
+};
+const LOAD = [[9, 18], [26, 42], [16, 23], [42, 53]];
+const STORE = [[25, 43], [57, 76], [32, 44], [58, 76]];
+const OPERATIONS = ['add', 'multiply', 'compare', 'compare', 'add', 'add', 'divide', 'divide'];
+/** The other memory forms, by the first three bits of the opcode and the group. */
+const OTHER_MEMORY = {
+    0o14: 71, 0o15: 19, 0o16: [103, 104], 0o17: 15, // FLDENV, FLDCW, FNSTENV, FNSTCW
+    0o35: [12, 43], 0o37: [46, 52], // FLD and FSTP, extended real
+    0o54: 308, 0o56: [375, 376], 0o57: 15, // FRSTOR, FNSAVE, FNSTSW
+    0o74: [45, 97], 0o75: [26, 54], 0o76: [112, 190], 0o77: [60, 82] // FBLD, FILD, FBSTP, FISTP
+};
+/** D9 E0 to FF: FCHS, FABS, FTST, FXAM, the constants and the functions. */
+const FUNCTIONS = {
+    0x1e0: [17, 24], 0x1e1: [14, 21], 0x1e4: [17, 25], 0x1e5: [24, 37], 0x1e8: [15, 22], 0x1e9: [26, 36],
+    0x1ea: [26, 36], 0x1eb: [26, 36], 0x1ec: [25, 35], 0x1ed: [26, 38], 0x1ee: [10, 17],
+    0x1f0: [167, 410], 0x1f1: [99, 436], 0x1f2: [162, 430], 0x1f3: [250, 420], 0x1f4: [42, 63], 0x1f5: [81, 168],
+    0x1f6: 22, 0x1f7: 21, 0x1f8: [56, 140], 0x1f9: [210, 447], 0x1fa: [97, 111], 0x1fb: [150, 650],
+    0x1fc: [41, 62], 0x1fd: [44, 82], 0x1fe: [121, 680], 0x1ff: [122, 680]
+};
+
+function datasheetClocks(opcode) {
     const first = opcode >>> 8, group = (opcode >>> 3) & 7;
-    const register = (opcode & 0xc0) === 0xc0;
-    if (register && first === 1 && opcode >= 0x1f0) {
-        // FSQRT, FSCALE, FRNDINT, FPREM and the stack pointer; the rest is transcendental.
-        return {0x1f5: 90, 0x1f6: 20, 0x1f7: 20, 0x1f8: 90, 0x1fa: 125, 0x1fc: 70, 0x1fd: 70}[opcode] ?? 300;
+    const operation = OPERATIONS[group], format = first >>> 1;
+    if ((opcode & 0xc0) !== 0xc0) {
+        if (!(first & 1)) {
+            const range = FROM_MEMORY[operation][format];
+            // Reversed forms with integers take longer.
+            if (group === 7 && format === 3) return [135, 141];
+            const longer = format === 1 && group === 7 || format === 3 && group === 5;
+            return longer ? range.map(clocks => clocks + 1) : range;
+        }
+        return OTHER_MEMORY[8 * first + group] ?? (group ? STORE : LOAD)[format];
     }
-    // The arithmetic opcodes have an even first byte, apart from register moves.
-    if (!(first & 1) && (!register || first === 0 || first === 4 || first === 6)) {
-        return group === 1 ? 45 : group >= 6 ? 90 : 30;
+    if (first === 1 && opcode >= 0x1e0) return FUNCTIONS[opcode];
+    if (first === 0 || first === 4 || first === 6) {
+        const toOther = first !== 0;
+        // The sheet names typical figures for a product.
+        if (operation === 'multiply') return toOther ? 52 : 49;
+        const range = IN_REGISTERS[operation];
+        const longer = operation === 'compare' ? false : group === 4 || group === 5 ? !toOther : toOther;
+        return longer ? range.map(clocks => clocks + 3) : range;
     }
-    return 20;
+    if (first === 1) return [[7, 12], [10, 17], 12][group]; // FLD, FXCH, FNOP
+    if (first === 5) return group === 0 ? 18 : group < 4 ? [7, 11] : IN_REGISTERS.compare; // FFREE, FST, FUCOM
+    // FNCLEX, FNINIT and FNSTSW AX.
+    return {0x3e2: 11, 0x3e3: 33, 0x7e0: 13}[opcode] ?? (first === 2 ? IN_REGISTERS.compare : 12);
+}
+
+/**
+ * The clocks between the last operand and the result. The sheet does not say
+ * how the operands decide within a range, so this takes its middle, less the
+ * two clocks of each bus cycle in which the board moves the opcode and operands.
+ */
+function executionClocks(opcode) {
+    const clocks = datasheetClocks(opcode) ?? 12;
+    const middle = typeof clocks === 'number' ? clocks : (clocks[0] + clocks[1]) / 2;
+    const {load, store} = npxTransfer(opcode), bytes = load || store;
+    const words = Math.ceil(bytes / 4);
+    // An environment has seven double words in memory. FNSTSW AX has none there.
+    const inMemory = bytes >= ENVIRONMENT_BYTES ? words + 4 : opcode === 0x7e0 ? 0 : words;
+    return Math.max(2, Math.floor(middle) - 2 * (1 + words + inMemory));
 }
 
 const littleEndian = (bytes, first) =>

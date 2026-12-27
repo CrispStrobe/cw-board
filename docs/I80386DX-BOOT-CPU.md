@@ -2018,6 +2018,11 @@ have left, the page daemon stops in `_pmap_changebit` with a page fault. A Perl 
 million bytes is enough. QEMU with 8 MiB pages the same program out as a 486, and stops
 in the same place when the kernel's test for the processor is changed to answer 386.
 
+Memtest86+ 1.70 and 2.01 start unmodified from their own diskettes with 2 MiB of extended
+memory. Both name the processor 386 and find 2,688 KiB. 1.70 ran for 50,000 million phases,
+through the first 69 percent of a pass including tests 0 to 6, without a memory error. 4.20 executes
+`RDTSC` without asking for the processor first, which a 386 does not have.
+
 Slackware 3.3 went through its `setup` with the `vga` card, the same disk and 8 MiB. The
 boot diskette starts Linux 2.0.30 and the second diskette holds the installer. `fdisk` made
 the partitions, and `setup` checked and enabled the swap space, made an ext2 file system and
@@ -2620,12 +2625,13 @@ node --test test/i80386dx-at-pic.test.mjs
 `npx: true` adds an 80387, the part `npx`. M/IO# is wired to its NPS1#, A31 to
 NPS2 and A2 to CMD0#, STEN is high, and its BUSY#, ERROR# and PEREQ go to the
 CPU. The CPU writes each opcode to 800000F8h and moves operands as 32-bit
-cycles at 800000FCh once PEREQ asks for them. `WAIT` and the waiting
+cycles at 800000FCh once PEREQ asks for them. These connections and bus
+cycles are those of the data sheet. `WAIT` and the waiting
 instructions hold until BUSY# is high, then raise #MF if ERROR# is low.
 Rewiring any of these pins has the effect it has on a bench: without STEN the
 opcode finds no target, and with BUSY# held low the CPU waits for ever.
 
-After RESET the 387 holds ERROR# low, from which the CPU sets CR0.ET. The
+After RESET the 387 holds ERROR# low, as its data sheet says, from which the CPU sets CR0.ET. The
 floppy BIOS then runs `FNINIT` and reports the coprocessor in INT 11h and in
 the clock's equipment byte. A ROM of your own has to run `FNINIT` itself.
 
@@ -2634,11 +2640,21 @@ instructions. Its test vectors come from the x87 unit of a current processor,
 not from a real 387. `FNSTENV` and `FNSAVE` write the 16-bit and 32-bit images of
 real and protected mode; the CPU keeps the instruction and data pointers.
 
+`paranoia`, W. M. Kahan's test of floating-point arithmetic in its C version from
+netlib, ran from a ROM on the wired board on 2026-12-27. It was compiled for the
+387 with and without optimisation, each with 53 and 64 bits of precision. All
+four outputs are byte-identical to the same code on the x87 unit of a current
+processor. With 53 bits and no optimisation it calls the arithmetic
+"Excellent". The other three report flaws, the same ones on both, because values
+kept in registers have more precision or range than those in memory.
+
 These details are choices of the model, or not checked against a datasheet:
 
-- Execution times are rough figures. Do not measure 387 timing with them.
-- The layout of the opcode word, CMD0# on A2, and the order in which the 387's
-  own state crosses the bus.
+- Each instruction takes the middle of the range of clocks which the Intel387 DX
+  data sheet (240448-005) gives for it, less the bus cycles of its operands.
+  Where in the range a real part ends depends on the operands; here it does not.
+- The layout of the opcode word and the order in which the 387's own state
+  crosses the bus.
 - The 387 answers when the board acknowledges a cycle. It has no ADS#, READY#
   or READYO# of its own and adds no wait states.
 
@@ -2669,6 +2685,8 @@ goes through the nets. A Lua 5 script with 5,000 tables under HDPMI32 takes
 A wait no longer ends the batch either, unless an interrupt request is pending
 or the wait reaches the next clock edge. With HDPMI32 already loaded, the same
 script fell from 9.9 to 10.2 s to 7.9 to 8.5 s in three further pairs.
+
+These runs predate the data sheet's execution times, which change the number of phases.
 
 The option needs the JavaScript bus. Without it the board, its ROM and its checkpoints are
 unchanged. FreeDOS boots with it:

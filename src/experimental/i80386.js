@@ -2619,7 +2619,10 @@ export class ExperimentalI80386 {
     const readFrame = offset => this._read(SEG_SS, offset, width);
     const frameValue = width === 32 ? this.ebp : this.bp;
     push(frameValue);
-    const framePointer = stack32 ? this.esp : this.sp;
+    // The operand size picks the frame pointer: a 32-bit ENTER hands EBP the
+    // whole ESP, even where the 16-bit stack only moved SP (Intel ENTER
+    // pseudocode; the 66C8 captures all start with ESP below 64 KiB).
+    const framePointer = width === 32 ? this.esp >>> 0 : this.sp;
     nesting &= 31;
     if (nesting) {
       // The ancestor walk steps (E)BP by the stack address size, not the

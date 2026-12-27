@@ -166,6 +166,28 @@ test('both solvers agree in every phase', () => {
     }
 });
 
+test('instructions take the clocks which the data sheet gives them', () => {
+    const setup = FNINIT + FLD1 + FLD1 + store(0x600, 0, 0x3f80, 1, 0) + store(0x608, 0, 0, 0, 0x3ff0);
+    const phases = (instruction, count) => run(boot('compiled', setup + instruction.repeat(count) + WAIT + ending),
+        4096, 200000).phases;
+    const each = instruction => (phases(instruction, 24) - phases(instruction, 8)) / 16 / 2;
+    const fetches = each(at(0x89, 0, 0x610)) - 2; // MOV [610h],AX and its write cycle
+    for (const [name, instruction, low, high] of [
+        ['FADD ST,ST(1)', code(0xd8, 0xc1), 12, 26], ['FMUL ST(1),ST', code(0xdc, 0xc9), 46, 54],
+        ['FDIV ST,ST(1)', code(0xd8, 0xf1), 77, 80], ['FSQRT', code(0xd9, 0xfa), 97, 111],
+        ['FCHS', code(0xd9, 0xe0), 17, 24], ['FYL2XP1 of a zero', FLDZ + code(0xd9, 0xf9), 220, 464],
+        ['FADD single', at(0xd8, 0, 0x600), 12, 29], ['FMUL double', at(0xdc, 1, 0x608), 23, 53],
+        ['FIADD word', at(0xde, 0, 0x604), 38, 64], ['FIDIV double word', at(0xda, 6, 0x604), 101, 114],
+        ['FST single', at(0xd9, 2, 0x610), 25, 43], ['FST double', at(0xdd, 2, 0x610), 32, 44],
+        ['FIST word', at(0xdf, 2, 0x610), 58, 76], ['FNSTCW', at(0xd9, 7, 0x610), 15, 15],
+        ['FNSTENV', code(0x66) + at(0xd9, 6, 0x620), 103, 105] // Its prefix is a fifth byte to fetch.
+    ]) {
+        // The sheet leaves out the fetches with which the CPU follows a write.
+        const clocks = each(instruction) - (/^FN?I?ST/.test(name) ? fetches : 0);
+        assert.ok(clocks >= low && clocks <= high, `${name}: ${clocks} clocks`);
+    }
+});
+
 test('pipelined cycles reach the 387 through the address latch', () => {
     const states = ['reference', 'compiled'].map(backend => run(boot(backend, ARITHMETIC, {pipelining: true})));
     assert.equal(states[0].postByte, 0xa5);
