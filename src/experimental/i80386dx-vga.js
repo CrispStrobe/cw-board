@@ -158,9 +158,9 @@ export class Wired386DXVGA {
 
     /** The codes of the characters on the screen, row by row, or null in a graphics mode. */
     get text() {
-        const {text, lines, cell, start, shift, columns, pitch} = this.#layout;
+        const {text, lines, double, cell, start, shift, columns, pitch} = this.#layout;
         if (!text || !this.#card.crtc[1]) return null;
-        return Array.from({length: Math.floor(lines / cell)}, (_, row) => Array.from({length: columns}, (__, column) =>
+        return Array.from({length: Math.floor(lines / (double * cell))}, (_, row) => Array.from({length: columns}, (__, column) =>
             this.#memory.planes[0][((start + row * pitch + column) << shift) & 0xffff]));
     }
 

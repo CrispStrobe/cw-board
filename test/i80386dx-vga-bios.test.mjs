@@ -271,6 +271,49 @@ test('a small font gives 50 rows, and the next mode set 25 again', () => {
     assert.equal(again.readTextScreen().length, 25);
 });
 
+test('text modes take the number of lines which AH=12h chose', () => {
+    // As the boot code of Linux makes 43 rows: 350 lines, mode 3 again, small characters.
+    for (const [choice, options, switches, height, scan, small] of [[0, 0x81, 0xf8, 8, 400, 25], [1, 0x01, 0xf9, 14, 350, 43], [2, 0x11, 0xf9, 16, 400, 50]]) {
+        const wired = run(`
+            ${bios(0x1200 | choice, {bx: 0x30})}
+            ${keep('ax')}
+            ${mode(3)}
+            ${keepWord('484h')}
+            ${keepWord('488h')}
+            ${print('Lines')}
+            ${at(24, 0)}
+            ${print('first\r\nlast')}`);
+        const [answer, rows, saved] = words(wired, 3);
+        assert.deepEqual([answer & 0xff, rows, saved], [0x12, height << 8 | 24, options << 8 | switches], `${choice}`);
+        const text = wired.readTextScreen();
+        assert.equal(text.length, 25);
+        assert.deepEqual(text.slice(23), ['first', 'last']);
+        const picture = wired.renderDisplay();
+        assert.deepEqual([picture.width, picture.height], [choice === 2 ? 720 : 640, scan]);
+        const cell = picture.width / 80, tall = scan / 25;
+        for (let line = 0; line < tall; line++) for (let x = 0; x < 8; x++) {
+            const lit = fonts[height][0x6c * height + Math.floor(line * height / tall)] >> (7 - x) & 1;
+            assert.equal(colorAt(picture, x, 24 * tall + line) !== '000000', lit === 1, `${choice}, line ${line}`);
+        }
+        const again = run(`
+            ${bios(0x1200 | choice, {bx: 0x30})}
+            ${mode(3)}
+            ${bios(0x1112)}
+            ${keepWord('484h')}
+            ${at(small - 1, 0)}
+            ${print('end')}
+            ${mode(0x12)}
+            ${mode(1)}
+            ${keepWord('484h')}
+            ${bios(0x1b00)}`);
+        assert.deepEqual(words(again, 2), [0x0800 | small - 1, height << 8 | 24]);
+        assert.equal(bytes(again, WORDS + 4 + 0x2a, 1)[0], choice);
+        const forty = again.renderDisplay();
+        assert.deepEqual([forty.width, forty.height], [choice === 2 ? 360 : 320, scan]);
+    }
+    assert.deepEqual(words(run(`${bios(0x1203, {bx: 0x30})} ${keep('ax')} ${keepWord('488h')}`), 2), [0x1203, 0x11f9]);
+});
+
 test('a program loads its own characters for text and graphics', () => {
     const wired = run(`
         ${mode(3)}

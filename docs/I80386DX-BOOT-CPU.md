@@ -1876,7 +1876,8 @@ The ROM starts the card in mode 3 and offers INT 10h for modes 0 to 6 and 0Dh to
 of 8, 14 and 16 lines, loaded characters, the information calls AH=12h, 1Ah and 1Bh,
 and AH=1Ch to save and restore the state of the card. The layout of that saved state
 is this board's own.
-AX=1112h gives 50 rows of text. The register values and calls follow the tables of
+AX=1112h gives 50 rows of text. AH=12h with BL=30h sets the lines of the next text mode to
+200, 350 or 400; with 350 the small font gives 43 rows. The register values and calls follow the tables of
 SeaBIOS's [VGA BIOS](https://raw.githubusercontent.com/coreboot/seabios/master/vgasrc/stdvgamodes.c)
 and [Ralf Brown's list](http://www.ctyme.com/intr/rb-0221.htm); the program is this
 board's own. Only page 0 of the 80-column text with 25 rows is copied to COM1.
@@ -1885,9 +1886,8 @@ Register numbers which a VGA lacks read as zero, so programs which probe for oth
 chips find a plain VGA. The CRTC compares all eight bits of its index: number 33h, where
 XFree86 writes a start address of other cards, does not reach the row length in 13h.
 
-These parts are left out: mode 7 and the ports at 3B0h, text with 200 or 350 lines,
-the table of saved pointers at 40:A8h, a background
-color for characters in mode 13h, DMA into the window, and wait states. Program code in
+These parts are left out: mode 7 and the ports at 3B0h, the table of saved pointers at
+40:A8h, DMA into the window, and wait states. Program code in
 the window runs over the nets, which is slow. The retrace times follow the phases,
 which is this board's choice, and nothing has been checked against a real card.
 
