@@ -772,6 +772,8 @@ export class I80386DXBootCPU {
                         last.value = value;
                         if (index >= this.#nextDecodeLength) decoded = this.#decode();
                     } while (!decoded && store.completed < limit);
+                    // The decoded instruction may already have waited for the 387.
+                    limit = store.limit;
                     continue;
                 }
                 let kind, address, width, value = 0;
@@ -815,6 +817,9 @@ export class I80386DXBootCPU {
         return this.#status === 'halted' && this.#bus.quiescent && !this.#frame && !this.#general.busy && !this.nmiPending &&
             !(this.#interrupts && interruptLevel === 1 && (this.#cpu.eflags & 0x200));
     }
+
+    /** Whether a HOLD which is up at this clock boundary gets the bus at once. */
+    get grantsHold() { return this.#bus.canSubmit && !this.#bus.locked; }
 
     /** Whether the CPU keeps an already released bus idle until these levels of the coprocessor change. */
     awaitsCoprocessor(interruptLevel, levels) {
