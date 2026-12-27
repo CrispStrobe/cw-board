@@ -297,8 +297,11 @@ prints its JSON receipt.
 ## Optional wired 8254 counter
 
 Pass `pit: true` to install counter 0 at I/O port `0x40` and its control
-register at `0x43`. This model admits modes 0 to 5, binary and
-BCD counts and the read-back command. The native timer has only binary modes 0,
+register at `0x43`. This model has modes 0 to 5, binary and
+BCD counts and the read-back command. Bit 3 of a control word does not count
+in modes 2 and 3, so 6 and 7 select them too; the status byte then names 2 or 3.
+The timer does not answer a read of the control register, which gives `0xff`
+with `openBus` and is refused without it. The native timer has only binary modes 0,
 2 and 3, without read-back. The board routes byte selects, address, direction and data through
 the net solver. Register accesses commit on READY# acknowledgement. Any
 counter without wires is refused. Modes 1 and 5 start on a rising gate, so

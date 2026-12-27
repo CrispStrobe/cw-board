@@ -642,7 +642,17 @@ function byteIOAddress(read) {
     return address === null ? null : address * 4;
 }
 
-function validateTimerAccess(register, write, value, speaker, refreshTimer, native) {
+/** Bit 3 of a control word means nothing in modes 2 and 3, so 6 and 7 are other names for them. */
+class Wired8254 extends I8254 {
+    write(register, value) {
+        const aliases = register === 3 && (value & 0xc0) !== 0xc0 && (value & 0x30) && (value & 0x0c) === 0x0c;
+        super.write(register, aliases ? value & ~8 : value);
+    }
+}
+
+function validateTimerAccess(register, write, value, {speaker, refreshTimer, native, openBus}) {
+    // The timer leaves the bus alone when its control register is read.
+    if (register === 3 && !write && openBus) return;
     // The read-back command names its counters in bits 1 to 3; bit 0 is reserved.
     if (register === 3 && write && !native && (value & 0xc0) === 0xc0 && !(value & (refreshTimer ? 1 : speaker ? 5 : 13))) return;
     const counter = register === 3 ? write ? value >> 6 : 3 : register;
@@ -651,8 +661,8 @@ function validateTimerAccess(register, write, value, speaker, refreshTimer, nati
             `wired PIT supports counter 0${speaker ? ', counter 2' : ''} and ${speaker ? 'their control words' : 'its control word'}`);
     }
     const mode = (value >> 1) & 7;
-    if (register === 3 && (value & 0x30) && (native ? (value & 1) || ![0, 2, 3].includes(mode) : mode > 5)) {
-        throw new CircuitFault('UNSUPPORTED_PIT_MODE', `wired PIT supports ${native ? 'binary modes 0, 2 and 3' : 'modes 0 to 5'}`);
+    if (register === 3 && (value & 0x30) && native && ((value & 1) || ![0, 2, 3].includes(mode))) {
+        throw new CircuitFault('UNSUPPORTED_PIT_MODE', 'wired PIT supports binary modes 0, 2 and 3');
     }
 }
 
@@ -929,7 +939,7 @@ export function createI80386DXMemoryBoard({
         }
     };
     const timer = !pit ? null : nativePITModule ?
-        new NativeI80386DXPIT(nativePITModule, capturePIT) : new I8254({holdMode2Low: true, onOutput: capturePIT});
+        new NativeI80386DXPIT(nativePITModule, capturePIT) : new Wired8254({holdMode2Low: true, onOutput: capturePIT});
     const setPITGate = !timer ? null : nativePITModule ? level => timer.setGate(level) :
         level => timer.counters[0].setGate(level);
     const tickPIT = !timer ? null : nativePITModule ? () => timer.tick() : () => timer.counters[0].advance(1);
@@ -972,7 +982,8 @@ export function createI80386DXMemoryBoard({
     if (uart) byteDevices.push({id: 'com1', base: COM1_BASE, size: 8, core: uart, peek: register => uart.peek(register)});
     if (timer) byteDevices.push({id: 'pit', base: PIT_BASE, size: 4, core: timer,
         ...(nativePITModule ? {peek: () => timer.peek()} : {preview: new I8254()}),
-        validate: (register, write, value) => validateTimerAccess(register, write, value, speaker, refreshTimer, !!nativePITModule)});
+        validate: (register, write, value) => validateTimerAccess(register, write, value, {speaker, refreshTimer, native: !!nativePITModule, openBus}),
+        silent: register => register === 3});
     if (portB) byteDevices.push({id: 'port_b', base: PORT_B_BASE, size: 4, core: portB,
         peek: () => portB.latch | (readPortTone() << 5) | (refresh ? readPortRefresh() << 4 : 0), matches: register => register === 1});
     if (restart) byteDevices.push({id: 'reset_port', base: RESET_PORT_BASE, size: 8, core: restart, peek: register => restart.peek(register),
@@ -2424,14 +2435,14 @@ export function createI80386DXMemoryBoard({
                         circuit.settle();
                     }
                 } else if (deviceAccess) {
-                    const {register, lane, bytes = 1, device: {id, core, peek, preview, validate}} = deviceAccess;
+                    const {register, lane, bytes = 1, device: {id, core, peek, preview, validate, silent}} = deviceAccess;
                     if (circuit.require(id, 'w_r') !== Number(write)) {
                         throw new CircuitFault(`${id.toUpperCase()}_DIRECTION_MISMATCH`, `${id} and CPU disagree on W/R#`);
                     }
                     if (write) deviceByte = readBits(DATA.slice(lane * 8, (lane + bytes) * 8),
                         pin => circuit.require(id, pin));
                     validate?.(register, write, deviceByte, bytes);
-                    if (!write) {
+                    if (!write && !silent?.(register)) {
                         if (!peek) preview.setState(core.getState());
                         const value = peek ? peek(register) : preview.read(register);
                         const word = (value * 256 ** lane) >>> 0;
