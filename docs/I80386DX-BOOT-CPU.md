@@ -1741,6 +1741,14 @@ Direct batches read empty memory too. JEMM386 scans 192 KiB of it a byte at a
 time, and the start to the prompt fell from 11.4 to 7.0 s of host CPU for the
 same 86,356,678 phases (two runs each on a shared host, all within 0.1 s).
 
+They drop writes to empty memory as well. DOS games made for VGA draw at A0000h
+without a check for the display. Each such write used to go over the nets, and
+the next batch then discarded every decoded instruction. Up to a point 120
+million phases after their start, Flappy Bird went from 50.8 to 29.1 s of host
+CPU and Smiley from 60.5 to 30.3 s, boot included (means of two alternated runs
+on a shared host). Both end in the same state as before. They show no picture,
+since the board has no VGA.
+
 Programs with 32-bit DOS extenders run on this board: CWSDPMI, HDPMI32 and
 PMODE/W. An LZOP archive made here passes LZOP's own test and MD5SUM matches the
 host, both with JEMM386 and without. LPQ1 needs 8 MiB.

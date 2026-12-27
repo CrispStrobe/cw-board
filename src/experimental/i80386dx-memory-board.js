@@ -2391,6 +2391,9 @@ export function createI80386DXMemoryBoard({
             address < WIRED_TEXT_BASE + textBytes;
         const isExtended = address => extended !== null && address >= I80386DX_EXTENDED_BASE &&
             address < I80386DX_EXTENDED_BASE + extendedBytes;
+        // A write to an address without memory is dropped on an open bus.
+        const takesWrite = address => address < sramBytes || isText(address) || isExtended(address);
+        const dropsWrite = address => openBus && !takesWrite(address) && !isROM(address);
         const extendedOffset = address => (address & (extendedBankBytes - 1)) >>> 2;
         const extendedLane = address => ((address & (extendedBytes - 1)) >>> EXTENDED_BANK_SHIFT) * ENABLE.length + (address & 3);
         // Only an access from outside the batches moves the gate. A closed one hides A20 from all memory.
@@ -2479,6 +2482,7 @@ export function createI80386DXMemoryBoard({
             },
             // The nets have carried this write to the banks.
             noteWrite(address, width) {
+                if (this.dropsWrite(address)) return;
                 stampWrite(address);
                 knownWrites += width;
             },
@@ -2703,8 +2707,9 @@ export function createI80386DXMemoryBoard({
             },
             canWrite: address => {
                 const target = isGated(address) ? behindGate(address) : address;
-                return target < sramBytes || isText(target) || isExtended(target);
+                return takesWrite(target) || dropsWrite(target);
             },
+            dropsWrite: address => dropsWrite(isGated(address) ? behindGate(address) : address),
             write(address, width, value) {
                 if (isGated(address)) return this.write(behindGate(address), width, value);
                 let bank = ram, data = ramCells, lane = address & 3, offset = (address & 0xffff) >>> 2;
@@ -2721,7 +2726,7 @@ export function createI80386DXMemoryBoard({
                     lane = extendedLane(address);
                     offset = extendedOffset(address);
                     stampWrite(address);
-                } else return false;
+                } else return dropsWrite(address);
                 for (let i = 0; i < width; i++) {
                     data[lane + i][offset] = value >>> (i * 8);
                     bank[lane + i].writes++;
@@ -3076,7 +3081,7 @@ export function createI80386DXMemoryBoard({
         }
         if (npx) closeCoprocessorAccess(elapsed);
         posting = last.kind === 'io-write' && last.address === POST_PORT;
-        writingRam = last.kind === 'memory-write';
+        writingRam = last.kind === 'memory-write' && !directMemory.dropsWrite(last.address);
         // A receipt the CPU rejects leaves its closing phase uncounted.
         phases += fault ? elapsed - 1 : elapsed;
         busPhase = fault ? MEMORY_CYCLE_PHASES : 0;
