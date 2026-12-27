@@ -9,8 +9,10 @@ const VGA_MEMORY_END = 0xc0000;
 const PLANE_BYTES = 0x10000;
 // Ports as offsets from 3C0h.
 const ATTRIBUTE = 0x00, MISC = 0x02, SEQUENCER_INDEX = 0x04, SEQUENCER = 0x05, DAC_DATA = 0x09, FEATURE = 0x0a,
-    GRAPHICS_INDEX = 0x0e, CRTC_INDEX = 0x14, CRTC = 0x15, STATUS = 0x1a;
+    GRAPHICS_INDEX = 0x0e, GRAPHICS = 0x0f, CRTC_INDEX = 0x14, CRTC = 0x15, STATUS = 0x1a;
 const INDEX_PORTS = new Set([SEQUENCER_INDEX, GRAPHICS_INDEX, CRTC_INDEX]);
+// Programs tell cards apart by the registers behind the last one of a VGA.
+const LAST_SEQUENCER = 4, LAST_GRAPHICS = 8, LAST_ATTRIBUTE = 0x14, LAST_CRTC = 0x18;
 const PALETTE_SOURCE = 0x20;
 const DISPLAY_OFF = 0x01, RETRACE = 0x08;
 const CURSOR_FRAMES = 8, BLINK_FRAMES = 16;
@@ -71,8 +73,21 @@ export class Wired386DXVGA {
             if (card._crtcIndex !== 7) return;
             value = (card.crtc[7] & ~0x10) | (value & 0x10);
         }
-        card.write(register, value);
+        // A missing register reads as zero. The write still counts at the attribute port.
+        card.write(register, this.#missing(register) ? 0 : value);
         if (!INDEX_PORTS.has(register)) this.#changed();
+    }
+
+    /** Whether a data write goes to a number which a VGA has no register for. */
+    #missing(register) {
+        const card = this.#card;
+        switch (register) {
+            case ATTRIBUTE: return card._attrFlipFlop !== 0 && card._attrIndex > LAST_ATTRIBUTE;
+            case SEQUENCER: return card._seqIndex > LAST_SEQUENCER;
+            case GRAPHICS: return card._gcIndex > LAST_GRAPHICS;
+            case CRTC: return card._crtcIndex > LAST_CRTC;
+            default: return false;
+        }
     }
 
     #changed() {

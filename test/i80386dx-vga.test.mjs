@@ -311,6 +311,30 @@ test('the retrace bits follow the registers of the mode', () => {
     assert.equal(card.peek(0x15), 0x0f);
 });
 
+test('numbers behind the last register of a VGA keep nothing', () => {
+    // Each index port with its last register and the next number, as OpenBSD probes for other cards.
+    const wired = run(program(`
+        ${[[0x3c4, 4], [0x3ce, 8], [0x3d4, 0x18]].map(([port, last]) => [last, last + 1].map(index => `
+            ${indexed(port, [[index, 0x05]])}
+            inc dx
+            in al,dx
+            stosb`).join('')).join('')}
+        ${[0x14, 0x15, 0x16].map(index => `
+            mov dx,3dah
+            in al,dx
+            mov dx,3c0h
+            mov al,${index}
+            out dx,al
+            mov al,5
+            out dx,al
+            mov al,${index}
+            out dx,al
+            inc dx
+            in al,dx
+            stosb`).join('')}`));
+    assert.deepEqual(bytes(wired, WORDS, 9), [5, 0, 5, 0, 5, 0, 5, 0, 0]);
+});
+
 test('the card answers only where its registers say, and an open bus elsewhere', () => {
     const source = `
         push ds

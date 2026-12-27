@@ -1881,6 +1881,9 @@ SeaBIOS's [VGA BIOS](https://raw.githubusercontent.com/coreboot/seabios/master/v
 and [Ralf Brown's list](http://www.ctyme.com/intr/rb-0221.htm); the program is this
 board's own. Only page 0 of the 80-column text with 25 rows is copied to COM1.
 
+Register numbers which a VGA lacks read as zero, so programs which probe for other
+chips find a plain VGA.
+
 These parts are left out: mode 7 and the ports at 3B0h, text with 200 or 350 lines,
 the table of saved pointers at 40:A8h, a background
 color for characters in mode 13h, DMA into the window, and wait states. Program code in
