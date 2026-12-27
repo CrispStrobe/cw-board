@@ -2668,9 +2668,9 @@ export function createI80386DXMemoryBoard({
                 if (requests) {
                     if (!picInitialized(requests)) return false;
                     // INT stays low without an unmasked request, before and after
-                    // a new mask. With no request at all, so it does after an EOI.
-                    if (address & 1 ? requests.irr & ~(requests.imr & value) : requests.irr ||
-                        (value !== 0x20 && (value & 0xf8) !== 0x60)) return false;
+                    // a new mask or an EOI.
+                    if (requests.irr & ~(address & 1 ? requests.imr & value : requests.imr)) return false;
+                    if (!(address & 1) && value !== 0x20 && (value & 0xf8) !== 0x60) return false;
                     requests.write(address & 1, value);
                     return true;
                 }

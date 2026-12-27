@@ -1080,6 +1080,35 @@ test('masks and EOIs beside waiting requests change INTR on the same phase', () 
     }
 });
 
+test('an EOI joins a batch beside a request which stays masked', () => {
+    // COM1 asks for its empty transmitter all the time, behind the mask of IRQ4.
+    const source = request => {
+        const rom = program(`
+            xor ax,ax
+            mov ds,ax
+            mov ss,ax
+            mov sp,8000h
+            mov word ptr [20h],200h
+            mov word ptr [22h],0f000h
+            ${out(0x20, 0x13)}${out(0x21, 8, 1, 0xfe)}${out(0x3fc, 8)}${out(0x3f9, request)}${out(0x43, 0x34)}${out(0x40, 90, 0)}
+            sti
+        again:
+            inc bx
+            jmp near ptr again
+        `);
+        rom.set(assembleRaw(`push ax\npush dx\n${out(0x20, 0x20)}${seen(0x20)}pop dx\npop ax\niret`, 0x200), 0x200);
+        return rom;
+    };
+    for (const [stepped, budgets] of [['reference', [1000]], ['compiled', BUDGETS], ['compiled', [13, 250]], ['compiled', [4096]]]) {
+        const [quiet, waiting] = [0, 2].map(request =>
+            compare({pit: true, pic: true, interrupts: true, com1: true, rom: source(request)}, {limit: 30000, stepped, budgets}));
+        assert.equal(waiting.state.fault, null);
+        assert.equal(waiting.state.pic.irr & 0x10, 0x10);
+        assert.ok(waiting.state.cpu.interruptCount > 10, String(waiting.state.cpu.interruptCount));
+        assert.equal(waiting.direct, quiet.direct);
+    }
+});
+
 test('an EOI with another interrupt waiting raises INTR on the same phase', () => {
     // COM1's handler polls until the timer has also asked, then ends its own service.
     const source = `
