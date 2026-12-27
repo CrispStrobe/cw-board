@@ -3258,6 +3258,19 @@ start 43.4 and 43.2 s. About a fifth of the phases still on the nets fall around
 timer's output edges. The rest are spread over those updates, disk ports, wakeups from
 HLT and the disk's own events.
 
+A page missing from the TLB used to send its instruction to the slow path, even where the
+tables needed no update. The batch now reads them itself. The start of FreeBSD above
+then sends 270,211 instead of 1,595,387 operations there, and Linux 1.0.9 66,563 instead
+of 159,609. Host CPU in three alternating pairs, with equal digests and each side sorted:
+
+| Workload | Before | After |
+| --- | ---: | ---: |
+| FreeBSD 2.0.5 to a login prompt | 106.5, 112.1, 115.6 s | 90.8, 97.4, 106.1 s |
+| Linux 1.0.9 to a root shell | 43.7, 45.0, 45.1 s | 41.6, 43.5, 47.1 s |
+| Minix 2.0.4 compiling two files | 61.1, 63.1, 64.6 s | 61.3, 61.7, 68.9 s |
+
+Only FreeBSD gains clearly. Minix sends the same 206,591 operations there as before.
+
 BSD's boot loaders return to real mode with a 32-bit stack segment, which used to
 take the slow path for every instruction. Loading NetBSD 1.1's kernel from its
 diskette, 330 million phases, fell from 42.5 and 41.7 s to 17.2 and 17.6 s of host CPU
