@@ -1,3 +1,4 @@
+import {withGuestLAN} from './lib/i80386dx-lan.mjs';
 import {prepareFreeDOSShellImage} from './lib/freedos-shell-image.mjs';
 import {chsToLba, resolveGeometry} from '../src/upd765.js';
 import assert from 'node:assert/strict';
@@ -451,7 +452,7 @@ function encodeWave(samples) {
  * also over FTP. That takes files into a second folder. Nothing reaches the real network unless `internet` says
  * what may, `web` or `all`.
  */
-function joinSimulatedLAN(board, files, receive, internet) {
+function createSimulatedLAN(files, receive, internet) {
     const world = createLanWorld(internet && {
         egress: {mode: internet}, transport: realNetwork(),
         onDecision: ({allow, protocol, address, port, reason}) =>
@@ -462,7 +463,6 @@ function joinSimulatedLAN(board, files, receive, internet) {
     world.serveHttp('www', files ? serveFiles(files) : () => ({status: 200, headers: {'content-type': 'text/plain'}, body: 'Hello from the simulated LAN\n'}));
     world.serveTime('www');
     if (files || receive) world.serveFtp('www', {find: files ?? (names => names.length ? null : {entries: []}), receive});
-    world.lan.attach(board.networkCard);
     return world;
 }
 
@@ -483,32 +483,15 @@ function paceWithRealTime(phases) {
     };
 }
 
-/** The board with its long runs cut at each second, when the hosts look for segments to send again. */
-function withLANClock(board, world) {
-    let next = board.snapshot().phases + RTC_PHASES_PER_SECOND;
-    const inSeconds = run => (budget, ...rest) => {
-        const end = board.snapshot().phases + budget;
-        for (;;) {
-            const stop = Math.min(next, end), state = run(stop - board.snapshot().phases, ...rest);
-            if (state.phases >= next) {
-                world.tick();
-                next += RTC_PHASES_PER_SECOND;
-            }
-            // Short of it, the CPU has halted for good or there is serial output.
-            if (state.phases < stop || state.phases >= end) return state;
-        }
-    };
-    return Object.create(board, {
-        runPhases: {value: inSeconds(board.runPhases)},
-        runWhileSerialQuiet: {value: inSeconds(board.runWhileSerialQuiet)}
-    });
+function runFloppyImage(netBackend, cpuPackage, path, options) {
+    return withGuestLAN(lan => runFloppyGuest(netBackend, cpuPackage, path, options, lan));
 }
 
-async function runFloppyImage(netBackend, cpuPackage, path, {
+async function runFloppyGuest(netBackend, cpuPackage, path, {
     phaseBudget, ramKiB, timing, serialReplies, serialUntil, serialMatch, saveFloppy, progressPhases, freedosShell,
     nextFloppyPaths, hardDiskPath, hardDiskCHS, saveHardDisk, bootHardDisk, secondDiskPath, secondDiskCHS, saveSecondDisk,
     saveCheckpoint, resumeCheckpoint, nativeBusPath, nativeUARTPath, nativePITPath, speaker, refreshTimer, keyboard, rtc, rtcSeconds, atPIC, npx, systemServices, extendedMemory, openBus, textScreen, cga, vga, savePicture, savePrint, saveSound, soundBlaster, network, share, receive, internet, forwards, terminal, terminalBudget
-}) {
+}, lan) {
     const startup = timing ? performance.now() : 0;
     let floppyImage, floppyGeometry;
     try {
@@ -573,7 +556,7 @@ async function runFloppyImage(netBackend, cpuPackage, path, {
         return;
     }
     let lanWorld = null;
-    const openForwards = [];
+    const openForwards = lan.forwards;
     if (network) {
         let files, inbox;
         try {
@@ -584,8 +567,8 @@ async function runFloppyImage(netBackend, cpuPackage, path, {
             process.exitCode = 1;
             return;
         }
-        lanWorld = joinSimulatedLAN(board, files, inbox, internet);
-        board = withLANClock(board, lanWorld);
+        lanWorld = createSimulatedLAN(files, inbox, internet);
+        board = lan.connect(board, lanWorld);
         try {
             for (const forward of forwards) {
                 const open = await forwardPort(lanWorld, forward);
@@ -595,7 +578,6 @@ async function runFloppyImage(netBackend, cpuPackage, path, {
             }
         } catch (error) {
             console.error(`Could not listen on this computer: ${error.message}`);
-            for (const open of openForwards) open.close();
             process.exitCode = 1;
             return;
         }
@@ -628,7 +610,7 @@ async function runFloppyImage(netBackend, cpuPackage, path, {
     let keyAt = 0;
     const sendInput = item => {
         if (typeof item === 'object') {
-            const {phases} = board.snapshot();
+            const {phases} = board;
             if (phases < keyAt + item.wait || !board.keyboardIn(item.codes, {waitForRoom: true})) return false;
             keyAt = phases;
             return true;
@@ -746,8 +728,6 @@ async function runFloppyImage(netBackend, cpuPackage, path, {
     if (textScreen) report.textScreen = board.readTextScreen();
     if (lanWorld) report.lan = {...lanWorld.describe(), frames: {...lanWorld.lan.counters},
         ...(openForwards.length && {forwards: openForwards.map(open => open.describe())})};
-    for (const open of openForwards) open.close();
-    lanWorld?.gateway.closeAll();
     if (savePrint) {
         const printed = Buffer.from(board.drainPrinter());
         try {
