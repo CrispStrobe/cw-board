@@ -113,3 +113,39 @@ test('a drawn halt probe gives the board its halt cycle', () => {
     drawn.stepPhase({reset: true});
     assert.equal(drawn.runPhases(4000).haltCycles, 1);
 });
+
+test('phase counts agree with the snapshot API across halt and reset', () => {
+    for (const netBackend of ['reference', 'compiled']) {
+        const counted = createBoard(netBackend);
+        const inspected = createBoard(netBackend);
+        assert.throws(() => counted.advancePhases(0), RangeError);
+        for (const budget of [1, 7, 13, 200, 1]) {
+            const before = counted.phases;
+            const elapsed = counted.advancePhases(budget);
+            const state = inspected.runPhases(budget);
+            assert.equal(elapsed, state.phases - before);
+            assert.ok(elapsed >= 0 && elapsed <= budget);
+            assert.deepEqual(counted.snapshot(), state);
+        }
+        assert.equal(counted.snapshot().haltCycles, 1);
+        assert.equal(counted.advancePhases(4), 0);
+        counted.stepPhase({reset: true});
+        assert.equal(counted.advancePhases(1), 1);
+    }
+});
+
+test('phase counts keep advancing through a halt that can wake on IRQ', () => {
+    const options = {pit: true, pic: true, interrupts: true, rom: createI80386DXTimerInterruptROM()};
+    const counted = createBoard('compiled', options);
+    const inspected = createBoard('compiled', options);
+    for (const budget of [16, 61, 1024, 1024, 1024, 851]) {
+        const before = counted.phases;
+        const elapsed = counted.advancePhases(budget);
+        assert.equal(elapsed, inspected.runPhases(budget).phases - before);
+        assert.ok(elapsed >= 0 && elapsed <= budget);
+    }
+    assert.equal(counted.snapshot().cpu.interruptCount, 1);
+    assert.equal(counted.snapshot().haltCycles, 2);
+    assert.equal(counted.advancePhases(1), 0);
+    assert.deepEqual(counted.snapshot(), inspected.snapshot());
+});
