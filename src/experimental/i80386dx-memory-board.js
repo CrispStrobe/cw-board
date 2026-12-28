@@ -3792,6 +3792,9 @@ export function createI80386DXMemoryBoard({
     return {
         stepPhase,
         snapshot,
+        // Poll these from the host scheduler without copying CPU and peripheral state.
+        get phases() { return phases; },
+        get serialPending() { return serialOutput.length > 0; },
         createNativeMemoryRegion,
         createNativeExecution,
         canCheckpoint,

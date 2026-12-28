@@ -1,3 +1,12 @@
+## Wired 386DX guest LAN scheduling and cleanup — 2026-12-28
+
+Base `3f884c85`. The floppy runner reads live phase and serial counters
+without taking full snapshots for LAN scheduling or keyboard pacing.
+A serial sample on a retransmit tick yields immediately. Listeners, the
+card and gateway are released on early exits and errors. The focused
+tests cover COM1 echo, resumed clocks, halted guests, cleanup failures
+and the raw floppy CLI. Guest throughput remains unmeasured.
+
 ## Wired 386DX printer interrupt timing — 2026-12-27
 
 Owner: Codex. Base: `0d43da9c`. With a 387 present, its phase setup could
