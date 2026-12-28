@@ -178,6 +178,10 @@ export class Wired386DXATA {
         return {...first, irq: this.interruptLevel === 1, ...(second ? {second} : {})};
     }
 
+    // A host-side invalidation token per drive. Partial sectors live in
+    // the transfer buffer and do not change the exported media yet.
+    mediaRevision(drive = 0) { return this.#disks[drive]?.masterWriteRevision ?? null; }
+
     exportImage(drive = 0) { return this.#disks[drive]?.mediaBytes() ?? null; }
 
     getState() {
@@ -194,7 +198,11 @@ export class Wired386DXATA {
                 throw new RangeError('hard disk image in the saved state');
             }
         }
-        for (const [index, target] of this.#disks.entries()) Object.assign(target, saved[index].disk, {image: saved[index].image});
+        for (const [index, target] of this.#disks.entries()) {
+            Object.assign(target, saved[index].disk, {image: saved[index].image});
+            // Restored bytes may differ even before the next guest write.
+            target.masterWriteRevision++;
+        }
         this.#disk = this.#disks.length > 1 && this.#disks[0].driveHead & SECOND_DRIVE ? this.#disks[1] : this.#disks[0];
         this.#syncedAt = syncedAt;
         this.#lowUntil = lowUntil;

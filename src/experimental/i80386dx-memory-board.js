@@ -3879,6 +3879,8 @@ export function createI80386DXMemoryBoard({
                 return order ? order.load[mem[order.offsets[offset]]] : mem[offset];
             }, phases);
         },
+        // Compare only within this board instance. Zero means the original image.
+        hardDiskRevision(drive = 0) { return ata?.mediaRevision(drive) ?? null; },
         exportHardDiskImage(drive = 0) { return ata?.exportImage(drive) ?? null; },
         exportFloppyImage() { return diskette?.exportImage() ?? null; },
         requestDMA({kind, address, width, value = 0}) {

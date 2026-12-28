@@ -266,6 +266,8 @@ for (const backend of ['reference', 'compiled']) {
         assert.equal(run(board).postByte, 0xa5);
         const expected = diskImage();
         if (name.startsWith('writing')) expected.copyWithin(1000 * 512, 5 * 512, 7 * 512);
+        // Two ordinary writes and two committed sectors before the end-of-disk error.
+        assert.equal(board.hardDiskRevision(), name.startsWith('writing') ? 4 : 0);
         assert.deepEqual(board.exportHardDiskImage(), expected);
     });
 
@@ -658,4 +660,34 @@ test('a drawn circuit has the disk, and its wires carry it', () => {
     assert.throws(() => createI80386DXCircuitBoard(document, empty), {code: 'DRAWN_PART', message: /hardDisk option/});
     const {document: without} = draw386Board(hardware);
     assert.throws(() => createI80386DXCircuitBoard(without, contents()), {code: 'DRAWN_PART', message: /lacks the ide part/});
+});
+
+test('media revisions track committed sectors per drive and invalidate on restore', () => {
+    const disk = new Wired386DXATA({image: diskImage(), ...GEOMETRY, ...pair()});
+    const revisions = () => [disk.mediaRevision(), disk.mediaRevision(1)];
+    assert.deepEqual(revisions(), [0, 0]);
+    assert.equal(disk.mediaRevision(2), null);
+    const original = structuredClone(disk.getState());
+    disk.write(6, 0xb0);
+    disk.write(3, 1);
+    disk.write(2, 1);
+    disk.write(7, 0x30);
+    disk.sync(10000);
+    for (let i = 0; i < 255; i++) disk.write(0, 0xabcd);
+    assert.deepEqual(revisions(), [0, 0]);
+    disk.write(0, 0x1234);
+    assert.deepEqual(revisions(), [0, 1]);
+    assert.deepEqual([...disk.exportImage(1).slice(510, 512)], [0x34, 0x12]);
+    disk.reset(11000);
+    assert.deepEqual(revisions(), [0, 1]);
+    disk.setState(original);
+    assert.deepEqual(revisions(), [1, 2]);
+    assert.deepEqual(disk.exportImage(1), original.second.image);
+});
+
+test('wired board exposes a clean primary drive and distinguishes missing disks', () => {
+    const board = boot('compiled');
+    assert.equal(board.hardDiskRevision(), 0);
+    assert.equal(board.hardDiskRevision(1), null);
+    assert.equal(createI80386DXMemoryBoard({enabled: true}).hardDiskRevision(), null);
 });
