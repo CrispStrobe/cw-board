@@ -3506,6 +3506,16 @@ export function createI80386DXMemoryBoard({
         for (let i = 0; i < budget && !canStopAtHalt();) i += runNext(budget - i);
     }
 
+    // A scheduler can split a frame into bounded chunks and inspect the
+    // board once at the end. A short count means the batch hit its halt
+    // boundary, which also accounts for outstanding DMA.
+    function advancePhases(budget) {
+        checkBudget(budget);
+        const before = phases;
+        runBatch(budget);
+        return phases - before;
+    }
+
     function inspectStream(channel) {
         const {model, handshake} = streams.get(channel);
         return {...model.inspect(), handshake: {...handshake}};
@@ -3921,9 +3931,9 @@ export function createI80386DXMemoryBoard({
         describeTopology() {
             return {parts: describeParts(), wires: editedWires.map(link => ({...link}))};
         },
+        advancePhases,
         runPhases(budget) {
-            checkBudget(budget);
-            runBatch(budget);
+            advancePhases(budget);
             return snapshot();
         },
         runWhileSerialQuiet(budget, samplePhases) {
