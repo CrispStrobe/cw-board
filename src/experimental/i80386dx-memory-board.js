@@ -1667,6 +1667,9 @@ export function createI80386DXMemoryBoard({
     let lastHandshakeStream = null, lastTerminal = false;
     const eopSwitches = [...eopInputs.values()];
     let peripheralOutputsDirty = true;
+    // The 387 can publish its own pending levels between batches. Other
+    // devices still need a full phase, e.g. STROBE# -> ACK# -> PIC IR7.
+    let coprocessorOutputsDirty = false;
     let sampledPITGate, sampledToneGate, sampledRefreshGate;
 
     // The driver transistor passes OUT2 while port B enables it.
@@ -1770,6 +1773,7 @@ export function createI80386DXMemoryBoard({
             changed = input.drive(Number(!input.asserted)) || changed;
         }
         peripheralOutputsDirty = false;
+        coprocessorOutputsDirty = false;
         return changed;
     }
 
@@ -2134,7 +2138,7 @@ export function createI80386DXMemoryBoard({
             }
             if (npx && coprocessor.wakeAt <= phases) {
                 coprocessor.sync(phases);
-                peripheralOutputsDirty = true;
+                coprocessorOutputsDirty = true;
             }
             if (keyboard && restart.wakeAt <= phases) {
                 restart.sync(phases);
@@ -2163,7 +2167,7 @@ export function createI80386DXMemoryBoard({
             // Timer output edges are already driven before a phase ends.
             if (timerLevelsDeferred) inputsChanged = publishTimerLevels() || inputsChanged;
             if (timer && phases === 0) inputsChanged = driveTimerOutput(pitOutput) || inputsChanged;
-            if (reset || peripheralOutputsDirty) inputsChanged = drivePeripheralOutputs(reset) || inputsChanged;
+            if (reset || peripheralOutputsDirty || coprocessorOutputsDirty) inputsChanged = drivePeripheralOutputs(reset) || inputsChanged;
             if (inputsChanged) circuit.settle();
             if (nmiGate && nmiGate.drive(Number(nmiGate.read() === 1 && !dateClock.nmiMasked))) circuit.settle();
             if (restart) {
@@ -2518,7 +2522,7 @@ export function createI80386DXMemoryBoard({
             if (numericPort !== null) {
                 if (write) coprocessor.write(numericPort, numericWord, phases);
                 else coprocessor.read(numericPort);
-                peripheralOutputsDirty = true;
+                coprocessorOutputsDirty = true;
             }
             if (timer) {
                 // With a PIC, the timer's clock and gate effects were
@@ -3115,7 +3119,7 @@ export function createI80386DXMemoryBoard({
     // transfer in progress, need a full phase.
     function netsQuiet() {
         if (fault || drivenReset !== false || busPhase || busHeld || dmaJob || intaBeat !== null ||
-            !writeEnableInitialized || peripheralOutputsDirty || dataDriversToRelease.size) return false;
+            !writeEnableInitialized || peripheralOutputsDirty || coprocessorOutputsDirty || dataDriversToRelease.size) return false;
         if (dma && (releaseDMAPins || burstChannel !== null || readCPUHold() !== 0)) return false;
         if (isaDMA) {
             if (requestsChanged()) resampleDMARequests = true;
@@ -3185,7 +3189,7 @@ export function createI80386DXMemoryBoard({
     function closeCoprocessorAccess(elapsed) {
         if (directMemory.numericAt === directMemory.completed) {
             publishCoprocessor(directMemory.numericLevels);
-            peripheralOutputsDirty = true;
+            coprocessorOutputsDirty = true;
         } else if (directMemory.numericAt || coprocessor.wakeAt < phases + elapsed) {
             coprocessor.sync(phases + elapsed - 1);
             publishCoprocessor(coprocessorLevels());
@@ -3197,11 +3201,11 @@ export function createI80386DXMemoryBoard({
         if (fault || drivenReset !== false || !coprocessorQuiet()) return;
         if (coprocessor.wakeAt <= phases) {
             coprocessor.sync(phases);
-            peripheralOutputsDirty = true;
+            coprocessorOutputsDirty = true;
         }
-        if (!peripheralOutputsDirty) return;
-        if (drivePeripheralOutputs(false)) circuit.settle();
-        if (npxPort) settleCoprocessorPort();
+        if (!coprocessorOutputsDirty) return;
+        publishCoprocessor(coprocessorLevels());
+        coprocessorOutputsDirty = false;
     }
 
     /**
@@ -3469,7 +3473,7 @@ export function createI80386DXMemoryBoard({
     function publishIdlePhases(elapsed) {
         advanceTimer(elapsed);
         releaseCPUBus();
-        peripheralOutputsDirty = true;
+        coprocessorOutputsDirty = true;
         phases += elapsed;
     }
 

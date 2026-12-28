@@ -1,3 +1,12 @@
+## Wired 386DX printer interrupt timing — 2026-12-27
+
+Owner: Codex. Base: `0d43da9c`. With a 387 present, its phase setup could
+clear pending device outputs before the printer and PIC settled. The circuit
+now processes the pending phase before the next batch. A boot guest that
+timed out in a single large batch now prints the same six bytes and halts
+at phase 254371 across three execution schedules. The printer port test
+compares full final snapshots at budgets of 1, 600 and 500000 phases.
+
 ## Windowless ATA export and reopen verification — DONE, 2026-12-17
 
 Owner: Codex. Base: `25ae8e5`.
