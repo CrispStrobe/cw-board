@@ -1,3 +1,9 @@
+## Wired 386DX phase batches without snapshots — 2026-12-28
+
+Active. Codex, base `f113c34f`. Add a phase count API for the wired board
+scheduler and verify it against the existing batch API across halt, wake
+and both connectivity solvers. Leave Circuit UI adoption to its own lane.
+
 ## Wired 386DX hard disk revisions — 2026-12-28
 
 Base `4021e63c`. Expose the ATA commit counter for each wired disk so
