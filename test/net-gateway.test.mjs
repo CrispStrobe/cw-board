@@ -140,23 +140,26 @@ test('names are resolved through the transport only while the bridge is on', () 
     const w = world({transport});
     w.router.serveDns({'printer.lan': '10.0.0.42'}, {resolve: w.gateway.resolver});
     let nextSourcePort = 5000;
-    const ask = (name) => {
+    const ask = (name, type = 1) => {
         const q = [0x12, 0x34, 0x01, 0x00, 0, 1, 0, 0, 0, 0, 0, 0];
         for (const label of name.split('.')) q.push(label.length, ...Buffer.from(label));
-        q.push(0, 0, 1, 0, 1);
+        q.push(0, 0, type, 0, 1);
         let answer = null;
         const port = nextSourcePort++;
-        w.guest.udpBind(port, payload => { answer = {rcode: payload[3] & 15, tail: Array.from(payload.subarray(payload.length - 4))}; });
+        w.guest.udpBind(port, payload => { answer = {rcode: payload[3] & 15, answers: payload[7], tail: Array.from(payload.subarray(payload.length - 4))}; });
         w.guest.udpSend('10.0.0.1', 53, port, q);
         return answer;
     };
-    assert.deepEqual(ask('printer.lan'), {rcode: 0, tail: [10, 0, 0, 42]}, 'a name of the simulated network needs no bridge');
+    assert.deepEqual(ask('printer.lan'), {rcode: 0, answers: 1, tail: [10, 0, 0, 42]}, 'a name of the simulated network needs no bridge');
     assert.equal(ask('example.org').rcode, 3, 'bridge off: unknown');
     assert.deepEqual(transport.resolved, [], 'and the question did not leave');
     w.gateway.setSettings({mode: 'web'});
-    assert.deepEqual(ask('example.org'), {rcode: 0, tail: [93, 184, 216, 34]});
+    assert.deepEqual(ask('example.org'), {rcode: 0, answers: 1, tail: [93, 184, 216, 34]});
     assert.equal(ask('nowhere.example').rcode, 3);
     assert.deepEqual(transport.resolved, ['example.org', 'nowhere.example']);
+    const newer = ask('example.org', 28);
+    assert.deepEqual([newer.rcode, newer.answers], [0, 0], 'no IPv6 address here, but the name exists');
+    assert.equal(ask('nowhere.example', 28).rcode, 3);
 });
 
 test('a host without raw TCP carries port 80 as HTTP requests, and cannot carry anything else', () => {
@@ -276,4 +279,25 @@ test('the HTTP server: a simulated service answers, and broken requests get thei
     assert.deepEqual(parseRequest(text('POST / HTTP/1.1\r\nContent-Length: 2000000\r\n\r\n')), {error: 413});
     assert.match(str(formatResponse({status: 200, headers: {'Content-Length': '999', Connection: 'keep-alive'}, body: 'ab'})),
         /content-length: 2\r\nconnection: close/, 'a handler cannot misstate the length or keep the connection');
+});
+
+test('a far side faster than the guest waits for it', () => {
+    const calls = [], transport = {tcp: (destination, events) => {
+        transport.events = events;
+        return {write () {}, end () {}, destroy () {}, pause: () => calls.push('pause'), resume: () => calls.push('resume')};
+    }};
+    const w = world({settings: {mode: 'web'}, transport});
+    let guest = null;
+    w.guest.tcp.connect(PUBLIC, 80, c => { guest = c; });
+    transport.events.open();
+    const far = [...w.router.tcp.connections.values()][0], window = far.sndWnd;
+    far.sndWnd = 0;     // the guest has no room for now
+    for (let i = 0; i < 5; i++) transport.events.data(new Uint8Array(100_000));
+    assert.deepEqual(calls, ['pause']);
+    assert.equal(far.queued, 500_000);
+    let got = 0;
+    guest.on('data', data => { got += data.length; });
+    far.sndWnd = window;
+    transport.events.data(new Uint8Array(1));
+    assert.deepEqual([got, far.queued, calls], [500_001, 0, ['pause', 'resume']]);
 });

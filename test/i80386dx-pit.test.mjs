@@ -71,11 +71,42 @@ for (const backend of ['reference', 'compiled']) {
         for (let i = 1; i < lows.length; i++) assert.equal(lows[i] - lows[i - 1], 12);
     });
 
-    test(`${backend}: undefined modes and the read-back of another counter are refused`, () => {
-        for (const [mode, fault] of [[0x1c, 'MODE'], [0x1e, 'MODE'], [0xc4, 'PORT'], [0xc8, 'PORT'], [0xc3, 'PORT']]) {
+    test(`${backend}: modes 6 and 7 are modes 2 and 3`, () => {
+        const waveform = mode => {
+            const board = createBoard(backend, programCounter(mode, 6)), levels = [];
+            board.stepPhase({reset: true});
+            clockToTransfer(board, 'io-write', counter);
+            for (let phase = 0; phase < 200; phase++) {
+                board.stepPhase();
+                levels.push(board.snapshot().pit.out);
+            }
+            return levels.join('');
+        };
+        const [pulses, square] = [waveform(0x14), waveform(0x16)];
+        assert.notEqual(pulses, square);
+        assert.match(square, /0(1{24}0{24})+/);
+        assert.deepEqual([waveform(0x1c), waveform(0x1e)], [pulses, square]);
+    });
+
+    test(`${backend}: nothing answers a read of the control register`, () => {
+        // in al,43h; out 80h,al
+        const read = [0xb0, 0, 0xe4, control, 0xe6, 0x80];
+        const strict = createBoard(backend, read);
+        strict.stepPhase({reset: true});
+        assert.throws(() => strict.runPhases(240), /UNSUPPORTED_PIT_PORT/);
+        for (const budget of [1, 240]) {
+            const board = createBoard(backend, read, {openBus: true});
+            board.stepPhase({reset: true});
+            while (board.snapshot().cpu.status !== 'halted') board.runPhases(budget);
+            assert.equal(board.snapshot().postByte, 0xff);
+        }
+    });
+
+    test(`${backend}: the read-back of another counter are refused`, () => {
+        for (const mode of [0xc4, 0xc8, 0xc3]) {
             const board = createBoard(backend, write(control, mode));
             board.stepPhase({reset: true});
-            assert.throws(() => board.runPhases(240), new RegExp(`UNSUPPORTED_PIT_${fault}`));
+            assert.throws(() => board.runPhases(240), /UNSUPPORTED_PIT_PORT/);
         }
     });
 

@@ -297,8 +297,11 @@ prints its JSON receipt.
 ## Optional wired 8254 counter
 
 Pass `pit: true` to install counter 0 at I/O port `0x40` and its control
-register at `0x43`. This model admits modes 0 to 5, binary and
-BCD counts and the read-back command. The native timer has only binary modes 0,
+register at `0x43`. This model has modes 0 to 5, binary and
+BCD counts and the read-back command. Bit 3 of a control word does not count
+in modes 2 and 3, so 6 and 7 select them too; the status byte then names 2 or 3.
+The timer does not answer a read of the control register, which gives `0xff`
+with `openBus` and is refused without it. The native timer has only binary modes 0,
 2 and 3, without read-back. The board routes byte selects, address, direction and data through
 the net solver. Register accesses commit on READY# acknowledgement. Any
 counter without wires is refused. Modes 1 and 5 start on a rising gate, so
@@ -1035,7 +1038,7 @@ Pass `--save-floppy=updated.img` together with `--floppy-image=boot.img`
 to let the guest write to a copy of the input image. The CLI saves the
 copy after a successful guest halt or serial stop, once the floppy
 transfer has finished. The output path must be new. A phase-budget
-stop or a fault leaves no saved image.
+stop or a fault leaves no saved image, and the CLI says so.
 
 ### Save and resume a wired boot
 
@@ -1977,6 +1980,20 @@ and reported the installation complete after 78,150 million phases, in 59 minute
 busy shared host. That disk then started the board to `C:\>` with upper memory,
 XMS and EMS. Its CD driver found no drive, as the board has none.
 
+FreeDOS 1.4's own disk tools ran on an installed disk. `CHKDSK` found no errors, in 263
+seconds of the machine's time for 40 MB. `FORMAT A: /U` formatted a diskette of random
+bytes, and `DISKCOPY` made a copy which differs from its source in the four bytes of the
+serial number, which it renews. `ZIP -9` packed 225 files (592,467 bytes), and unpacked
+on the host they were all the same. `PRINT` printed a file while the prompt went on.
+
+GCC 3.4.6 from DJGPP compiles and links C programs in FreeDOS on a board with the 387
+and 8 MiB of extended memory, a small one in under 12 minutes of the machine's time. A
+test of floating point, 64-bit integers and a sorted tree printed the same as on the
+host. So did a program that walks 10 MiB three times, more than the board has, which
+CWSDPMI pages to the disk. With 4 MiB the compiler itself has to page and had not finished after an
+hour of the machine's time. It did not finish in QEMU with that much memory either, in
+seven minutes on the host.
+
 Minix 2.0.4 installs itself too, on a board with 4 MiB of extended memory. Its
 `setup` partitions a blank 49 MiB disk (100 cylinders, 16 heads, 63 sectors),
 makes swap space and file systems and copies itself over from the diskette, in 3
@@ -2014,6 +2031,11 @@ the kernel itself does not survive a shortage of memory: once a program takes mo
 have left, the page daemon stops in `_pmap_changebit` with a page fault. A Perl string of 9
 million bytes is enough. QEMU with 8 MiB pages the same program out as a 486, and stops
 in the same place when the kernel's test for the processor is changed to answer 386.
+
+Memtest86+ 1.70 and 2.01 start unmodified from their own diskettes with 2 MiB of extended
+memory. Both name the processor 386 and find 2,688 KiB. 1.70 ran for 50,000 million phases,
+through the first 69 percent of a pass including tests 0 to 6, without a memory error. 4.20 executes
+`RDTSC` without asking for the processor first, which a 386 does not have.
 
 Slackware 3.3 went through its `setup` with the `vga` card, the same disk and 8 MiB. The
 boot diskette starts Linux 2.0.30 and the second diskette holds the installer. `fdisk` made
@@ -2344,6 +2366,261 @@ option the board, its ROM and its checkpoints are unchanged.
 node --test test/i80386dx-printer-port.test.mjs
 ```
 
+## Network card
+
+`network: true` adds an NE2000 card, the part `lan`, at ports 300h to 31Fh and
+IRQ3. `network: {port, irq, mac}` sets its jumpers and station address. The port
+is 280h, 300h, 320h or 340h and the interrupt 3, 5, 9, 10 or 11, where 9 to 11
+need `atPIC`. The option needs the JavaScript bus. There is no boot ROM and no
+BIOS support, so an operating system needs its own driver.
+
+`board.networkCard` is the end of the cable. `lan.attach(board.networkCard)`
+joins the simulated LAN of `src/net`, which other boards and simulated hosts can
+share. Without a `link`, frames go nowhere. The card uses the repository's
+NE2000 model, with these additions:
+
+- A frame takes its time at 10 Mbit/s in each direction. A frame of 1,500 bytes
+  takes about 11,600 phases.
+- A remote transfer that reaches the end of the receive ring goes on at its
+  start, as the
+  [DP8390D datasheet](https://media.digikey.com/pdf/Data%20Sheets/Texas%20Instruments%20PDFs/DP8390D,NS32490D.pdf)
+  describes.
+- An abort without a transfer does not report the end of one, and a command with
+  neither the start nor the stop bit leaves the card as it was. The BSD and Linux
+  drivers rely on these.
+- In word mode each access to the data port moves a word, also when a program reads
+  one byte. The DOS packet driver reads the station address this way.
+
+Some behavior is this board's choice, so that the simulated hosts seldom have to
+send a frame twice. A frame waits while the ring is full, where a real card would report
+an overrun. If a program clears the receive status with frames left in the ring,
+the status comes back after two milliseconds. The Linux driver does this after
+nine frames. There are no collisions, transmission errors or Send Packet command,
+and 16-bit accesses to the data port are split into two bytes at an even and an odd
+port.
+
+Checkpoints include the card and the frames on its wire. They do not include the
+LAN, so connections open at that moment are lost.
+
+OpenBSD 2.2 finds the card at 300h and IRQ10 as `ed2`, an NE2000. It pings the
+router, resolves `www.lan` and fetches 256 KiB over HTTP with the MD5 unchanged.
+The `ne` driver of Linux 2.0.30, from the `net.i` diskette of Slackware 3.3, finds
+the card at 300h and IRQ3 by itself. It pings the router, and `lynx` fetches the
+same file with the same MD5. FreeBSD 2.0.5 finds the card at 300h and IRQ5 as
+`ed1`, pings the router, resolves `www.lan` and fetches the file with a short Perl
+program, also unchanged. All three used fixed addresses.
+
+FreeDOS uses the card through the Crynwr packet driver, `ne2000 0x60 3 0x300`, and
+[mTCP](https://www.brutman.com/mTCP/). Its DHCP client gets an address from the
+router, `ping` finds `www.lan` by name, and `htget` fetches 256 KiB of random bytes.
+Its web server `httpserv` works too: a simulated host fetched its directory page, a
+file and the download, both files with the right MD5. A program on the LAN's side
+does that with `node.tcp.connect(address, 80, setup)`. Serving 256 KiB took 33
+seconds of the board's time, because mTCP sleeps until the next timer tick after
+each segment. With mTCP's sleep turned off (`set MTCPSLEEP=0`) it took 4.
+
+Two of these boards on one LAN also reach each other. Each has its own `mac`, and
+both got their addresses from the router. One pinged the other and downloaded the
+same file from its web server onto its own hard disk, with the MD5 unchanged. To run
+two boards, give them `runPhases` in turns, here 10,000 phases each.
+
+A DOS program short of buffers drops frames which the card did receive. The
+simulated hosts send those again when the acknowledgements show the gap. If the last
+frames of a burst are lost, no acknowledgement does, so an application should call
+`world.tick()` about once a second. The command line does.
+
+On the command line, `--network` or `--network=0x300,10` with `--floppy-image`
+joins a LAN with a router at 10.0.0.1 and a web server, `www.lan`. Nothing
+reaches the real network unless `--internet` is added. Without the option the board, its ROM and its
+checkpoints are unchanged.
+
+`--share=FOLDER` with `--network` lets the machine fetch the files of a folder on
+the host, for example with `htget -o game.zip http://www.lan/game.zip`. Folders show
+a listing, names match in either case, and files may have up to 32 MiB. The machine
+cannot write to this folder. Names with a leading dot and links out of the folder are
+left out. FreeDOS fetched a file of 3,000,000 bytes this way, and the copy on the
+saved disk had the same MD5. An application can serve its own files with
+`serveFiles` of `src/net/files.js`.
+
+`www.lan` also offers the folder over FTP, which takes any name and password. Many
+systems have an FTP client but none for HTTP. With `--receive=FOLDER` it takes files
+as well, and puts them into that folder under their own name. It never replaces a
+file, and refuses names with a leading dot. The two folders can be the same. The
+`ftp` program of mTCP fetched a file of 700,000 bytes and sent it back, and so did
+the one of OpenBSD 2.2, which also fetched it in passive mode. Both copies on the
+host had the MD5 of the original. In ASCII mode lines end in LF on the host. An
+application uses `world.serveFtp`, described in `src/net/ftp.js`.
+
+`www.lan` tells the time of the host as well, in UTC, over SNTP and the older Time
+protocol. With `--rtc` alone the board starts in the year 2000. mTCP's
+`sntp -set www.lan` sets the clock of FreeDOS, once `TZ` names the time zone, and
+`rdate www.lan` that of OpenBSD. An application uses `world.serveTime(name, now)`
+with a clock of its choice.
+
+`--internet=web` with `--network` lets the machine open TCP connections to ports 80
+and 443 of the real internet, and resolve names there. `--internet=all` allows any
+TCP or UDP port except 25. Programs in the machine then act from this computer and its
+address, so use it only with disks you trust. The command prints what that means, and
+then each connection as it is allowed or refused, on standard error. This computer and
+the local network stay out of reach, and nothing outside can connect to the machine
+unless `--forward` below opens a port.
+The rules are in `src/net/egress-policy.js`. TLS is up to the guest's own software.
+
+The board then runs no faster than real time, because an idle one would give up on a
+server before the answer came. mTCP's `htget` fetched a page from `example.com`
+and a file of 5,707,712 bytes from a Debian mirror, with the same MD5 as on the host.
+Connections to 127.0.0.1 and 169.254.169.254 were refused.
+
+`--forward=8080:80` with `--network` goes the other way. It lets programs on this
+computer reach a server in the machine: `http://127.0.0.1:8080/` is then port 80 of
+the machine. The option can be given several times, and host port 0 takes any free
+one. The port is on the loopback address, so other computers cannot connect. The
+machine sees the router as the client. Connections go to the address which it got
+from the router. If it has a fixed one, or resumes a checkpoint, name that:
+`--forward=2323:10.0.0.50:23`. The board runs no faster than real time here either.
+Without an address, a server or an answer within 30 seconds the connection is reset.
+
+`curl` on the host listed a folder of FreeDOS through mTCP's `httpserv` and fetched
+a file of 262,144 bytes from it with its MD5 unchanged, also while a second request
+was open. A telnet client reached the login of OpenBSD 2.2, which logged the
+attempt as coming from 10.0.0.1.
+
+`--forward=3000-3255:3000` forwards a range, here ports 3000 to 3255 to the same ports.
+An FTP server needs one for its passive data connections.
+
+With `--forward=2121:21` as well, and `FTPSRV_PASV_BASE 3000` and `FTPSRV_PASV_PORTS 256`
+in the configuration of mTCP's `ftpsrv`, `curl` listed a folder of FreeDOS, fetched the
+262,144 bytes, and stored 200,000 random bytes which came back the same. Active transfers
+fail, because the machine cannot connect to this computer.
+
+```sh
+node --test test/i80386dx-network.test.mjs test/net-files.test.mjs test/net-ftp.test.mjs \
+    test/net-time.test.mjs test/net-gateway.test.mjs test/net-real.test.mjs \
+    test/net-forward.test.mjs
+```
+
+## AdLib card
+
+`adlib: true` adds an AdLib sound card, the part `adlib`, at ports 388h and 389h.
+It has the YM3812's address latch, its registers and its two timers. Programs
+find the card by the timers, which count in steps of 80 and 320 microseconds. The
+status port also shows the low bits which tell a YM3812 from later chips, and the
+data port reads FFh. The chip's interrupt is not connected, and its RESET pin is
+on the board's reset wire. The option needs the JavaScript bus.
+
+The registers follow
+[Jeffrey S. Lee's guide](http://www.shipbrook.net/jeff/sb.html) and the
+[ModdingWiki](https://www.shikadi.net/moddingwiki/OPL_chip). The card takes every
+write at once, though programs wait after each one for a real chip.
+
+The board makes no sound itself. `onAdLib(register, value, phase)` reports each
+write to a register except the ones that only clear the timer flags, and a board
+from a checkpoint first reports the registers as they stand. Like `onSpeaker` it
+may run before the snapshot reaches that phase. `AdLibSynthesizer` in
+`i80386dx-adlib.js` turns the writes into samples:
+
+```js
+const synthesizer = new AdLibSynthesizer();
+const board = createI80386DXMemoryBoard({...options, adlib: true,
+    onAdLib: (register, value, phase) => synthesizer.write(register, value, phase)});
+// Mono samples from -1 to 1 at ADLIB_SAMPLE_RATE, up to this phase.
+const samples = synthesizer.render(board.snapshot().phases);
+```
+
+The samples come from `opl2-synthesizer.js`, which works in the chip's own integers:
+both operators of the nine channels, the four waves, feedback, key scaling of rates
+and levels, tremolo, vibrato and the five drums of rhythm mode. It was written from
+Yamaha's [application manual](https://archive.org/details/YamahaYM3812ApplicationManual),
+the ROM tables in
+[OPLx decapsulated](https://docs.google.com/document/d/18IGx18NQY_Q1PJVZ-bHywao9bhsDoAqoIn1rIm42nwo)
+and the [measurements of a YM2413](https://github.com/andete/ym2413), a related chip.
+Its attack and decay times agree with table 3-6 of the manual within 2 % and a
+millisecond. No YM3812 was measured for it. Speech synthesis (CSM) is missing, and
+`report()` counts the programs' requests for it.
+One voice at its full level reaches an eighth of the scale, so that eight fit.
+
+Compared with [ymfm](https://github.com/aaronsgiles/ymfm) on 72 seconds of the music
+below, its loudness is within 0.6 dB for nine tenths of the time and the samples
+correlate at 0.985; the repository's older YM3812 model reached 0.73. The two differ
+on purpose where the sources above say something else: ymfm's attack is instant from
+rate 62 and not from 60, its envelope has finer steps, its bass drum takes the
+modulator one sample earlier, and one input of its cymbal and hat pattern differs.
+
+FastDoom 1.3.0 plays Freedoom's music on it, after its setup program has saved
+"Adlib" as the music card. At the start of E1M1 the melody and bass notes have the
+times and pitches of the MIDI file in the WAD, about a tenth of a semitone flat.
+With "Adlib" also set for the sound effects the game did not start: it ran with
+interrupts off while the timer's and the keyboard's stayed pending. Playing
+samples at 11,025 Hz through this chip probably needs more timer interrupts than
+the board can serve.
+
+On the command line, `--save-sound=path.wav` with `--floppy-image` adds the card
+and writes its sound to a new file at the end of the run. Without the option the
+board, its ROM and its checkpoints are unchanged.
+
+```sh
+node --test test/i80386dx-adlib.test.mjs test/opl2-synthesizer.test.mjs
+```
+
+## Sound Blaster
+
+`soundBlaster: true` adds the digital half of a Sound Blaster 2.0 to the AdLib card,
+so `adlib` must be on. It sits at port 220h with IRQ 5, or as
+`soundBlaster: {port: 0x240, irq: 7}` says, and uses channel 1 of the wired 8237.
+IRQ 7 cannot be shared with the printer. It has two parts: `sound_blaster` holds the
+ports and the interrupt, and `sound_blaster_dma` is the card's side of DREQ1, DACK1#
+and terminal count. The registers of the FM chip also appear at 228h and 229h. The
+option needs `interrupts`, `isa8237` and the JavaScript bus.
+
+The DSP reports version 2.01. It plays 8-bit mono sound byte by byte (10h), in single
+blocks (14h), in repeated blocks (1Ch) and in high speed (90h, 91h), at the rate which
+the time constant sets. Pausing, silence for a time (80h), the speaker switch, and the
+end of repeated blocks at the block's end work. The commands follow Creative's
+[Hardware Programming Guide](https://pdos.csail.mit.edu/6.1810/2004/readings/hardware/SoundBlaster.pdf).
+Two more are not in it: E0h, which
+[returns its parameter inverted](https://dosbox-x.com/wiki/Hardware%3ASound-Blaster%3ADSP-commands:0xE0),
+and F2h, an immediate interrupt, which Linux names in its `sb.h`.
+
+These are our own choices where the guide is silent:
+
+- The DSP asks for the next byte when it puts one out, and the interrupt comes when
+  it has the last byte of a block. If a byte is late, the level stays.
+- A reset in high speed only ends the transfer, and AAh does not follow.
+- With the speaker off, the level is 128.
+- There is no input, so recording gives 80h. ADPCM and MIDI commands do nothing.
+  `snapshot().soundBlaster.unsupported` lists the ones used.
+
+`onSoundBlaster(level, phase)` reports each change of the output, 0 to 255 around 128.
+`SoundBlasterSamples` in `i80386dx-sound-blaster.js` turns them into samples at the
+AdLib synthesizer's rate:
+
+```js
+const samples = new SoundBlasterSamples();
+const board = createI80386DXMemoryBoard({...options, adlib: true, soundBlaster: true,
+    onSoundBlaster: (level, phase) => samples.write(level, phase)});
+const sound = samples.render(board.snapshot().phases);
+```
+
+FastDoom 1.3.0 plays Freedoom's sound effects on it at 11 kHz while the AdLib half
+plays the music, with `BLASTER=A220 I5 D1 T3` set and "Sound Blaster" chosen in its
+setup program. Its menu makes the WAD's pistol sound, and in E1M1 each of
+three shots played it again while the music went on.
+
+On the recovered map a byte moves as a whole: the CPU's open cycle, the DMA cycle and
+the release of the bus take the same phases as on the nets. The bytes which end a
+block or the count still go over the nets, as do block-mode and demand-mode
+transfers. 100 million phases of a busy program took 1.3 s of CPU time on a shared
+4-CPU host without sound, 3.1 s with sound at 11 kHz and 5.1 s at 22 kHz. With every
+byte on the nets the last two took 11 s and 20 s.
+
+On the command line, `--sound-blaster` with `--floppy-image` adds the card, and
+`--save-sound=path.wav` then mixes both halves, the digital one at half its size.
+Without the option the board, its ROM and its checkpoints are unchanged.
+
+```sh
+node --test test/i80386dx-sound-blaster.test.mjs
+```
+
 ## Second PIC
 
 `atPIC: true` adds the second 8259 of an AT at ports A0h and A1h, the part
@@ -2386,12 +2663,13 @@ node --test test/i80386dx-at-pic.test.mjs
 `npx: true` adds an 80387, the part `npx`. M/IO# is wired to its NPS1#, A31 to
 NPS2 and A2 to CMD0#, STEN is high, and its BUSY#, ERROR# and PEREQ go to the
 CPU. The CPU writes each opcode to 800000F8h and moves operands as 32-bit
-cycles at 800000FCh once PEREQ asks for them. `WAIT` and the waiting
+cycles at 800000FCh once PEREQ asks for them. These connections and bus
+cycles are those of the data sheet. `WAIT` and the waiting
 instructions hold until BUSY# is high, then raise #MF if ERROR# is low.
 Rewiring any of these pins has the effect it has on a bench: without STEN the
 opcode finds no target, and with BUSY# held low the CPU waits for ever.
 
-After RESET the 387 holds ERROR# low, from which the CPU sets CR0.ET. The
+After RESET the 387 holds ERROR# low, as its data sheet says, from which the CPU sets CR0.ET. The
 floppy BIOS then runs `FNINIT` and reports the coprocessor in INT 11h and in
 the clock's equipment byte. A ROM of your own has to run `FNINIT` itself.
 
@@ -2400,11 +2678,21 @@ instructions. Its test vectors come from the x87 unit of a current processor,
 not from a real 387. `FNSTENV` and `FNSAVE` write the 16-bit and 32-bit images of
 real and protected mode; the CPU keeps the instruction and data pointers.
 
+`paranoia`, W. M. Kahan's test of floating-point arithmetic in its C version from
+netlib, ran from a ROM on the wired board on 2026-12-27. It was compiled for the
+387 with and without optimisation, each with 53 and 64 bits of precision. All
+four outputs are byte-identical to the same code on the x87 unit of a current
+processor. With 53 bits and no optimisation it calls the arithmetic
+"Excellent". The other three report flaws, the same ones on both, because values
+kept in registers have more precision or range than those in memory.
+
 These details are choices of the model, or not checked against a datasheet:
 
-- Execution times are rough figures. Do not measure 387 timing with them.
-- The layout of the opcode word, CMD0# on A2, and the order in which the 387's
-  own state crosses the bus.
+- Each instruction takes the middle of the range of clocks which the Intel387 DX
+  data sheet (240448-005) gives for it, less the bus cycles of its operands.
+  Where in the range a real part ends depends on the operands; here it does not.
+- The layout of the opcode word and the order in which the 387's own state
+  crosses the bus.
 - The 387 answers when the board acknowledges a cycle. It has no ADS#, READY#
   or READYO# of its own and adds no wait states.
 
@@ -2435,6 +2723,8 @@ goes through the nets. A Lua 5 script with 5,000 tables under HDPMI32 takes
 A wait no longer ends the batch either, unless an interrupt request is pending
 or the wait reaches the next clock edge. With HDPMI32 already loaded, the same
 script fell from 9.9 to 10.2 s to 7.9 to 8.5 s in three further pairs.
+
+These runs predate the data sheet's execution times, which change the number of phases.
 
 The option needs the JavaScript bus. Without it the board, its ROM and its checkpoints are
 unchanged. FreeDOS boots with it:

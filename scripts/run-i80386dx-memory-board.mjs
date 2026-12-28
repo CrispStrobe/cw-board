@@ -5,9 +5,16 @@ import {constants, copyFileSync, mkdtempSync, readFileSync, rmSync, statSync, wr
 import {dirname, join} from 'node:path';
 import {stdin, stdout} from 'node:process';
 import {deserialize, serialize} from 'node:v8';
-import {setImmediate as yieldPhaseBatch} from 'node:timers/promises';
+import {setImmediate as yieldPhaseBatch, setTimeout as delay} from 'node:timers/promises';
 import {once} from 'node:events';
 import {CircuitFault} from '../src/experimental/digital-circuit.js';
+import {createLanWorld, SAFETY_NOTES, serveFiles} from '../src/net/world.js';
+import {realNetwork} from './lib/real-network.mjs';
+import {forwardPort, parseForward} from './lib/forwarded-port.mjs';
+import {receivingFolder, sharedFolder} from './lib/shared-folder.mjs';
+import {RTC_PHASES_PER_SECOND} from '../src/experimental/i80386dx-rtc.js';
+import {ADLIB_SAMPLE_RATE, AdLibSynthesizer} from '../src/experimental/i80386dx-adlib.js';
+import {SoundBlasterSamples} from '../src/experimental/i80386dx-sound-blaster.js';
 import {terminalKeystrokes} from '../src/experimental/i80386dx-keystrokes.js';
 import {
     createI80386DX8237ROM, createI80386DX8237WordROM, createI80386DX8237WordWrapROM, createI80386DXFloppyDemoImage, createI80386DXFloppyROM,
@@ -145,6 +152,21 @@ if (!process.argv.includes('--experimental')) {
     const savePicture = pictureOptions[0]?.slice('--save-picture='.length);
     const printOptions = process.argv.filter(arg => arg === '--save-print' || arg.startsWith('--save-print='));
     const savePrint = printOptions[0]?.slice('--save-print='.length);
+    const soundOptions = process.argv.filter(arg => arg === '--save-sound' || arg.startsWith('--save-sound='));
+    const saveSound = soundOptions[0]?.slice('--save-sound='.length);
+    const soundBlaster = process.argv.includes('--sound-blaster');
+    const networkOptions = process.argv.filter(arg => arg === '--network' || arg.startsWith('--network='));
+    const networkJumpers = networkOptions[0]?.split('=')[1];
+    const network = networkJumpers === undefined ? networkOptions.length > 0 :
+        /^0x[0-9a-f]+,\d+$/i.test(networkJumpers) ? {port: Number(networkJumpers.split(',')[0]), irq: Number(networkJumpers.split(',')[1])} : null;
+    const shareOptions = process.argv.filter(arg => arg === '--share' || arg.startsWith('--share='));
+    const share = shareOptions[0]?.slice('--share='.length);
+    const receiveOptions = process.argv.filter(arg => arg === '--receive' || arg.startsWith('--receive='));
+    const receive = receiveOptions[0]?.slice('--receive='.length);
+    const internetOptions = process.argv.filter(arg => arg === '--internet' || arg.startsWith('--internet='));
+    const internet = internetOptions[0]?.slice('--internet='.length);
+    const forwards = process.argv.filter(arg => arg === '--forward' || arg.startsWith('--forward='))
+        .map(arg => parseForward(arg.slice('--forward='.length)));
     const rtcOptions = process.argv.filter(arg => arg === '--rtc' || arg.startsWith('--rtc='));
     const rtc = rtcOptions.length > 0;
     // The board's clock has no time zone, so read the given time as it stands.
@@ -259,6 +281,27 @@ if (!process.argv.includes('--experimental')) {
     } else if (printOptions.length && (!systemServices || nativeBusPath !== undefined || printOptions.length > 1 || !savePrint)) {
         console.error('Use one --save-print=path with --system-services and the JavaScript bus.');
         process.exitCode = 1;
+    } else if (soundOptions.length && (!imagePath || nativeBusPath !== undefined || soundOptions.length > 1 || !saveSound)) {
+        console.error('Use one --save-sound=path.wav with --floppy-image and the JavaScript bus.');
+        process.exitCode = 1;
+    } else if (soundBlaster && (!imagePath || nativeBusPath !== undefined)) {
+        console.error('Use --sound-blaster with --floppy-image and the JavaScript bus.');
+        process.exitCode = 1;
+    } else if (networkOptions.length && (!imagePath || nativeBusPath !== undefined || networkOptions.length > 1 || !network)) {
+        console.error('Use one --network or --network=0xPORT,IRQ with --floppy-image and the JavaScript bus.');
+        process.exitCode = 1;
+    } else if (shareOptions.length && (!network || shareOptions.length > 1 || !share)) {
+        console.error('Use one --share=folder with --network.');
+        process.exitCode = 1;
+    } else if (receiveOptions.length && (!network || receiveOptions.length > 1 || !receive)) {
+        console.error('Use one --receive=folder with --network.');
+        process.exitCode = 1;
+    } else if (internetOptions.length && (!network || internetOptions.length > 1 || !['web', 'all'].includes(internet))) {
+        console.error('Use one --internet=web or --internet=all with --network.');
+        process.exitCode = 1;
+    } else if (forwards.length && (!network || !forwards.every(Boolean))) {
+        console.error('Use --forward=HOSTPORT:PORT or --forward=HOSTPORT:ADDRESS:PORT with --network. HOSTPORT can be a range, FIRST-LAST.');
+        process.exitCode = 1;
     } else if (timing && !imagePath) {
         console.error('Use --timing with --floppy-image.');
         process.exitCode = 1;
@@ -293,7 +336,7 @@ if (!process.argv.includes('--experimental')) {
     else if (imagePath) await runFloppyImage(netBackend, cpuPackage, imagePath, {
         phaseBudget, ramKiB, timing, serialReplies, serialUntil, serialMatch, saveFloppy, progressPhases, freedosShell,
         nextFloppyPaths, hardDiskPath, hardDiskCHS, saveHardDisk, bootHardDisk, secondDiskPath, secondDiskCHS, saveSecondDisk,
-        saveCheckpoint, resumeCheckpoint, nativeBusPath, nativeUARTPath, nativePITPath, speaker, refreshTimer, keyboard, rtc, rtcSeconds, atPIC, npx, systemServices, extendedMemory, openBus, textScreen, cga, vga, savePicture, savePrint, terminal, terminalBudget: budgetOptions.length ? phaseBudget : Infinity
+        saveCheckpoint, resumeCheckpoint, nativeBusPath, nativeUARTPath, nativePITPath, speaker, refreshTimer, keyboard, rtc, rtcSeconds, atPIC, npx, systemServices, extendedMemory, openBus, textScreen, cga, vga, savePicture, savePrint, saveSound, soundBlaster, network, share, receive, internet, forwards, terminal, terminalBudget: budgetOptions.length ? phaseBudget : Infinity
     });
     else if (floppyWrite || floppyBIOSWrite) runFloppyWrite(netBackend, cpuPackage, floppyBIOSWrite);
     else if (floppyBoot) runFloppyBoot(netBackend, cpuPackage);
@@ -305,7 +348,7 @@ if (!process.argv.includes('--experimental')) {
     else runPOST(netBackend, cpuPackage, hold);
 }
 
-async function runFloppyTerminal(board, {sendInput, inputItems}, initial, budget, replay, capture) {
+async function runFloppyTerminal(board, {sendInput, inputItems}, initial, budget, replay, capture, pace) {
     const queue = [];
     const transcript = [];
     let closed = stdin.readableEnded;
@@ -344,7 +387,8 @@ async function runFloppyTerminal(board, {sendInput, inputItems}, initial, budget
                 if (!stdout.write(output)) await once(stdout, 'drain');
             }
             if (result.phases === before) break;
-            await yieldPhaseBatch();
+            if (pace) await pace(result.phases);
+            else await yieldPhaseBatch();
         }
     } finally {
         stdin.off('data', onData);
@@ -382,10 +426,88 @@ function writeNewFile(path, bytes) {
     }
 }
 
+/** A WAV file with one channel of 16 bits. */
+function encodeWave(samples) {
+    const rate = Math.round(ADLIB_SAMPLE_RATE), data = Buffer.alloc(samples.length * 2), header = Buffer.alloc(44);
+    samples.forEach((sample, index) => data.writeInt16LE(Math.round(sample * 32767), index * 2));
+    header.write('RIFF', 0);
+    header.writeUInt32LE(36 + data.length, 4);
+    header.write('WAVEfmt ', 8);
+    header.writeUInt32LE(16, 16);
+    header.writeUInt16LE(1, 20);
+    header.writeUInt16LE(1, 22);
+    header.writeUInt32LE(rate, 24);
+    header.writeUInt32LE(rate * 2, 28);
+    header.writeUInt16LE(2, 32);
+    header.writeUInt16LE(16, 34);
+    header.write('data', 36);
+    header.writeUInt32LE(data.length, 40);
+    return Buffer.concat([header, data]);
+}
+
+/**
+ * A router with DHCP and DNS at 10.0.0.1 and a web server, www.lan, which
+ * also tells the host's time. If a folder is shared, it has the files of that,
+ * also over FTP. That takes files into a second folder. Nothing reaches the real network unless `internet` says
+ * what may, `web` or `all`.
+ */
+function joinSimulatedLAN(board, files, receive, internet) {
+    const world = createLanWorld(internet && {
+        egress: {mode: internet}, transport: realNetwork(),
+        onDecision: ({allow, protocol, address, port, reason}) =>
+            console.error(`${allow ? 'Allowed' : 'Refused'}: ${protocol} ${address}${port === null ? '' : `:${port}`}. ${reason}`)
+    });
+    if (internet) console.error(SAFETY_NOTES.join('\n'));
+    world.addHost('www');
+    world.serveHttp('www', files ? serveFiles(files) : () => ({status: 200, headers: {'content-type': 'text/plain'}, body: 'Hello from the simulated LAN\n'}));
+    world.serveTime('www');
+    if (files || receive) world.serveFtp('www', {find: files ?? (names => names.length ? null : {entries: []}), receive});
+    world.lan.attach(board.networkCard);
+    return world;
+}
+
+/**
+ * Wait until the time outside has caught up with the board. An idle board runs faster, and would
+ * give up on a server before its answer could arrive. Time the board has lost is not made up.
+ */
+function paceWithRealTime(phases) {
+    let from = phases, since = performance.now();
+    return async at => {
+        const ahead = (at - from) * 1000 / RTC_PHASES_PER_SECOND - (performance.now() - since);
+        if (ahead < 0) {
+            from = at;
+            since = performance.now();
+        }
+        if (ahead > 2) await delay(ahead);
+        else await yieldPhaseBatch();
+    };
+}
+
+/** The board with its long runs cut at each second, when the hosts look for segments to send again. */
+function withLANClock(board, world) {
+    let next = board.snapshot().phases + RTC_PHASES_PER_SECOND;
+    const inSeconds = run => (budget, ...rest) => {
+        const end = board.snapshot().phases + budget;
+        for (;;) {
+            const stop = Math.min(next, end), state = run(stop - board.snapshot().phases, ...rest);
+            if (state.phases >= next) {
+                world.tick();
+                next += RTC_PHASES_PER_SECOND;
+            }
+            // Short of it, the CPU has halted for good or there is serial output.
+            if (state.phases < stop || state.phases >= end) return state;
+        }
+    };
+    return Object.create(board, {
+        runPhases: {value: inSeconds(board.runPhases)},
+        runWhileSerialQuiet: {value: inSeconds(board.runWhileSerialQuiet)}
+    });
+}
+
 async function runFloppyImage(netBackend, cpuPackage, path, {
     phaseBudget, ramKiB, timing, serialReplies, serialUntil, serialMatch, saveFloppy, progressPhases, freedosShell,
     nextFloppyPaths, hardDiskPath, hardDiskCHS, saveHardDisk, bootHardDisk, secondDiskPath, secondDiskCHS, saveSecondDisk,
-    saveCheckpoint, resumeCheckpoint, nativeBusPath, nativeUARTPath, nativePITPath, speaker, refreshTimer, keyboard, rtc, rtcSeconds, atPIC, npx, systemServices, extendedMemory, openBus, textScreen, cga, vga, savePicture, savePrint, terminal, terminalBudget
+    saveCheckpoint, resumeCheckpoint, nativeBusPath, nativeUARTPath, nativePITPath, speaker, refreshTimer, keyboard, rtc, rtcSeconds, atPIC, npx, systemServices, extendedMemory, openBus, textScreen, cga, vga, savePicture, savePrint, saveSound, soundBlaster, network, share, receive, internet, forwards, terminal, terminalBudget
 }) {
     const startup = timing ? performance.now() : 0;
     let floppyImage, floppyGeometry;
@@ -421,7 +543,7 @@ async function runFloppyImage(netBackend, cpuPackage, path, {
         process.exitCode = 1;
         return;
     }
-    let board, restored;
+    let board, restored, synthesizer, soundBlasterSamples;
     try {
         if (resumeCheckpoint && statSync(resumeCheckpoint).size > 16 * 1024 * 1024 + (hardDisk?.image.length ?? 0) + (hardDisk?.second?.image.length ?? 0)) {
             throw new RangeError(`wired checkpoint exceeds 16 MiB${hardDisk ? ' and the hard-disk images' : ''}`);
@@ -433,9 +555,12 @@ async function runFloppyImage(netBackend, cpuPackage, path, {
             if (!modules.has(path)) modules.set(path, new WebAssembly.Module(readFileSync(path)));
             return modules.get(path);
         };
+        if (saveSound) synthesizer = new AdLibSynthesizer(restored?.phases);
+        if (saveSound && soundBlaster) soundBlasterSamples = new SoundBlasterSamples(restored?.phases);
         board = createI80386DXMemoryBoard({
             enabled: true, netBackend, cpuPackage, sramBytes: ramKiB * 1024, atDMA: true, floppy: true, pit: true, speaker, refreshTimer, rtc, rtcSeconds, atPIC, npx, systemServices, extendedMemory, openBus, resetPort: systemServices && nativeBusPath === undefined,
-            cga, vga, printer: savePrint !== undefined, keyboard, keyboardIRQ: systemServices && nativeBusPath === undefined,
+            cga, vga, printer: savePrint !== undefined, network, adlib: saveSound !== undefined || soundBlaster, onAdLib: synthesizer && ((...write) => synthesizer.write(...write)),
+            soundBlaster, onSoundBlaster: soundBlasterSamples && ((...level) => soundBlasterSamples.write(...level)), keyboard, keyboardIRQ: systemServices && nativeBusPath === undefined,
             pic: true, interrupts: true, com1: true, floppyBIOS: true, floppyImage, floppyGeometry,
             floppyWritable: saveFloppy !== undefined, hardDisk, checkpoint: restored,
             nativeBusModule: loadKernel(nativeBusPath),
@@ -446,6 +571,34 @@ async function runFloppyImage(netBackend, cpuPackage, path, {
         console.error(`Could not initialize the wired 386DX board: ${error.message}`);
         process.exitCode = 1;
         return;
+    }
+    let lanWorld = null;
+    const openForwards = [];
+    if (network) {
+        let files, inbox;
+        try {
+            files = share && sharedFolder(share);
+            inbox = receive && receivingFolder(receive);
+        } catch (error) {
+            console.error(`Could not open the folder: ${error.message}`);
+            process.exitCode = 1;
+            return;
+        }
+        lanWorld = joinSimulatedLAN(board, files, inbox, internet);
+        board = withLANClock(board, lanWorld);
+        try {
+            for (const forward of forwards) {
+                const open = await forwardPort(lanWorld, forward);
+                openForwards.push(open);
+                const range = first => (open.count > 1 ? `s ${first}-${first + open.count - 1}` : ` ${first}`);
+                console.error(`Forwarding 127.0.0.1 port${range(open.hostPort)} to port${range(open.port)} of the machine.`);
+            }
+        } catch (error) {
+            console.error(`Could not listen on this computer: ${error.message}`);
+            for (const open of openForwards) open.close();
+            process.exitCode = 1;
+            return;
+        }
     }
     if (!resumeCheckpoint) board.stepPhase({reset: true});
     const initial = board.snapshot();
@@ -499,14 +652,18 @@ async function runFloppyImage(netBackend, cpuPackage, path, {
         }
         return items;
     };
+    const realTime = internet || forwards.length > 0;
+    const pace = realTime ? paceWithRealTime(initial.phases) : null;
+    // About ten milliseconds, after which the connections of the host get their turn.
+    const batch = realTime ? 95_000 : Infinity;
     let result;
     let serial = '', serialInputBytes = 0, serialMarkerReached = false;
     try {
         const serialControl = serialReplies.length > 0 || serialUntil !== undefined;
         if (terminal) {
             ({result, serial} = await runFloppyTerminal(
-                board, {sendInput, inputItems}, initial, terminalBudget, restored?.consoleReplay, Boolean(saveCheckpoint)));
-        } else if (!serialControl && progressPhases === undefined) result = board.runPhases(phaseBudget);
+                board, {sendInput, inputItems}, initial, terminalBudget, restored?.consoleReplay, Boolean(saveCheckpoint), pace));
+        } else if (!serialControl && progressPhases === undefined && !pace) result = board.runPhases(phaseBudget);
         else {
             const replies = serialReplies.map(({input, after}) => ({
                 input: inputItems(Buffer.from(input)), marker: Buffer.from(after).toString('latin1')
@@ -549,10 +706,11 @@ async function runFloppyImage(netBackend, cpuPackage, path, {
                 }
                 const phasesSinceReset = result.phases - initial.phases;
                 const toProgress = progressPhases === undefined ? Infinity : progressPhases - phasesSinceReset % progressPhases;
-                const budget = Math.min(toProgress, endPhase - result.phases);
+                const budget = Math.min(toProgress, endPhase - result.phases, batch);
                 if (serialControl && markerSeen && reply) result = board.runPhases(Math.min(1024, budget));
                 else if (serialControl) result = board.runWhileSerialQuiet(budget, 1024);
                 else result = board.runPhases(budget);
+                if (pace) await pace(result.phases);
                 const chunk = Buffer.from(board.drainSerial()).toString('latin1');
                 serial += chunk;
                 if (plainMarkers && chunk) {
@@ -586,6 +744,10 @@ async function runFloppyImage(netBackend, cpuPackage, path, {
     serial += Buffer.from(board.drainSerial()).toString('latin1');
     const report = {netBackend, cpuPackage, phaseBudget, ramKiB, outcome, floppyGeometry, serial, ...result};
     if (textScreen) report.textScreen = board.readTextScreen();
+    if (lanWorld) report.lan = {...lanWorld.describe(), frames: {...lanWorld.lan.counters},
+        ...(openForwards.length && {forwards: openForwards.map(open => open.describe())})};
+    for (const open of openForwards) open.close();
+    lanWorld?.gateway.closeAll();
     if (savePrint) {
         const printed = Buffer.from(board.drainPrinter());
         try {
@@ -593,6 +755,19 @@ async function runFloppyImage(netBackend, cpuPackage, path, {
             report.savedPrint = {path: savePrint, bytes: printed.length};
         } catch (error) {
             console.error(`Could not save the printed bytes: ${error.message}`);
+            process.exitCode = 1;
+        }
+    }
+    if (saveSound) {
+        const samples = synthesizer.render(result.phases);
+        soundBlasterSamples?.render(result.phases).forEach((sample, index) => {
+            samples[index] = Math.max(-1, Math.min(1, samples[index] + sample / 2));
+        });
+        try {
+            writeNewFile(saveSound, encodeWave(samples));
+            report.savedSound = {path: saveSound, seconds: samples.length / ADLIB_SAMPLE_RATE, ...synthesizer.report()};
+        } catch (error) {
+            console.error(`Could not save the sound: ${error.message}`);
             process.exitCode = 1;
         }
     }
@@ -615,6 +790,10 @@ async function runFloppyImage(netBackend, cpuPackage, path, {
     if (nativeUARTPath) report.uartEngine = 'wasm';
     if (nativePITPath) report.pitEngine = 'wasm';
     if (resumeCheckpoint) report.resumedFromPhase = initial.phases;
+    if (!succeeded && [saveFloppy, saveHardDisk, saveSecondDisk].some(path => path !== undefined)) {
+        console.error(`Did not save the changed disks, because the run ended with ${outcome}.${
+            outcome === 'phase-budget' && !saveCheckpoint ? ' With --save-checkpoint a later run can go on from there.' : ''}`);
+    }
     if (succeeded && saveFloppy !== undefined) {
         try {
             if (result.floppy.phase === 'exec') throw new Error('floppy transfer is still in progress');

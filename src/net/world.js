@@ -13,6 +13,8 @@ import {Lan} from './lan.js';
 import {Ipv4Node, ip, ipText} from './ipv4-node.js';
 import {Gateway} from './gateway.js';
 import {serveHttp} from './http.js';
+import {serveFtp} from './ftp.js';
+import {serveTime} from './time.js';
 
 /**
  * @param {object} [opts]
@@ -33,6 +35,11 @@ export function createLanWorld (opts = {}) {
     router.serveDns({'router.lan': ipText(routerIp)}, {resolve: gateway.resolver});
     const hosts = new Map();
     let nextHost = 2;
+    const named = name => {
+        const node = hosts.get(name.includes('.') ? name.toLowerCase() : `${name.toLowerCase()}.lan`);
+        if (!node) throw new Error(`world: no host named ${name}`);
+        return node;
+    };
 
     return {
         lan, router, gateway, hosts,
@@ -57,10 +64,17 @@ export function createLanWorld (opts = {}) {
 
         /** Serve HTTP from a host of this world, by name. */
         serveHttp (name, handler, port = 80) {
-            const node = hosts.get(name.includes('.') ? name.toLowerCase() : `${name.toLowerCase()}.lan`);
-            if (!node) throw new Error(`world: no host named ${name}`);
-            serveHttp(node, port, handler);
+            serveHttp(named(name), port, handler);
         },
+
+        /** Serve files over FTP from a host of this world, by name (ftp.js). */
+        serveFtp (name, files, port = 21) { serveFtp(named(name), files, port); },
+
+        /** Serve the time from a host of this world, by name (time.js). `now` is a clock like `Date.now`. */
+        serveTime (name, now) { serveTime(named(name), now); },
+
+        /** For an application with a clock, about once a second: hosts send again what a guest has lost. */
+        tick () { for (const node of [router, ...hosts.values()]) node.tcp.tick(); },
 
         /** The user changed the bridge setting. */
         setEgress (settings) { gateway.setSettings(settings); },
@@ -83,4 +97,7 @@ export {Lan} from './lan.js';
 export {Ipv4Node, ip, ipText, mac, macText} from './ipv4-node.js';
 export {Gateway} from './gateway.js';
 export {serveHttp, parseRequest, formatResponse} from './http.js';
+export {serveFiles} from './files.js';
+export {serveFtp} from './ftp.js';
+export {serveTime} from './time.js';
 export {decide, classify, normalize, DEFAULT_EGRESS, EGRESS_MODES, SAFETY_NOTES} from './egress-policy.js';

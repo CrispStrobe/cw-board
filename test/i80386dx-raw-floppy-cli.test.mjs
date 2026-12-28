@@ -24,9 +24,9 @@ function runImage(context, change, ...flags) {
     let progress = [];
     if (flags.some(flag => flag.startsWith('--progress-phases=')) && processResult.stderr) {
         progress = processResult.stderr.trim().split('\n').map(line => JSON.parse(line));
-    } else assert.equal(processResult.stderr, '');
+    } else assert.match(processResult.stderr, /^(?:Forwarding 127\.0\.0\.1 ports? [\d-]+ to ports? [\d-]+ of the machine\.\n)*(?:Did not save the changed disks, .*\n)?$/);
     assert.deepEqual(readFileSync(path), raw);
-    return {status: processResult.status, report: JSON.parse(processResult.stdout), progress};
+    return {status: processResult.status, report: JSON.parse(processResult.stdout), progress, stderr: processResult.stderr};
 }
 
 test('raw floppy CLI uses the image geometry and preserves the disk file', context => {
@@ -170,6 +170,121 @@ test('raw floppy CLI saves what the printer got', context => {
     const refused = spawnSync(process.execPath, [cli, '--experimental', '--floppy-image=boot.img', `--save-print=${path}`], {encoding: 'utf8'});
     assert.equal(refused.status, 1);
     assert.match(refused.stderr, /Use one --save-print/);
+});
+
+test('raw floppy CLI joins a simulated LAN', context => {
+    // The low byte of the station address, read through the data port.
+    const {status, report} = runImage(context, raw => raw.set(assembleRaw(`
+        mov dx,280h
+        mov al,22h
+        out dx,al
+        mov dl,8ah
+        mov al,1
+        out dx,al
+        mov dl,88h
+        mov al,10
+        out dx,al
+        mov dl,80h
+        mov al,0ah
+        out dx,al
+        mov dl,90h
+        in al,dx
+        out 80h,al
+        hlt
+    `, 0x7c00)), '--phase-budget=1000000', '--network=0x280,5');
+    assert.equal(status, 0);
+    assert.equal(report.postByte, 1);
+    assert.deepEqual([report.network.mac, report.network.running], [[2, 0, 0, 0x8b, 0x86, 1], true]);
+    assert.deepEqual([report.lan.hosts, report.lan.egress.mode, report.lan.frames.sent], [[{name: 'www.lan', address: '10.0.0.2'}], 'off', 0]);
+    const refused = spawnSync(process.execPath, [cli, '--experimental', '--floppy-image=boot.img', '--network=3'], {encoding: 'utf8'});
+    assert.equal(refused.status, 1);
+    assert.match(refused.stderr, /Use one --network/);
+    const alone = spawnSync(process.execPath, [cli, '--experimental', '--floppy-image=boot.img', '--share=.'], {encoding: 'utf8'});
+    assert.equal(alone.status, 1);
+    assert.match(alone.stderr, /Use one --share=folder with --network/);
+    const twice = spawnSync(process.execPath, [cli, '--experimental', '--floppy-image=boot.img', '--network', '--receive=.', '--receive=.'], {encoding: 'utf8'});
+    assert.equal(twice.status, 1);
+    assert.match(twice.stderr, /Use one --receive=folder with --network/);
+    for (const options of [['--internet=web'], ['--network', '--internet'], ['--network', '--internet=off']]) {
+        const refused = spawnSync(process.execPath, [cli, '--experimental', '--floppy-image=boot.img', ...options], {encoding: 'utf8'});
+        assert.equal(refused.status, 1);
+        assert.match(refused.stderr, /Use one --internet=web or --internet=all with --network/);
+    }
+    for (const options of [['--forward=0:80'], ['--network', '--forward'], ['--network', '--forward=0:0']]) {
+        const refused = spawnSync(process.execPath, [cli, '--experimental', '--floppy-image=boot.img', ...options], {encoding: 'utf8'});
+        assert.equal(refused.status, 1);
+        assert.match(refused.stderr, /Use --forward=HOSTPORT:PORT or --forward=HOSTPORT:ADDRESS:PORT with --network/);
+    }
+    const forwarding = runImage(context, raw => raw.set([0xfa, 0xf4]), '--network', '--forward=0:80', '--forward=0:10.0.0.50:23');
+    assert.equal(forwarding.status, 0);
+    assert.deepEqual(forwarding.report.lan.forwards.map(({address, port, connections}) => [address, port, connections]),
+        [[null, 80, 0], ['10.0.0.50', 23, 0]]);
+});
+
+test('raw floppy CLI saves the sound of an AdLib card', context => {
+    const directory = mkdtempSync(join(tmpdir(), 'wired-386dx-sound-'));
+    context.after(() => rmSync(directory, {recursive: true, force: true}));
+    const path = join(directory, 'tone.wav');
+    const {status, report} = runImage(context, raw => raw.set(assembleRaw(`
+        xor ax,ax
+        mov ds,ax
+        cld
+        mov si,offset tone
+        mov cx,10
+    next:
+        mov dx,388h
+        lodsb
+        out dx,al
+        inc dx
+        lodsb
+        out dx,al
+        loop next
+        mov cx,0ffffh
+    hold:
+        loop hold
+        cli
+        hlt
+    tone:
+        db 20h, 1, 40h, 10h, 60h, 0f0h, 80h, 77h, 0a0h, 98h, 23h, 1, 43h, 0, 63h, 0f0h, 83h, 77h, 0b0h, 31h
+    `, 0x7c00)), '--phase-budget=3000000', `--save-sound=${path}`);
+    assert.equal(status, 0);
+    assert.equal(report.adlib.keys, 1);
+    const wave = readFileSync(path);
+    assert.deepEqual([wave.toString('latin1', 0, 4), wave.readUInt32LE(24), wave.length - 44], ['RIFF', 49716, wave.readUInt32LE(40)]);
+    assert.equal((wave.length - 44) / 2, Math.floor(report.phases / 192));
+    assert.equal(wave.readInt16LE(44), 0);
+    // One voice at its full level is an eighth of the scale.
+    assert.ok(new Int16Array(wave.buffer.slice(wave.byteOffset + 44, wave.byteOffset + wave.length)).slice(-1000).some(sample => sample > 4000));
+    const refused = spawnSync(process.execPath, [cli, '--experimental', '--floppy-image=boot.img', '--save-sound'], {encoding: 'utf8'});
+    assert.equal(refused.status, 1);
+    assert.match(refused.stderr, /Use one --save-sound/);
+});
+
+test('raw floppy CLI adds the DAC of a Sound Blaster to the saved sound', context => {
+    const directory = mkdtempSync(join(tmpdir(), 'wired-386dx-sound-'));
+    context.after(() => rmSync(directory, {recursive: true, force: true}));
+    const path = join(directory, 'level.wav');
+    const {status, report} = runImage(context, raw => raw.set(assembleRaw(`
+        mov dx,22ch
+        mov al,0d1h
+        out dx,al
+        mov al,10h
+        out dx,al
+        mov al,0c0h
+        out dx,al
+        mov cx,2000
+    hold:
+        loop hold
+        cli
+        hlt
+    `, 0x7c00)), '--phase-budget=3000000', '--sound-blaster', `--save-sound=${path}`);
+    assert.equal(status, 0);
+    assert.deepEqual([report.soundBlaster.speaker, report.soundBlaster.level], [true, 0xc0]);
+    const wave = readFileSync(path);
+    assert.deepEqual([wave.readInt16LE(44), wave.readInt16LE(wave.length - 2)], [0, Math.round(0.25 * 32767)]);
+    const refused = spawnSync(process.execPath, [cli, '--experimental', '--sound-blaster'], {encoding: 'utf8'});
+    assert.equal(refused.status, 1);
+    assert.match(refused.stderr, /Use --sound-blaster with/);
 });
 
 test('raw floppy CLI saves the picture of a VGA mode', context => {
@@ -433,11 +548,12 @@ test('raw floppy CLI does not publish an image after an exhausted phase budget',
     const directory = mkdtempSync(join(tmpdir(), 'wired-386dx-floppy-export-'));
     context.after(() => rmSync(directory, {force: true, recursive: true}));
     const path = join(directory, 'saved.img');
-    const {status, report} = runImage(context, () => {}, '--phase-budget=5', `--save-floppy=${path}`);
+    const {status, report, stderr} = runImage(context, () => {}, '--phase-budget=5', `--save-floppy=${path}`);
     assert.equal(status, 1);
     assert.equal(report.outcome, 'phase-budget');
     assert.equal(report.savedFloppy, undefined);
     assert.equal(existsSync(path), false);
+    assert.equal(stderr, 'Did not save the changed disks, because the run ended with phase-budget. With --save-checkpoint a later run can go on from there.\n');
 });
 
 test('raw floppy CLI refuses to replace the input image even when it is also the save path', context => {

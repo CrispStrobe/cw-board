@@ -59,6 +59,9 @@ import {assembleWiredVGA, createWiredVGAFonts, WIRED_VGA_SETUP_ENTRY} from './i8
 import {assembleCGARings, assembleWiredCGA, createWiredCGAFont, WIRED_CGA_FONT, WIRED_CGA_SETUP_ENTRY} from './i80386dx-cga-rom.js';
 import {assembleWiredMouse, WIRED_MOUSE_SETUP_ENTRY} from './i80386dx-mouse-rom.js';
 import {assembleWiredScan, WIRED_SCAN_SETUP_ENTRY} from './i80386dx-scan-rom.js';
+import {ADLIB_PORT_BASE, ADLIB_PORT_COUNT, Wired386DXAdLib} from './i80386dx-adlib.js';
+import {isSoundBlasterRegister, SOUND_BLASTER_DMA, SOUND_BLASTER_PORT_SPAN, soundBlasterSettings, Wired386DXSoundBlaster} from './i80386dx-sound-blaster.js';
+import {NETWORK_PORT_SPAN, Wired386DXNetwork, networkSettings} from './i80386dx-network.js';
 import {PRINTER_CONTROL, PRINTER_DATA, PRINTER_IRQ, PRINTER_PORT_BASE, PRINTER_STATUS, Wired386DXPrinterPort, WiredPrinter} from './i80386dx-printer-port.js';
 import {WIRED_PRINTER_SETUP_ENTRY, assembleWiredPrinter} from './i80386dx-printer-rom.js';
 import {RTC_BASE, Wired386DXRTC} from './i80386dx-rtc.js';
@@ -103,6 +106,8 @@ const MEMORY_CYCLE_PHASES = 4;
 const FLOPPY_BYTE_PHASES = 8;
 const SHARED_FLOPPY_BYTE_PHASES = 10;
 const ISA_BUS_YIELD_PHASES = 3;
+// One DMA cycle and the release of the bus.
+const ISA_BYTE_PHASES = 6;
 // A cycle without an early address takes one wait state on the pipelined board.
 const PIPELINE_START_PHASES = 6;
 const PIPELINE_OUTPUTS = ['na_n', 'latch_enable'];
@@ -637,7 +642,17 @@ function byteIOAddress(read) {
     return address === null ? null : address * 4;
 }
 
-function validateTimerAccess(register, write, value, speaker, refreshTimer, native) {
+/** Bit 3 of a control word means nothing in modes 2 and 3, so 6 and 7 are other names for them. */
+class Wired8254 extends I8254 {
+    write(register, value) {
+        const aliases = register === 3 && (value & 0xc0) !== 0xc0 && (value & 0x30) && (value & 0x0c) === 0x0c;
+        super.write(register, aliases ? value & ~8 : value);
+    }
+}
+
+function validateTimerAccess(register, write, value, {speaker, refreshTimer, native, openBus}) {
+    // The timer leaves the bus alone when its control register is read.
+    if (register === 3 && !write && openBus) return;
     // The read-back command names its counters in bits 1 to 3; bit 0 is reserved.
     if (register === 3 && write && !native && (value & 0xc0) === 0xc0 && !(value & (refreshTimer ? 1 : speaker ? 5 : 13))) return;
     const counter = register === 3 ? write ? value >> 6 : 3 : register;
@@ -646,8 +661,8 @@ function validateTimerAccess(register, write, value, speaker, refreshTimer, nati
             `wired PIT supports counter 0${speaker ? ', counter 2' : ''} and ${speaker ? 'their control words' : 'its control word'}`);
     }
     const mode = (value >> 1) & 7;
-    if (register === 3 && (value & 0x30) && (native ? (value & 1) || ![0, 2, 3].includes(mode) : mode > 5)) {
-        throw new CircuitFault('UNSUPPORTED_PIT_MODE', `wired PIT supports ${native ? 'binary modes 0, 2 and 3' : 'modes 0 to 5'}`);
+    if (register === 3 && (value & 0x30) && native && ((value & 1) || ![0, 2, 3].includes(mode))) {
+        throw new CircuitFault('UNSUPPORTED_PIT_MODE', 'wired PIT supports binary modes 0, 2 and 3');
     }
 }
 
@@ -775,6 +790,11 @@ export function createI80386DXMemoryBoard({
     extendedMemory = false,
     openBus = false,
     printer = false,
+    network = false,
+    adlib = false,
+    onAdLib,
+    soundBlaster = false,
+    onSoundBlaster,
     hardDisk = null,
     editWires = wires => wires,
     checkpoint,
@@ -818,6 +838,22 @@ export function createI80386DXMemoryBoard({
     if (typeof printer !== 'boolean') throw new TypeError('printer');
     if (printer && floppyBIOS && !systemServices) throw new RangeError('printer with floppyBIOS requires systemServices');
     if (printer && nativeBusModule !== undefined) throw new RangeError('printer requires the JavaScript bus');
+    const networkCard = network === false ? null : networkSettings(network);
+    if (networkCard && nativeBusModule !== undefined) throw new RangeError('network requires the JavaScript bus');
+    if (networkCard?.irq > 7 && !atPIC) throw new RangeError(`network.irq ${networkCard.irq} requires atPIC`);
+    if (typeof adlib !== 'boolean') throw new TypeError('adlib');
+    if (adlib && nativeBusModule !== undefined) throw new RangeError('adlib requires the JavaScript bus');
+    const soundCard = soundBlaster === false ? null : soundBlasterSettings(soundBlaster);
+    if (soundCard && !(adlib && interrupts && isa8237)) throw new RangeError('soundBlaster requires adlib, interrupts and the wired 8237');
+    if (soundCard && (soundCard.irq === networkCard?.irq || (printer && soundCard.irq === PRINTER_IRQ))) {
+        throw new RangeError(`soundBlaster.irq ${soundCard.irq} is taken`);
+    }
+    if (onSoundBlaster !== undefined && (!soundCard || typeof onSoundBlaster !== 'function')) {
+        throw new TypeError('onSoundBlaster requires the card and a function');
+    }
+    if (onAdLib !== undefined && (!adlib || typeof onAdLib !== 'function')) {
+        throw new TypeError('onAdLib requires the adlib card and a function');
+    }
     const extendedBytes = extendedBytesOf(extendedMemory);
     if (extendedMemory && sramBytes !== 0xa0000) throw new RangeError('extendedMemory requires 640 KiB of SRAM');
     if (extendedMemory && nativeBusModule !== undefined) throw new RangeError('extendedMemory requires the JavaScript bus');
@@ -903,7 +939,7 @@ export function createI80386DXMemoryBoard({
         }
     };
     const timer = !pit ? null : nativePITModule ?
-        new NativeI80386DXPIT(nativePITModule, capturePIT) : new I8254({holdMode2Low: true, onOutput: capturePIT});
+        new NativeI80386DXPIT(nativePITModule, capturePIT) : new Wired8254({holdMode2Low: true, onOutput: capturePIT});
     const setPITGate = !timer ? null : nativePITModule ? level => timer.setGate(level) :
         level => timer.counters[0].setGate(level);
     const tickPIT = !timer ? null : nativePITModule ? () => timer.tick() : () => timer.counters[0].advance(1);
@@ -924,6 +960,9 @@ export function createI80386DXMemoryBoard({
     const ata = hardDisk ? new Wired386DXATA(hardDisk) : null;
     const printerPort = printer ? new Wired386DXPrinterPort() : null;
     const paperPrinter = printer ? new WiredPrinter() : null;
+    const lan = networkCard ? new Wired386DXNetwork(networkCard, () => phases) : null;
+    const music = adlib ? new Wired386DXAdLib(onAdLib) : null;
+    const dsp = soundCard ? new Wired386DXSoundBlaster(music, () => phases, onSoundBlaster) : null;
     let picOutputDirty = true;
     const slaves = atPIC ? 1 << SECONDARY_PIC_LEVEL : 0;
     const controller = pic ? new Wired8259({onInterrupt: () => { picOutputDirty = true; }}, slaves) : null;
@@ -943,7 +982,8 @@ export function createI80386DXMemoryBoard({
     if (uart) byteDevices.push({id: 'com1', base: COM1_BASE, size: 8, core: uart, peek: register => uart.peek(register)});
     if (timer) byteDevices.push({id: 'pit', base: PIT_BASE, size: 4, core: timer,
         ...(nativePITModule ? {peek: () => timer.peek()} : {preview: new I8254()}),
-        validate: (register, write, value) => validateTimerAccess(register, write, value, speaker, refreshTimer, !!nativePITModule)});
+        validate: (register, write, value) => validateTimerAccess(register, write, value, {speaker, refreshTimer, native: !!nativePITModule, openBus}),
+        silent: register => register === 3});
     if (portB) byteDevices.push({id: 'port_b', base: PORT_B_BASE, size: 4, core: portB,
         peek: () => portB.latch | (readPortTone() << 5) | (refresh ? readPortRefresh() << 4 : 0), matches: register => register === 1});
     if (restart) byteDevices.push({id: 'reset_port', base: RESET_PORT_BASE, size: 8, core: restart, peek: register => restart.peek(register),
@@ -976,7 +1016,13 @@ export function createI80386DXMemoryBoard({
         }, matches: register => register <= 7 || register === ATA_CONTROL_REGISTER});
     if (printer) byteDevices.push({id: 'lpt', base: PRINTER_PORT_BASE, size: 4, core: printerPort,
         peek: register => printerPort.peek(register, printerPins.status), matches: register => printerPort.matches(register)});
-    const isaDMA = isa8237 ? new Wired386DX8237({sramBytes, extendedBytes, floppy: diskette}) : null;
+    if (lan) byteDevices.push({id: 'lan', base: networkCard.port, size: NETWORK_PORT_SPAN, core: lan, peek: register => lan.peek(register)});
+    if (music) byteDevices.push({id: 'adlib', base: ADLIB_PORT_BASE, size: ADLIB_PORT_COUNT, peek: register => music.peek(register, phases),
+        core: {read() {}, write: (register, value) => music.write(register, value, phases)}});
+    if (dsp) byteDevices.push({id: 'sound_blaster', base: soundCard.port, size: SOUND_BLASTER_PORT_SPAN, core: dsp,
+        peek: register => dsp.peek(register, phases), matches: isSoundBlasterRegister});
+    const isaDMA = isa8237 ? new Wired386DX8237({sramBytes, extendedBytes, attached: diskette, connected: dsp ? [SOUND_BLASTER_DMA, 2] : [2]}) : null;
+    const soundDMA = dsp ? new Wired386DX8237({core: isaDMA.core, channel: SOUND_BLASTER_DMA, sramBytes, extendedBytes, attached: dsp}) : null;
     if (isaDMA) {
         byteDevices.push({id: 'isa_dma', base: 0, size: 16, core: isaDMA.core, preview: isaDMA.preview,
             validate: isaDMA.validate});
@@ -993,6 +1039,8 @@ export function createI80386DXMemoryBoard({
     const streams = new Map();
     if (isaDMA) streams.set(2, {model: isaDMA, controller: 'isa_dma', part: diskette ? 'fdc_dma' : 'dma_peripheral', request: 'dreq2',
         ack: 'dack2_n', tc: 'tc', handshake: {dack2_n: 1, tc: 0}});
+    if (dsp) streams.set(SOUND_BLASTER_DMA, {model: soundDMA, controller: 'isa_dma', part: 'sound_blaster_dma', request: 'dreq1',
+        ack: 'dack1_n', tc: 'tc1', handshake: {dack1_n: 1, tc1: 0}});
     const wordInputs = [];
     const wordOutputs = [];
     for (const [channel, model] of cascade?.words ?? []) {
@@ -1100,10 +1148,10 @@ export function createI80386DXMemoryBoard({
     const secondaryOutputs = ['hold_out', 'dack4_n', 'word_grant', ...wordOutputs];
     // A card on the AT bus sees A20 behind the gate.
     const pictureA20 = Boolean(picture && extendedMemory);
-    const devicePins = {vga: pictureA20 ? ['la20'] : [], dma_secondary: ['dreq4', 'hlda', 'eop_n', ...wordInputs, ...secondaryOutputs], isa_dma: ['dreq2', 'dack2_n', 'tc', 'eop_n'], com1: uartIRQ ? ['irq'] : [], fdc: floppyIRQ ? ['irq6'] : [], pit: ['clk0', 'gate0', 'reset', 'out0', ...(speaker ? ['clk2', 'gate2', 'out2'] : []), ...(refresh ? ['clk1', 'gate1', 'out1'] : [])], port_b: ['gate2', 'speaker_data', 'out2', ...(refresh ? ['refresh'] : [])], pic: ['reset', ...PIC_IRQ, 'int', ...(interrupts ? ['inta_n'] : []), ...(secondary ? CASCADE_ADDRESS : [])],
-        rtc: [...(clockIRQ ? ['irq'] : []), ...(nmi ? ['nmi_in', 'nmi'] : [])], npx_port: ['reset', ...NPX_PORT_INPUTS, ...NPX_PORT_OUTPUTS, 'npx_reset'], reset_port: ['reset', 'cpu_reset', ...(keyboard ? ['irq1'] : []), ...(mouse ? ['irq12'] : []), ...(keyboardA20 ? ['a20_keyboard'] : [])], a20_port: ['reset', 'a20_open'], ide: ['reset', 'irq14'], lpt: ['reset', ...PRINTER_DATA, ...PRINTER_CONTROL, ...PRINTER_STATUS, 'irq7'], pic_secondary: ['reset', ...PIC_IRQ, 'int', 'inta_n', ...CASCADE_ADDRESS]};
-    const deviceOutputs = {dma_secondary: secondaryOutputs, isa_dma: ['dack2_n', 'tc'], com1: devicePins.com1, fdc: devicePins.fdc, pit: ['out0', ...(speaker ? ['out2'] : []), ...(refresh ? ['out1'] : [])], port_b: ['gate2', 'speaker_data'], pic: ['int', ...(secondary ? CASCADE_ADDRESS : [])],
-        rtc: devicePins.rtc.filter(pin => pin !== 'nmi_in'), npx_port: [...NPX_PORT_OUTPUTS, 'npx_reset'], reset_port: ['cpu_reset', ...(keyboard ? ['irq1'] : []), ...(mouse ? ['irq12'] : []), ...(keyboardA20 ? ['a20_keyboard'] : [])], a20_port: ['a20_open'], ide: ['irq14'], lpt: [...PRINTER_DATA, ...PRINTER_CONTROL, 'irq7'], pic_secondary: ['int']};
+    const devicePins = {adlib: ['reset'], sound_blaster: ['reset', 'sound_irq'], vga: pictureA20 ? ['la20'] : [], dma_secondary: ['dreq4', 'hlda', 'eop_n', ...wordInputs, ...secondaryOutputs], isa_dma: ['dreq2', 'dack2_n', 'tc', 'eop_n', ...(dsp ? ['dreq1', 'dack1_n', 'tc1'] : [])], com1: uartIRQ ? ['irq'] : [], fdc: floppyIRQ ? ['irq6'] : [], pit: ['clk0', 'gate0', 'reset', 'out0', ...(speaker ? ['clk2', 'gate2', 'out2'] : []), ...(refresh ? ['clk1', 'gate1', 'out1'] : [])], port_b: ['gate2', 'speaker_data', 'out2', ...(refresh ? ['refresh'] : [])], pic: ['reset', ...PIC_IRQ, 'int', ...(interrupts ? ['inta_n'] : []), ...(secondary ? CASCADE_ADDRESS : [])],
+        rtc: [...(clockIRQ ? ['irq'] : []), ...(nmi ? ['nmi_in', 'nmi'] : [])], npx_port: ['reset', ...NPX_PORT_INPUTS, ...NPX_PORT_OUTPUTS, 'npx_reset'], reset_port: ['reset', 'cpu_reset', ...(keyboard ? ['irq1'] : []), ...(mouse ? ['irq12'] : []), ...(keyboardA20 ? ['a20_keyboard'] : [])], a20_port: ['reset', 'a20_open'], ide: ['reset', 'irq14'], lpt: ['reset', ...PRINTER_DATA, ...PRINTER_CONTROL, ...PRINTER_STATUS, 'irq7'], lan: ['reset', 'lan_irq'], pic_secondary: ['reset', ...PIC_IRQ, 'int', 'inta_n', ...CASCADE_ADDRESS]};
+    const deviceOutputs = {dma_secondary: secondaryOutputs, isa_dma: ['dack2_n', 'tc', ...(dsp ? ['dack1_n', 'tc1'] : [])], sound_blaster: ['sound_irq'], com1: devicePins.com1, fdc: devicePins.fdc, pit: ['out0', ...(speaker ? ['out2'] : []), ...(refresh ? ['out1'] : [])], port_b: ['gate2', 'speaker_data'], pic: ['int', ...(secondary ? CASCADE_ADDRESS : [])],
+        rtc: devicePins.rtc.filter(pin => pin !== 'nmi_in'), npx_port: [...NPX_PORT_OUTPUTS, 'npx_reset'], reset_port: ['cpu_reset', ...(keyboard ? ['irq1'] : []), ...(mouse ? ['irq12'] : []), ...(keyboardA20 ? ['a20_keyboard'] : [])], a20_port: ['a20_open'], ide: ['irq14'], lpt: [...PRINTER_DATA, ...PRINTER_CONTROL, 'irq7'], lan: ['lan_irq'], pic_secondary: ['int']};
     for (const {id} of byteDevices) {
         parts.push({id, pins: [...BYTE_IO_PINS, ...(devicePins[id] ?? [])],
             outputs: [...DATA, ...(deviceOutputs[id] ?? [])]});
@@ -1112,6 +1160,9 @@ export function createI80386DXMemoryBoard({
     if (restart) wires.push(wire('inputs', 'reset', 'reset_port'));
     if (pictureA20) wires.push(wire('a20_gate', 'a20_gated', 'vga', 'la20'));
     if (ata) wires.push(wire('inputs', 'reset', 'ide'));
+    if (lan) wires.push(wire('inputs', 'reset', 'lan'));
+    if (music) wires.push(wire('inputs', 'reset', 'adlib'));
+    if (dsp) wires.push(wire('inputs', 'reset', 'sound_blaster'));
     if (printer) {
         parts.push({id: 'printer', pins: [...PRINTER_DATA, ...PRINTER_CONTROL, ...PRINTER_STATUS], outputs: PRINTER_STATUS});
         wires.push(wire('inputs', 'reset', 'lpt'), ...[...PRINTER_DATA, ...PRINTER_CONTROL].map(pin => wire('lpt', pin, 'printer')),
@@ -1142,6 +1193,8 @@ export function createI80386DXMemoryBoard({
             else if (pin === 'ir1' && keyboard) wires.push(wire('reset_port', 'irq1', 'pic', pin));
             else if (pin === 'ir6' && floppyIRQ) wires.push(wire('fdc', 'irq6', 'pic', pin));
             else if (pin === `ir${PRINTER_IRQ}` && printer) wires.push(wire('lpt', 'irq7', 'pic', pin));
+            else if (pin === `ir${networkCard?.irq}`) wires.push(wire('lan', 'lan_irq', 'pic', pin));
+            else if (pin === `ir${soundCard?.irq}`) wires.push(wire('sound_blaster', 'sound_irq', 'pic', pin));
             else if (pin === 'ir4' && uartIRQ) wires.push(wire('com1', 'irq', 'pic', pin));
             else if (pin === `ir${SECONDARY_PIC_LEVEL}` && secondary) wires.push(wire('pic_secondary', 'int', 'pic', pin));
             else wires.push(wire('inputs', 'gnd', 'pic', pin));
@@ -1153,6 +1206,7 @@ export function createI80386DXMemoryBoard({
                     pin === `ir${NPX_PORT_IRQ}` && npxPort ? wire('npx_port', 'irq13', 'pic_secondary', pin) :
                     pin === 'ir4' && mouse ? wire('reset_port', 'irq12', 'pic_secondary', pin) :
                     pin === `ir${ATA_IRQ - 8}` && ata ? wire('ide', 'irq14', 'pic_secondary', pin) :
+                    pin === `ir${networkCard?.irq - 8}` ? wire('lan', 'lan_irq', 'pic_secondary', pin) :
                     wire('inputs', 'gnd', 'pic_secondary', pin)));
         }
     }
@@ -1378,6 +1432,9 @@ export function createI80386DXMemoryBoard({
     // With the standard wiring the pull-ups answer every other port below 64 KiB.
     const claimedPorts = new Set(byteDevices.flatMap(({base, size, matches}) =>
         Array.from({length: size}, (_, register) => register).filter(register => !matches || matches(register)).map(register => base + register)));
+    const isNetworkPort = address => address >= networkCard.port && address < networkCard.port + NETWORK_PORT_SPAN;
+    const isSoundPort = address => address >= soundCard.port && address < soundCard.port + SOUND_BLASTER_PORT_SPAN &&
+        isSoundBlasterRegister(address - soundCard.port);
     const isOpenPort = address => openBus && address < 0x10000 && !claimedPorts.has(address);
     for (const stream of streams.values()) {
         const {controller: id, part, ack, tc, request} = stream;
@@ -1549,6 +1606,11 @@ export function createI80386DXMemoryBoard({
     const driveA20Open = a20Port ? bindOutput('a20_port', 'a20_open') : null;
     const driveKeyboardA20 = keyboardA20 ? bindOutput('reset_port', 'a20_keyboard') : null;
     const readATAReset = ata ? bindInput('ide', 'reset') : null;
+    const readAdLibReset = music ? bindInput('adlib', 'reset') : null;
+    const readSoundReset = dsp ? bindInput('sound_blaster', 'reset') : null;
+    const driveSoundIRQ = dsp ? bindOutput('sound_blaster', 'sound_irq') : null;
+    const readNetworkReset = lan ? bindInput('lan', 'reset') : null;
+    const driveNetworkIRQ = lan ? bindOutput('lan', 'lan_irq') : null;
     const driveATAIRQ = ata ? bindOutput('ide', 'irq14') : null;
     const coprocessorPortPins = !npxPort ? null : {
         reset: bindInput('npx_port', 'reset'),
@@ -1700,6 +1762,11 @@ export function createI80386DXMemoryBoard({
         if (keyboard) changed = driveKeyboardIRQ(restart.interruptLevel) || changed;
         if (mouse) changed = driveMouseIRQ(restart.mouseInterruptLevel) || changed;
         if (ata) changed = driveATAIRQ(ata.interruptLevel) || changed;
+        if (lan) {
+            changed = driveNetworkIRQ(lan.interruptLevel) || changed;
+            lan.lowered = false;
+        }
+        if (dsp) changed = driveSoundIRQ(dsp.interruptLevel) || changed;
         for (const {model, driveRequest} of dmaStreams) changed = driveRequest(Number(model.requesting)) || changed;
         for (const input of eopSwitches) {
             if (reset) input.asserted = false;
@@ -1950,12 +2017,12 @@ export function createI80386DXMemoryBoard({
             const lane = (dmaJob.address & 3) * 8;
             const width = dmaJob.width * 8;
             if (deviceDataOutputs) {
-                const word = selected.model.floppy ? (selected.model.writeUnit << lane) >>> 0 : dmaDrive;
+                const word = selected.model.attached ? (selected.model.writeUnit << lane) >>> 0 : dmaDrive;
                 const release = word === null ? 0xffffffff : ~((2 ** width - 1) << lane) >>> 0;
                 driveDeviceWord(part, word ?? 0, release);
             } else {
                 const pins = DATA.slice(lane, lane + width);
-                const drive = selected.model.floppy ? bitDrives(pins, selected.model.writeUnit) :
+                const drive = selected.model.attached ? bitDrives(pins, selected.model.writeUnit) :
                     Object.fromEntries(pins.map(pin => [pin, dmaDrive[pin]]));
                 driveDeviceData(part, drive);
             }
@@ -2038,13 +2105,14 @@ export function createI80386DXMemoryBoard({
                     dmaResult = dmaJob ? {...dmaJob, status: 'cancelled'} : null;
                     dmaJob = null;
                     isaDMA?.reset();
+                    soundDMA?.resetStream();
                     cascade?.reset();
                     resampleDMARequests = true;
                     isaBusYield = 0;
                     isaTransferGranted = false;
                     burstChannel = null;
                 }
-                const primaryRequestsBus = !cascade ? dmaJob || burstChannel : (dmaJob?.channel ?? burstChannel) === 2;
+                const primaryRequestsBus = !cascade ? dmaJob || burstChannel : [1, 2].includes(dmaJob?.channel ?? burstChannel);
                 if (releaseDMAPins) {
                     if (dmaBinding) {
                         driveDMAAddress(0, 0x3fffffff);
@@ -2080,6 +2148,14 @@ export function createI80386DXMemoryBoard({
                 ata.sync(phases);
                 peripheralOutputsDirty = true;
             }
+            if (lan && lan.wakeAt <= phases) {
+                lan.sync(phases);
+                peripheralOutputsDirty = true;
+            }
+            if (dsp && dsp.wakeAt <= phases) {
+                dsp.sync(phases);
+                peripheralOutputsDirty = true;
+            }
             if (dataDriversToRelease.size) {
                 for (const id of dataDriversToRelease) {
                     if (deviceDataOutputs) deviceDataOutputs.get(id)(0, 0xffffffff);
@@ -2108,6 +2184,15 @@ export function createI80386DXMemoryBoard({
             if (ata && readATAReset() === 1) {
                 ata.reset(phases);
                 if (driveATAIRQ(0)) circuit.settle();
+            }
+            if (lan && readNetworkReset() === 1) {
+                lan.reset();
+                if (driveNetworkIRQ(0)) circuit.settle();
+            }
+            if (music && readAdLibReset() === 1) music.reset(phases);
+            if (dsp && readSoundReset() === 1) {
+                dsp.reset(phases);
+                if (drivePeripheralOutputs(reset)) circuit.settle();
             }
             if (printer) settlePrinter();
             // A CPU in reset has dropped its bus cycle.
@@ -2143,7 +2228,8 @@ export function createI80386DXMemoryBoard({
                 }
                 if (!busHeld && isaBusYield) isaBusYield--;
                 // Sampling, programming and terminal count maintain HRQ.
-                const primary = isaBusYield === 0 && isaDMA.core.hrq ? isaDMA.nextTransfer() : null;
+                const byteDMA = dsp && isaDMA.core.pendingChannel()?.n === SOUND_BLASTER_DMA ? soundDMA : isaDMA;
+                const primary = isaBusYield === 0 && isaDMA.core.hrq ? byteDMA.nextTransfer() : null;
                 if (driveDMAHold(Number(holdLevel || Boolean(primary)))) circuit.settle();
                 if (cascade) {
                     sampledDreq4 = readCascadeRequest();
@@ -2153,7 +2239,7 @@ export function createI80386DXMemoryBoard({
                 const next = (!cascade || primaryEligible) && primary;
                 const wordChannel = !next && isaBusYield === 0 ? cascade?.pendingWord : undefined;
                 const transfer = next || wordChannel?.nextTransfer();
-                dmaJob = transfer ? {...transfer, channel: next ? 2 : wordChannel.systemChannel, completed: 0, readValue: 0} : null;
+                dmaJob = transfer ? {...transfer, channel: next ? byteDMA.channel : wordChannel.systemChannel, completed: 0, readValue: 0} : null;
             }
             let timerReset;
             if (timer) {
@@ -2353,14 +2439,14 @@ export function createI80386DXMemoryBoard({
                         circuit.settle();
                     }
                 } else if (deviceAccess) {
-                    const {register, lane, bytes = 1, device: {id, core, peek, preview, validate}} = deviceAccess;
+                    const {register, lane, bytes = 1, device: {id, core, peek, preview, validate, silent}} = deviceAccess;
                     if (circuit.require(id, 'w_r') !== Number(write)) {
                         throw new CircuitFault(`${id.toUpperCase()}_DIRECTION_MISMATCH`, `${id} and CPU disagree on W/R#`);
                     }
                     if (write) deviceByte = readBits(DATA.slice(lane * 8, (lane + bytes) * 8),
                         pin => circuit.require(id, pin));
                     validate?.(register, write, deviceByte, bytes);
-                    if (!write) {
+                    if (!write && !silent?.(register)) {
                         if (!peek) preview.setState(core.getState());
                         const value = peek ? peek(register) : preview.read(register);
                         const word = (value * 256 ** lane) >>> 0;
@@ -2429,7 +2515,7 @@ export function createI80386DXMemoryBoard({
                     if (core === controller) picOutputDirty = true;
                     if (polled) dropSecondaryInterrupt();
                 }
-                if (core === diskette || (ata && core === ata) || (a20Port && core === a20Port) || ((keyboardA20 || keyboard) && core === restart) || (portB && core === portB) || (clockIRQ && core === dateClock) || (printer && core === printerPort)) peripheralOutputsDirty = true;
+                if (core === diskette || (ata && core === ata) || (a20Port && core === a20Port) || ((keyboardA20 || keyboard) && core === restart) || (portB && core === portB) || (clockIRQ && core === dateClock) || (printer && core === printerPort) || (lan && core === lan) || (dsp && core === dsp)) peripheralOutputsDirty = true;
                 if (npxPort && core === coprocessorPort) resampleCoprocessorPort = true;
             }
             if (pictureAccess && write) picture.writeMemory(pictureAccess.address, pictureAccess.width, pictureWord);
@@ -2508,7 +2594,7 @@ export function createI80386DXMemoryBoard({
             requestSources: ['inputs.gnd', 'inputs.vcc', ...(timer ? ['pit.out0'] : []),
                 ...(uartIRQ ? ['com1.irq'] : []), ...(keyboard ? ['reset_port.irq1'] : []), ...(mouse ? ['reset_port.irq12'] : []), ...(floppyIRQ ? ['fdc.irq6'] : []),
                 ...(secondary ? ['pic_secondary.int'] : []), ...(clockIRQ ? ['rtc.irq'] : []),
-                ...(npxPort ? ['npx_port.irq13'] : []), ...(ata ? ['ide.irq14'] : []), ...(printer ? ['lpt.irq7'] : [])],
+                ...(npxPort ? ['npx_port.irq13'] : []), ...(ata ? ['ide.irq14'] : []), ...(printer ? ['lpt.irq7'] : []), ...(lan ? ['lan.lan_irq'] : []), ...(dsp ? ['sound_blaster.sound_irq'] : [])],
             powerHigh: 'inputs.vcc', powerLow: 'inputs.gnd',
             outputEnable: 'decode.ram_oe_n', writeEnable: 'control.ram_we_n'
         }) : null;
@@ -2788,6 +2874,21 @@ export function createI80386DXMemoryBoard({
                 }
                 // The levels on the status pins last until the next phase on the nets.
                 if (printer && (address & ~3) === PRINTER_PORT_BASE) return printerPort.peek(address & 3, printerPins.status);
+                if (lan && isNetworkPort(address)) {
+                    const register = address - networkCard.port;
+                    if (!lan.readsQuietly(register)) return -1;
+                    const value = lan.peek(register);
+                    lan.read(register);
+                    return value;
+                }
+                if (music && (address & ~1) === ADLIB_PORT_BASE) return music.peek(address & 1, this.accessPhase(ahead));
+                if (dsp && isSoundPort(address)) {
+                    const register = address - soundCard.port, phase = this.accessPhase(ahead), raised = dsp.interruptLevel;
+                    const value = dsp.peek(register, phase);
+                    dsp.read(register, phase);
+                    if (raised && !dsp.interruptLevel) this.releaseRequest();
+                    return value;
+                }
                 return address === COM1_BASE + 5 && uart && !uart.overrun ? uart.peek(5) : -1;
             },
             // The next phase drives a request which this instruction lowers.
@@ -2829,9 +2930,9 @@ export function createI80386DXMemoryBoard({
                     isaDMA.core.write(address, value);
                     return true;
                 }
-                if (isaDMA && address === 0x81) {
+                if (isaDMA && (address === 0x81 || (dsp && address === 0x83))) {
                     if (!memoryEnd(value * 0x10000, sramBytes, extendedBytes)) return false;
-                    isaDMA.page.write(1, value);
+                    isaDMA.page.write(address & 3, value);
                     return true;
                 }
                 if (address === PIT_BASE + 3) {
@@ -2871,6 +2972,23 @@ export function createI80386DXMemoryBoard({
                     if (!dateClock.selectsQuietly(value)) return false;
                     dateClock.sync(this.accessPhase(ahead));
                     dateClock.write(0, value);
+                    return true;
+                }
+                if (lan && isNetworkPort(address)) {
+                    const register = address - networkCard.port, raised = lan.interruptLevel;
+                    if (!lan.writesQuietly(register, value)) return false;
+                    lan.write(register, value);
+                    if (raised && !lan.interruptLevel) this.releaseRequest();
+                    return true;
+                }
+                if (dsp && isSoundPort(address)) {
+                    const register = address - soundCard.port;
+                    if (!dsp.writesQuietly(register, value)) return false;
+                    dsp.write(register, value, this.accessPhase(ahead));
+                    return true;
+                }
+                if (music && (address & ~1) === ADLIB_PORT_BASE) {
+                    music.write(address & 1, value, this.accessPhase(ahead));
                     return true;
                 }
                 if (address !== COM1_BASE || !uart || (uart.lcr & 0x80) || (uart.mcr & 0x10) || (uart.ier & 2)) return false;
@@ -3033,19 +3151,21 @@ export function createI80386DXMemoryBoard({
     }
 
     // Nothing but the CPU can act before the next timer edge.
-    const memoryCyclesOnly = () => !(isaDMA && (isaBusYield || isaDMA.core.hrq)) && netsQuiet();
+    const memoryCyclesOnly = () => !isaDMA?.core.hrq && netsQuiet();
 
     // The previous phase released every CPU output.
     const cpuOutputsIdle = () => !releaseReady && cpuVector.address === null && cpuVector.data === null &&
         cpuVector.controlZ === 0 && cpuVector.controlValue === I80386DX_IDLE_CONTROL;
 
     // Stop short of the tick that moves OUT0.
-    const phasesBeforeClockEdge = () => Math.min(
+    const phasesBeforeOtherEdge = () => Math.min(
         timer ? timer.counters[0].ticksToEdge() * 2 * PIT_CLOCK_HALF_PERIOD - 1 - timerPhases : Infinity,
         clockIRQ ? dateClock.wakeAt - phases : Infinity,
         keyboard ? restart.wakeAt - phases : Infinity,
         ata ? ata.wakeAt - phases : Infinity,
-        printer ? paperPrinter.wakeAt - phases : Infinity);
+        printer ? paperPrinter.wakeAt - phases : Infinity,
+        lan ? lan.wakeAt - phases : Infinity);
+    const phasesBeforeClockEdge = () => Math.min(phasesBeforeOtherEdge(), dsp ? dsp.wakeAt - phases : Infinity);
     const phasesBeforeTimerEdge = () => Math.min(phasesBeforeClockEdge(), npx ? coprocessor.wakeAt - phases : Infinity);
 
     // Without an error only the CPU sees the levels of the 387, and it looks
@@ -3151,7 +3271,60 @@ export function createI80386DXMemoryBoard({
         return elapsed;
     }
 
-    /** One CPU cycle between two floppy bytes; false leaves it to the nets. */
+    /**
+     * A byte for the Sound Blaster from the clock boundary at or before its
+     * request. The CPU completes the cycle in which the request comes, and
+     * a halted one waits for the next boundary. Then follow one DMA cycle and
+     * the release of the bus. A byte with an interrupt or terminal count
+     * stays on the nets.
+     */
+    function runSoundByte(budget) {
+        const ahead = dsp.wakeAt - phases;
+        if (ahead < 0 || ahead >= MEMORY_CYCLE_PHASES || isaBusYield || !cascade || !soundDMA.takesPlainByte ||
+            !memoryCyclesOnly() || !cpu.grantsHold || eopSwitches.some(input => input.asserted)) return 0;
+        const {masked, cascadeMode, disabled} = cascade.inspect();
+        if (masked || !cascadeMode || disabled) return 0;
+        const interruptLevel = readCPUInterrupt ? readCPUInterrupt() : 0;
+        const halted = cpu.haltedAt(interruptLevel);
+        if (halted && (ahead > 1 || !cpuOutputsIdle())) return 0;
+        const before = !ahead ? 0 : halted ? 2 : MEMORY_CYCLE_PHASES, elapsed = before + ISA_BYTE_PHASES;
+        const quiet = Math.min(budget, phasesBeforeOtherEdge(), npx ? coprocessor.wakeAt - phases : Infinity,
+            dsp.wakeAfterPlainByte - phases);
+        if (quiet < elapsed) return 0;
+        directMemory.begin();
+        let failure = null;
+        if (ahead && !halted) {
+            try {
+                if (!runSharedCycle(interruptLevel)) return 0;
+            } catch (error) {
+                failure = error;
+            }
+        }
+        dsp.sync(phases + ahead);
+        soundDMA.sampleRequest(true);
+        const transfer = {...soundDMA.nextTransfer(), channel: SOUND_BLASTER_DMA};
+        if (failure) {
+            fault = {code: failure.code ?? 'ERROR', message: failure.message};
+            dmaJob = {...transfer, completed: 0, readValue: 0};
+            cascadeLines.dreq4 = cascadeLines.hold = 1;
+            publishMemoryCycles(before, directMemory.last);
+            throw failure;
+        }
+        let readValue = 0;
+        if (dsp.toMemory) directMemory.write(transfer.address, 1, soundDMA.writeUnit);
+        else readValue = directMemory.read(transfer.address, 1);
+        soundDMA.acknowledge(transfer, {readValue, terminalCount: false});
+        soundDMA.sampleRequest(false);
+        dmaResult = {...transfer, completed: 1, readValue, status: 'complete'};
+        isaBusYield = ISA_BUS_YIELD_PHASES - 1;
+        advanceTimer(elapsed);
+        releaseCPUBus();
+        posting = false;
+        phases += elapsed;
+        return elapsed;
+    }
+
+    /** One CPU cycle between two floppy bytes or before a sound byte; false leaves it to the nets. */
     function runSharedCycle(interruptLevel) {
         directMemory.completed = 0;
         directMemory.memoryOnly = true;
@@ -3179,6 +3352,7 @@ export function createI80386DXMemoryBoard({
             advanceTimer(elapsed);
             settleMemory();
             phases += elapsed;
+            isaBusYield = Math.max(0, isaBusYield - elapsed);
             if (followed) followCoprocessor();
             return elapsed;
         }
@@ -3199,6 +3373,7 @@ export function createI80386DXMemoryBoard({
             publishMemoryCycles(elapsed - waited, last);
             publishIdlePhases(waited);
         } else if (elapsed) publishMemoryCycles(elapsed, last);
+        isaBusYield = Math.max(0, isaBusYield - elapsed);
         if (failure) throw failure;
         return elapsed;
     }
@@ -3237,6 +3412,9 @@ export function createI80386DXMemoryBoard({
         if ((address & ~15) === CGA_PORT_BASE) return 'cga';
         if ((address & ~1) === RTC_BASE) return 'rtc';
         if (printer && (address & ~3) === PRINTER_PORT_BASE) return 'lpt';
+        if (lan && isNetworkPort(address)) return 'lan';
+        if ((address & ~1) === ADLIB_PORT_BASE) return 'adlib';
+        if (dsp && isSoundPort(address)) return 'sound_blaster';
         if ((address & ~7) === RESET_PORT_BASE) return 'reset_port';
         return (address & ~1) === SECONDARY_PIC_BASE ? 'pic_secondary' : 'com1';
     }
@@ -3279,9 +3457,8 @@ export function createI80386DXMemoryBoard({
         busPhase = fault ? MEMORY_CYCLE_PHASES : 0;
     }
 
-    /** The CPU released its bus after the last cycle and has waited for the 387. */
-    function publishIdlePhases(elapsed) {
-        advanceTimer(elapsed);
+    /** The levels of a CPU which has released its bus after the last cycle. */
+    function releaseCPUBus() {
         cpu.closeIdlePhases(cpuVector);
         driveAddress(0, 0x3fffffff);
         driveData(0, 0xffffffff);
@@ -3290,6 +3467,12 @@ export function createI80386DXMemoryBoard({
         releaseReady = false;
         writingRam = false;
         settleMemory();
+    }
+
+    /** The CPU released its bus after the last cycle and has waited for the 387. */
+    function publishIdlePhases(elapsed) {
+        advanceTimer(elapsed);
+        releaseCPUBus();
         coprocessorOutputsDirty = true;
         phases += elapsed;
     }
@@ -3312,7 +3495,8 @@ export function createI80386DXMemoryBoard({
     }
 
     function runNext(budget) {
-        const elapsed = directMemory ? runFloppyBytes(budget) || runQuietPhases(budget) : 0;
+        const elapsed = !directMemory ? 0 :
+            runFloppyBytes(budget) || (dsp && runSoundByte(budget)) || runQuietPhases(budget);
         if (elapsed) return elapsed;
         stepPhase();
         return 1;
@@ -3344,6 +3528,9 @@ export function createI80386DXMemoryBoard({
             ...(speaker ? {speaker: {gate: portB.latch & 1, data: (portB.latch >> 1) & 1, level: speakerLevel, edges: speakerEdges, ...(refresh ? {refresh: refreshToggle} : {})}} : {}),
             ...(ata ? {hardDisk: ata.inspect()} : {}),
             ...(printer ? {printer: paperPrinter.inspect()} : {}),
+            ...(lan ? {network: lan.inspect()} : {}),
+            ...(music ? {adlib: music.inspect(phases)} : {}),
+            ...(dsp ? {soundBlaster: {...dsp.inspect(), dma: inspectStream(SOUND_BLASTER_DMA)}} : {}),
             ...(dateClock ? {rtc: {seconds: dateClock.secondsAt(phases)}} : {}),
             ...(npx ? {npx: {...coprocessor.inspect(), ...(npxPort ? {irq13: Boolean(coprocessorPort.outputs.irq13)} : {})}} : {}),
             ...(controller ? {pic: {int: picLevel, inputs: previousIRQ, irr: controller.irr,
@@ -3373,6 +3560,9 @@ export function createI80386DXMemoryBoard({
         ...(extendedMemory ? {extendedMemory: extendedOptionOf(extendedBytes)} : {}),
         ...(openBus ? {openBus} : {}),
         ...(printer ? {printer} : {}),
+        ...(lan ? {network: networkCard} : {}),
+        ...(adlib ? {adlib} : {}),
+        ...(soundCard ? {soundBlaster: soundCard} : {}),
         ...(hardDisk ? {hardDisk: diskGeometry} : {}),
         wires: editedWires
     });
@@ -3407,6 +3597,9 @@ export function createI80386DXMemoryBoard({
             ...(a20Port ? {a20Port: a20Port.getState()} : {}),
             ...(ata ? {hardDisk: ata.getState()} : {}),
             ...(printer ? {printer: {port: printerPort.getState(), paper: paperPrinter.getState()}} : {}),
+            ...(lan ? {network: lan.getState()} : {}),
+            ...(music ? {adlib: music.getState()} : {}),
+            ...(dsp ? {soundBlaster: dsp.getState()} : {}),
             ...(display ? {cga: display.getState()} : {}),
             ...(picture ? {vga: picture.getState()} : {}),
             ...(secondary ? {secondary: {pic: secondary.getState(), inputs: previousSecondaryIRQ, sampleAfterSecondaryReset}} : {}),
@@ -3471,6 +3664,9 @@ export function createI80386DXMemoryBoard({
         ata?.setState(state.hardDisk);
         printerPort?.setState(state.printer.port);
         paperPrinter?.setState(state.printer.paper);
+        lan?.setState(state.network);
+        music?.setState(state.adlib, state.phases);
+        dsp?.setState(state.soundBlaster, state.phases);
         display?.setState(state.cga);
         picture?.setState(state.vga);
         controller?.setState(state.controller);
@@ -3517,7 +3713,7 @@ export function createI80386DXMemoryBoard({
     }
 
     async function createNativeMemoryRegion(wasmBytes) {
-        if (phases || atDMA || dma || pic || nmi || hold || floppy || speaker || haltCycle || rtc || npx || resetPort || extendedMemory || ata || printer) {
+        if (phases || atDMA || dma || pic || nmi || hold || floppy || speaker || haltCycle || rtc || npx || resetPort || extendedMemory || ata || printer || lan || music) {
             throw new CircuitFault('UNSUPPORTED_NATIVE_REGION',
                 'requires an unclocked board with ROM, SRAM, and optional COM1 and PIT');
         }
@@ -3629,6 +3825,8 @@ export function createI80386DXMemoryBoard({
             return true;
         },
         drainSerial() { return serialOutput.splice(0); },
+        /** The network card, a member for the `Lan` of `src/net`, or null. */
+        networkCard: lan,
         /** The bytes which the printer has taken since the last call. */
         drainPrinter() { return paperPrinter?.output.splice(0) ?? []; },
         /** Take the printer off line, or its paper out, and back. */

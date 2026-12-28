@@ -35,7 +35,7 @@ they keep working with an engine which does not have it.
 
 The fixtures are the decoder, bus controller, inputs, POST latch, UART,
 PIT, PIC, port 61h, speaker, real-time clock, DMA controllers, floppy controller,
-hard disk, printer port, printer, reset port, A20 port, A20 gate and data bus resistors of the memory board. They are
+hard disk, printer port, printer, network card, AdLib card, Sound Blaster, reset port, A20 port, A20 gate and data bus resistors of the memory board. They are
 ideal parts with the pins listed by `describeTopology()`, not single chips
 from a catalogue.
 
@@ -68,6 +68,14 @@ The role `ide`, or an IRQ14 terminal, is the
 The role `lpt`, or an IRQ7 terminal, is the
 [printer port](I80386DX-BOOT-CPU.md#printer-port). It needs the part with the role
 `printer`, or a STROBE# input, at its other end.
+The role `lan`, or a `lan_irq` terminal, is the
+[network card](I80386DX-BOOT-CPU.md#network-card). Its interrupt goes where the
+wire does, and the `network` option sets its port and station address.
+The role `adlib` is the [AdLib card](I80386DX-BOOT-CPU.md#adlib-card).
+The roles `sound_blaster` and `sound_blaster_dma`, or a `sound_irq` and a `tc1`
+terminal, are the two sides of the digital half of a
+[Sound Blaster](I80386DX-BOOT-CPU.md#sound-blaster). It needs the `adlib` part. The
+`soundBlaster` option sets its port, and its interrupt goes where the wire does.
 An address latch turns on
 [pipelining](I80386DX-BUS.md#address-pipelining).
 

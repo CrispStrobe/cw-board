@@ -17,12 +17,13 @@
  *   UDP        RFC 768   bind / send, checksum made and (when present) checked
  *   DHCP       RFC 2131  server: DISCOVER/OFFER, REQUEST/ACK|NAK, RELEASE;
  *                        one address per client for as long as the node lives
- *   DNS        RFC 1035  server: A records from a table, NXDOMAIN otherwise
+ *   DNS        RFC 1035  server: A records from a table and the PTR records for them, NXDOMAIN otherwise
  *   TCP        RFC 793   in tcp.js, with its own statement of limits
  * There is no routing: the node talks to its own subnet.
  *
  * NOTHING HERE TOUCHES A REAL NETWORK, and time does not pass: there are no
- * retransmissions, lease timers or cache expiry.
+ * lease timers or cache expiry, and TCP needs `tcp.tick()` to notice a loss
+ * which the peer cannot report.
  *
  * @module
  */
@@ -57,6 +58,9 @@ export function mac (value) {
 export const macText = bytes => Array.from(bytes).slice(0, 6).map(b => b.toString(16).padStart(2, '0')).join(':');
 
 export {checksum};
+
+/** A name as DNS writes it: each label after its length, and a zero. */
+const encodeName = name => [...name.split('.').flatMap(label => [label.length, ...Array.from(label, c => c.charCodeAt(0))]), 0];
 
 export class Ipv4Node {
     /**
@@ -364,7 +368,9 @@ export class Ipv4Node {
     /**
      * Answer A queries from `records` ({name: "10.0.0.5"}); names are case-insensitive.
      * `opts.resolve(name, answer)` is asked for a name not in the table and
-     * calls `answer(addressText | null)` when it knows, which may be later.
+     * calls `answer(addressText | null)` when it knows, which may be later. A question about
+     * such a name for something other than its address gets an empty answer if the name exists.
+     * PTR queries ("5.0.0.10.in-addr.arpa") are answered from `records` alone.
      */
     serveDns (records, opts = {}) {
         this.dns = new Map(Object.entries(records).map(([name, address]) => [name.toLowerCase().replace(/\.$/, ''), ip(address)]));
@@ -383,15 +389,21 @@ export class Ipv4Node {
             const qtype = be16(q, at + 1), qclass = be16(q, at + 3);
             const name = labels.join('.').toLowerCase();
             const head = [q[0], q[1]], rd = q[2] & 1;
-            const respond = address => {
-                const known = address !== undefined && address !== null;
-                const answers = known && qtype === 1 && qclass === 1 ?
-                    [0xc0, 12, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, ...put32(address)] : [];
+            const reverse = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.in-addr\.arpa$/.exec(name);
+            const respond = found => {
+                const known = found !== undefined && found !== null;
+                const data = known && (reverse ? encodeName(found) : put32(found));
+                const answers = known && qtype === (reverse ? 12 : 1) && qclass === 1 ?
+                    [0xc0, 12, ...put16(qtype), 0, 1, 0, 0, 0, 60, ...put16(data.length), ...data] : [];
                 // Response, recursion desired copied, recursion available; NXDOMAIN (3) for a name nobody knows.
                 reply([...head, 0x84 | rd, 0x80 | (known ? 0 : 3), 0, 1, 0, answers.length ? 1 : 0, 0, 0, 0, 0,
                     ...question, ...answers]);
             };
-            if (this.dns.has(name) || !opts.resolve || qtype !== 1 || qclass !== 1) return respond(this.dns.get(name));
+            if (reverse) {
+                const address = reverse.slice(1).reverse().join('.');
+                return respond([...this.dns].find(([, known]) => ipText(known) === address)?.[0]);
+            }
+            if (this.dns.has(name) || !opts.resolve || qclass !== 1) return respond(this.dns.get(name));
             let answered = false;
             return opts.resolve(name, text => {
                 if (answered) return;

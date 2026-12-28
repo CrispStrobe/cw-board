@@ -13,7 +13,7 @@
 const MAX_HEAD = 8192;
 const MAX_BODY = 1 << 20;
 const REASONS = {200: 'OK', 204: 'No Content', 301: 'Moved Permanently', 302: 'Found', 304: 'Not Modified',
-    400: 'Bad Request', 403: 'Forbidden', 404: 'Not Found', 411: 'Length Required', 413: 'Content Too Large',
+    400: 'Bad Request', 403: 'Forbidden', 404: 'Not Found', 405: 'Method Not Allowed', 411: 'Length Required', 413: 'Content Too Large',
     431: 'Request Header Fields Too Large', 500: 'Internal Server Error', 502: 'Bad Gateway', 504: 'Gateway Timeout'};
 
 const latin1 = bytes => { let s = ''; for (const b of bytes) s += String.fromCharCode(b); return s; };
@@ -51,7 +51,7 @@ export function parseRequest (bytes) {
 
 /** The bytes of a response. `body` is a string (sent as Latin-1) or bytes. */
 export function formatResponse ({status = 200, headers = {}, body = ''} = {}) {
-    const payload = typeof body === 'string' ? bytesOf(body) : Array.from(body);
+    const payload = typeof body === 'string' ? bytesOf(body) : body;
     const out = {'content-length': String(payload.length), connection: 'close'};
     for (const [k, v] of Object.entries(headers)) {
         const key = k.toLowerCase();
@@ -60,7 +60,10 @@ export function formatResponse ({status = 200, headers = {}, body = ''} = {}) {
     }
     const head = `HTTP/1.1 ${status} ${REASONS[status] || 'Status'}\r\n` +
         Object.entries(out).map(([k, v]) => `${k}: ${v}`).join('\r\n') + '\r\n\r\n';
-    return [...bytesOf(head), ...payload];
+    const bytes = new Uint8Array(head.length + payload.length);
+    bytes.set(bytesOf(head));
+    bytes.set(payload, head.length);
+    return bytes;
 }
 
 /**
