@@ -1,3 +1,9 @@
+## Wired 386DX hard disk revisions — 2026-12-28
+
+Base `4021e63c`. Expose the ATA commit counter for each wired disk so
+Controller can skip unchanged image exports. A checkpoint load invalidates
+the host copy. No new guest state or checkpoint format changes.
+
 ## Wired 386DX guest LAN scheduling and cleanup — 2026-12-28
 
 Base `3f884c85`. The floppy runner reads live phase and serial counters
