@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import {finishEmulatorPackage} from './emulator-package-files.mjs';
 import {execFileSync} from 'node:child_process';
 import {copyFileSync, cpSync, mkdirSync, mkdtempSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -15,14 +16,14 @@ const staging = mkdtempSync(join(tmpdir(), 'bw-cpu-pack-'));
 try {
     mkdirSync(output, {recursive: true});
     mkdirSync(join(staging, 'src'));
-    for (const file of ['package.json', 'index.js', 'index.d.ts', 'cpu-run.js', 'raw-session.js', 'worker.js', 'worker.d.ts', 'README.md']) {
+    for (const file of ['package.json', 'NOTICE.md', 'index.js', 'index.d.ts', 'cpu-run.js', 'raw-session.js', 'worker.js', 'worker.d.ts', 'README.md']) {
         copyFileSync(new URL('../packages/cpu-cores/' + file, import.meta.url), join(staging, file));
     }
     for (const file of ['w65c02.js', 'nmos6502.js', 'z80.js']) {
         copyFileSync(new URL('../src/' + file, import.meta.url), join(staging, 'src', file));
     }
     cpSync(new URL('../packages/cpu-cores/demo/', import.meta.url), join(staging, 'demo'), {recursive: true});
-    copyFileSync(new URL('../LICENSE', import.meta.url), join(staging, 'LICENSE'));
+    finishEmulatorPackage(staging);
     execFileSync(process.execPath, [npmCli, 'pack', '--ignore-scripts', '--pack-destination', output], {
         cwd: staging, stdio: 'inherit'
     });

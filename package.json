@@ -54,6 +54,7 @@
   },
   "scripts": {
     "pc:run": "node scripts/pc-run.mjs",
+    "test:emulator-archives": "node scripts/test-emulator-archives.mjs",
     "test:pc-emulator-package": "node scripts/test-pc-emulator-package.mjs",
     "pack:pc-emulator": "node scripts/pack-pc-emulator.mjs",
     "pack:cpu-cores": "node scripts/pack-cpu-cores.mjs",

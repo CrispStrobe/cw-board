@@ -2,7 +2,7 @@
 
 `@crispstrobe/cpu-cores` provides one ESM entry point with named exports
 for W65C02, NMOS 6502 and Z80, plus TypeScript declarations. The build
-stages the existing implementation files and the repository MIT license.
+stages the existing implementation files and the MPL-2.0 and MIT texts, source notices and a SHA-256 inventory.
 The tarball includes the three CPU cores and has zero runtime dependencies.
 
 ## Use from a separate project
@@ -16,7 +16,7 @@ npm run pack:cpu-cores -- ./out
 Install that tarball in the consumer project and import the cores:
 
 ```sh
-npm install --ignore-scripts /path/to/out/crispstrobe-cpu-cores-0.1.0.tgz
+npm install --ignore-scripts /path/to/out/crispstrobe-cpu-cores-0.4.1.tgz
 ```
 
 ```js

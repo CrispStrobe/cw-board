@@ -1,6 +1,6 @@
 {
   "name": "@crispstrobe/cpu-cores",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Instruction-stepped W65C02, NMOS 6502 and Z80 cores",
   "type": "module",
   "exports": {
@@ -14,8 +14,8 @@
     }
   },
   "bin": {"bw-cpu-run": "./cpu-run.js"},
-  "files": ["index.js", "index.d.ts", "cpu-run.js", "raw-session.js", "worker.js", "worker.d.ts", "src", "demo"],
-  "license": "MIT",
+  "files": ["LICENSE-MIT", "SHA256SUMS", "NOTICE.md", "index.js", "index.d.ts", "cpu-run.js", "raw-session.js", "worker.js", "worker.d.ts", "src", "demo"],
+  "license": "(MPL-2.0 AND MIT)",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/CrispStrobe/cw-board.git",

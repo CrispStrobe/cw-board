@@ -37,7 +37,7 @@ npm run pack:cpu-cores -- ./out
 In a separate project, install the resulting tarball with `npm install`.
 For a browser module, serve the package directory and import `index.js`.
 Memory callbacks, guest programs, and any machine devices are supplied
-by the application. This CPU package carries the bw-board MIT license.
+by the application. See NOTICE.md for source and licensing details.
 
 ## Run a raw ROM from the command line
 
@@ -110,3 +110,10 @@ then run an instruction batch, step once, or reset. The page shows the
 loaded CPU, registers, cycles and a selectable RAM byte. The ROM stays
 in the browser. To embed the page, serve the whole package directory
 and point an iframe at its `demo/` route.
+
+## Offline vendoring
+
+Pin the archive digest separately. After extraction, run
+`shasum -a 256 -c SHA256SUMS` in the package directory to check its files.
+Keep LICENSE, LICENSE-MIT, NOTICE.md and source notices with the package.
+The internal inventory alone cannot authenticate a download.

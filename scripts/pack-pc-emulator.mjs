@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import {finishEmulatorPackage} from './emulator-package-files.mjs';
 import {execFileSync} from 'node:child_process';
 import {copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -27,11 +28,12 @@ try {
     const browserAssets = [...playerFiles, ...sources]
         .filter(file => /\.(?:html|css|js|wasm)$/.test(file)).sort();
     writeFileSync(join(staging, 'browser-assets.json'), JSON.stringify(browserAssets) + '\n');
-    for (const file of ['LICENSE', ...sources]) {
+    for (const file of sources) {
         const target = join(staging, file);
         mkdirSync(dirname(target), {recursive: true});
         copyFileSync(new URL(file, root), target);
     }
+    finishEmulatorPackage(staging);
     execFileSync(process.execPath, [npmCli, 'pack', '--ignore-scripts', '--pack-destination', output], {
         cwd: staging, stdio: 'inherit'
     });

@@ -15,7 +15,7 @@ npm run pack:pc-emulator -- /tmp/pc-dist
 From your own Node project:
 
 ```sh
-npm install --offline /tmp/pc-dist/crispstrobe-pc-emulator-0.36.11.tgz
+npm install --offline /tmp/pc-dist/crispstrobe-pc-emulator-0.36.12.tgz
 npm exec -- bw-pc-run --bios bios.bin --floppy disk.img --guest-ms 6000 --report state.json
 ```
 
@@ -172,3 +172,10 @@ points use the same commands and result types.
 Version 0.10 qualifies the functional 386 interface. The package supplies no
 guest media. See the [headless runner guide](https://github.com/CrispStrobe/bw-board/blob/master/docs/PORTABLE-386-PC-RUNNER.md)
 for CLI input timing, display and floppy capture.
+
+## Offline vendoring
+
+Pin the archive digest separately. After extraction, run
+`shasum -a 256 -c SHA256SUMS` in the package directory to check its files.
+Keep LICENSE, LICENSE-MIT, NOTICE.md and source notices with the package.
+The internal inventory alone cannot authenticate a download.
