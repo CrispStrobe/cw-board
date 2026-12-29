@@ -1842,8 +1842,21 @@ SRAM at B8000h to the card's 16 KiB. With the floppy BIOS it needs
 phases, about 60 frames a second. `renderDisplay()` returns the picture as RGBA
 pixels with its size and mode, and null without the card or on a board whose
 memory wiring was not recovered. It returns the same object until the picture
-changes, so that a viewer can call it for each frame. `readTextScreen()` follows the card's start
-address and 40 columns, and is null in a graphics mode.
+changes, so that a viewer can call it for each frame. `readTextScreen()` follows
+the card's start address and 40- or 80-column layout. It returns a fresh array
+of lines in text mode and null in graphics mode.
+
+Both readers track writes and replacement of each of the four physical text
+SRAM arrays. A change to the visible window samples the new bytes even if
+the chips have had no writes. The cursor and blinking attributes follow
+guest phases while the CPU is idle. Callers using `Wired386DXCGA.render`
+directly may pass a third argument that changes with their memory. Omit
+it to resample on every call.
+
+The same SRAM can hold instructions. Once the processor fetches code there,
+direct writes invalidate cached instructions just as writes on the pins do.
+The regression in `test/i80386dx-code-fetch.test.mjs` crosses a 16-byte
+cache line and checks the physical stored byte with two data wires swapped.
 
 The ROM starts the card in mode 3 and offers INT 10h for modes 0 to 6: cursor,
 scrolling, characters, strings, pixels, palette and teletype. INT 1Fh points to

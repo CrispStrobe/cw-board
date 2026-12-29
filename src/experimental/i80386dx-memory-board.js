@@ -2645,6 +2645,9 @@ export function createI80386DXMemoryBoard({
         // so one from outside the board shows, and the next batch renews them all.
         const stamps = new Int32Array(STAMP_LINES);
         let stamp = 0, knownWrites = -1;
+        // Only the general fetch path caches instructions in CGA RAM. Ordinary
+        // screen writes must not evict unrelated code with the same stamp index.
+        let fetchedText = false;
         const stampWrite = address => {
             stamps[stampOf(address)] = ++stamp;
             // An instruction may start in the line before.
@@ -2698,7 +2701,10 @@ export function createI80386DXMemoryBoard({
                 for (let i = 0; i < ENABLE.length; i++) {
                     replaced ||= romCells[i] !== romChips[i].state.mem;
                     romCells[i] = romChips[i].state.mem;
-                    if (text) textCells[i] = text[i].state.mem;
+                    if (text) {
+                        replaced ||= textCells[i] !== text[i].state.mem;
+                        textCells[i] = text[i].state.mem;
+                    }
                 }
                 for (let i = 0; i < extendedChips; i++) {
                     replaced ||= extendedCells[i] !== extended[i].state.mem;
@@ -2715,7 +2721,10 @@ export function createI80386DXMemoryBoard({
                     this.fetched = createFetchedInstructions();
                     replaced = true;
                 }
-                if (replaced || writes !== knownWrites) stamps.fill(++stamp);
+                if (replaced || writes !== knownWrites) {
+                    stamps.fill(++stamp);
+                    fetchedText = false;
+                }
                 knownWrites = writes;
             },
             // The nets have carried this write to the banks.
@@ -2736,6 +2745,7 @@ export function createI80386DXMemoryBoard({
             },
             // Reading the VGA loads its latches, so code there goes over the nets byte by byte.
             readCode(address) {
+                if (text && !fetchedText && isText(isGated(address) ? behindGate(address) : address)) fetchedText = true;
                 return this.answersFromPicture(address) ? -1 : this.read(address, 1);
             },
             answersFromPicture: address => isPicture(isGated(address) ? behindGate(address) : address),
@@ -3020,6 +3030,7 @@ export function createI80386DXMemoryBoard({
                 } else if (isText(address)) {
                     bank = text;
                     data = textCells;
+                    if (fetchedText) stampWrite(address);
                 } else if (isExtended(address)) {
                     bank = extended;
                     data = extendedCells;
@@ -3778,7 +3789,26 @@ export function createI80386DXMemoryBoard({
         return order ? order.load[mem[order.offsets[offset]]] : mem[offset];
     }
 
-    const displayByte = index => storedByte(memoryMap.text, (WIRED_TEXT_BASE & 0xffff) + (index & (textBytes - 1)));
+    // Bind the recovered wiring once. The write counters cover individual
+    // bus cycles and direct batches. A checkpoint may replace the arrays.
+    const displayLanes = memoryMap?.text?.map(({id, order}) =>
+        ({chip: memories.get(id), order, mem: null, writes: -1}));
+    let displayRevision = 0, textScreen;
+    function sampleDisplayLanes() {
+        for (const lane of displayLanes) {
+            const {state, writes} = lane.chip;
+            if (lane.writes === writes && lane.mem === state.mem) continue;
+            lane.mem = state.mem;
+            lane.writes = writes;
+            displayRevision++;
+        }
+    }
+
+    function readDisplayByte(index) {
+        const {mem, order} = displayLanes[index & 3];
+        const offset = ((WIRED_TEXT_BASE & 0xffff) + (index & (textBytes - 1))) >>> 2;
+        return order ? order.load[mem[order.offsets[offset]]] : mem[offset];
+    }
 
     /** Whether INT 9 could store a key now. Unknown wiring counts as room. */
     function hasQueueRoom() {
@@ -3867,11 +3897,16 @@ export function createI80386DXMemoryBoard({
          */
         readTextScreen() {
             if (picture) return picture.text?.map(codes => codes.map(code => CP437_GLYPHS[code]).join('').trimEnd()) ?? null;
-            if (!memoryMap?.text) return null;
+            if (!displayLanes) return null;
             const {columns, start, graphics} = display?.text ?? {columns: TEXT_COLUMNS, start: 0};
             if (graphics) return null;
-            return Array.from({length: TEXT_ROWS}, (_, row) => Array.from({length: columns}, (__, column) =>
-                CP437_GLYPHS[displayByte((row * columns + column) * 2 + start)]).join('').trimEnd());
+            sampleDisplayLanes();
+            if (textScreen?.revision !== displayRevision || textScreen.start !== start || textScreen.columns !== columns) {
+                const lines = Array.from({length: TEXT_ROWS}, (_, row) => Array.from({length: columns}, (__, column) =>
+                    CP437_GLYPHS[readDisplayByte((row * columns + column) * 2 + start)]).join('').trimEnd());
+                textScreen = {revision: displayRevision, start, columns, lines};
+            }
+            return textScreen.lines.slice();
         },
         /**
          * The picture of the CGA or VGA as `{mode, width, height, rgba}`, with the mode number of the BIOS.
@@ -3880,14 +3915,9 @@ export function createI80386DXMemoryBoard({
          */
         renderDisplay() {
             if (picture) return picture.render(phases);
-            if (!display || !memoryMap?.text) return null;
-            // As displayByte, with the chips looked up once for the 16 KiB.
-            const lanes = memoryMap.text.map(({id, order}) => ({mem: memories.get(id).state.mem, order}));
-            return display.render(index => {
-                const {mem, order} = lanes[index & 3];
-                const offset = ((WIRED_TEXT_BASE & 0xffff) + (index & (textBytes - 1))) >>> 2;
-                return order ? order.load[mem[order.offsets[offset]]] : mem[offset];
-            }, phases);
+            if (!display || !displayLanes) return null;
+            sampleDisplayLanes();
+            return display.render(readDisplayByte, phases, displayRevision);
         },
         // Compare only within this board instance. Zero means the original image.
         hardDiskRevision(drive = 0) { return ata?.mediaRevision(drive) ?? null; },

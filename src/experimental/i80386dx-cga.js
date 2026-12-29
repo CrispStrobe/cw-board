@@ -27,8 +27,12 @@ export class Wired386DXCGA {
     #cursor = null;
     #text = null;
     #picture = null;
+    #sample = null;
+    #cursorPicture = null;
+    #lastPhase = -1;
 
     reset(phases) {
+        this.#sample = null;
         this.#card.reset();
         this.sync(phases);
     }
@@ -41,7 +45,10 @@ export class Wired386DXCGA {
 
     read() {}
 
-    write(register, value) { this.#card.write(registerOf(register), value); }
+    write(register, value) {
+        this.#lastPhase = -1;
+        this.#card.write(registerOf(register), value);
+    }
 
     /** Columns of the text and the offset of its first cell. */
     get text() {
@@ -51,31 +58,55 @@ export class Wired386DXCGA {
 
     /**
      * The picture as RGBA pixels; `byteAt` reads a byte of the 16 KiB. The same object comes back
-     * as long as the picture has not changed.
+     * as long as the picture has not changed. Callers with a memory revision
+     * can skip sampling until a write or a change to the visible window.
      */
-    render(byteAt, phases) {
-        const video = this.#card.getVideoState(), frame = Math.floor(phases / PHASES_PER_FRAME);
+    render(byteAt, phases, revision) {
+        const frame = Math.floor(phases / PHASES_PER_FRAME);
+        // The text blink interval is twice the cursor interval. A port write
+        // invalidates this shortcut even when memory itself did not change.
+        const phase = Math.floor(frame / CURSOR_FRAMES) & 3;
+        const sample = this.#sample;
+        if (revision !== undefined && sample?.revision === revision && phase === this.#lastPhase) {
+            return this.#picture;
+        }
+        const video = this.#card.getVideoState();
         const {mode, color, startAddr, cursorAddr, cursorStart, cursorEnd, crtc} = video;
         const graphics = (mode & GRAPHICS) !== 0;
         // A text only shows a part of the memory, and most texts have nothing which blinks.
         const start = graphics ? 0 : startAddr * 2;
         const length = graphics ? CGA_MEMORY_BYTES : Math.min(CGA_MEMORY_BYTES, (mode & WIDE_TEXT ? 160 : 80) * rowsOf(crtc));
-        let changed = false, blinks = false;
-        for (let index = 0; index < length; index++) {
-            const address = (start + index) & (CGA_MEMORY_BYTES - 1), byte = byteAt(address);
-            if ((address & 1) !== 0 && byte > 0x7f) blinks = true;
-            if (byte === this.#bytes[address]) continue;
-            this.#bytes[address] = byte;
-            changed = true;
+        let changed = false;
+        if (revision === undefined || sample?.revision !== revision || sample.start !== start || sample.length !== length) {
+            let blinks = false;
+            for (let index = 0; index < length; index++) {
+                const address = (start + index) & (CGA_MEMORY_BYTES - 1), byte = byteAt(address);
+                if ((address & 1) !== 0 && byte > 0x7f) blinks = true;
+                if (byte === this.#bytes[address]) continue;
+                this.#bytes[address] = byte;
+                changed = true;
+            }
+            this.#sample = {revision, start, length, blinks};
         }
         const settings = [mode, color, startAddr, ...crtc.slice(0, 10),
-            !graphics && blinks && (mode & BLINKING) !== 0 && Math.floor(frame / BLINK_FRAMES) & 1].join();
-        const cursor = graphics ? '' : [cursorAddr, cursorStart, cursorEnd, crtc[10], Math.floor(frame / CURSOR_FRAMES) & 1].join();
-        if (changed || settings !== this.#settings) this.#text = this.#draw(video, frame);
-        else if (cursor === this.#cursor) return this.#picture;
-        this.#settings = settings;
-        this.#cursor = cursor;
-        this.#picture = graphics ? this.#text : this.#withCursor(video, frame);
+            !graphics && this.#sample.blinks && (mode & BLINKING) !== 0 && Math.floor(frame / BLINK_FRAMES) & 1].join();
+        if (changed || settings !== this.#settings) {
+            this.#text = this.#draw(video, frame);
+            this.#settings = settings;
+            this.#cursorPicture = null;
+        }
+        const visible = !graphics && (mode & VIDEO_ON) && !(phase & 1) && (crtc[10] & 0x60) !== 0x20 &&
+            cursorAddr >= startAddr && cursorAddr - startAddr < (mode & WIDE_TEXT ? 80 : 40) * rowsOf(crtc) &&
+            cursorStart <= Math.min(cursorEnd, crtc[9] & 31);
+        if (visible) {
+            const cursor = [cursorAddr, cursorStart, cursorEnd].join();
+            if (!this.#cursorPicture || cursor !== this.#cursor) {
+                this.#cursorPicture = this.#withCursor(video);
+                this.#cursor = cursor;
+            }
+        }
+        this.#lastPhase = phase;
+        this.#picture = visible ? this.#cursorPicture : this.#text;
         return this.#picture;
     }
 
@@ -106,20 +137,18 @@ export class Wired386DXCGA {
     }
 
     /** A copy of the text with the cursor, as a caller may keep the picture before. */
-    #withCursor({mode, startAddr, cursorAddr, cursorStart, cursorEnd, crtc}, frame) {
+    #withCursor({mode, startAddr, cursorAddr, cursorStart, cursorEnd, crtc}) {
         const picture = {...this.#text, rgba: this.#text.rgba.slice()};
-        const charH = (crtc[9] & 31) + 1, cursorHidden = (crtc[10] & 0x60) === 0x20;
+        const charH = (crtc[9] & 31) + 1;
         const columns = mode & WIDE_TEXT ? 80 : 40, cell = cursorAddr - startAddr;
-        if (mode & VIDEO_ON && !cursorHidden && cell >= 0 && cell < columns * rowsOf(crtc) && !(Math.floor(frame / CURSOR_FRAMES) & 1)) {
-            const color = (this.#bytes[(cursorAddr * 2 + 1) & (CGA_MEMORY_BYTES - 1)] & 15) * 3;
-            const left = (cell % columns) * CELL_WIDTH, top = Math.floor(cell / columns) * charH;
-            for (let line = cursorStart; line <= Math.min(cursorEnd, charH - 1); line++) {
-                for (let x = left; x < left + CELL_WIDTH; x++) {
-                    const at = ((top + line) * picture.width + x) * 4;
-                    for (let channel = 0; channel < 3; channel++) {
-                        const level = DEFAULT_DAC[color + channel];
-                        picture.rgba[at + channel] = (level << 2) | (level >> 4);
-                    }
+        const color = (this.#bytes[(cursorAddr * 2 + 1) & (CGA_MEMORY_BYTES - 1)] & 15) * 3;
+        const left = (cell % columns) * CELL_WIDTH, top = Math.floor(cell / columns) * charH;
+        for (let line = cursorStart; line <= Math.min(cursorEnd, charH - 1); line++) {
+            for (let x = left; x < left + CELL_WIDTH; x++) {
+                const at = ((top + line) * picture.width + x) * 4;
+                for (let channel = 0; channel < 3; channel++) {
+                    const level = DEFAULT_DAC[color + channel];
+                    picture.rgba[at + channel] = (level << 2) | (level >> 4);
                 }
             }
         }
@@ -127,7 +156,10 @@ export class Wired386DXCGA {
     }
 
     getState() { return this.#card.getState(); }
-    setState(state) { this.#card.setState(state); }
+    setState(state) {
+        this.#sample = null;
+        this.#card.setState(state);
+    }
 }
 
 const registerOf = register => register < OTHER_REGISTERS ? CRTC_INDEX | (register & 1) : register;
