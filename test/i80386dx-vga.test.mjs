@@ -475,3 +475,92 @@ test('the card is an option of its own', () => {
     assert.equal(board('hlt').renderDisplay(), null);
     assert.equal(board('hlt').readTextScreen(), null);
 });
+
+function linearCard() {
+    const card = new Wired386DXVGA();
+    card.reset(0);
+    const state = card.getState();
+    for (const key of ['seq', 'gc', 'crtc', 'attr']) state.registers[key] = LINEAR[key];
+    state.registers.misc = LINEAR.misc;
+    state.paletteShown = true;
+    card.setState(state);
+    return card;
+}
+
+test('VGA reuse tracks all lanes, plane mask, decoded aperture and palette', () => {
+    const card = linearCard();
+    const base = 0xa0000;
+    card.writeMemory(base, 4, 0x04030201);
+    const first = card.render(0);
+    assert.equal(first.width, 320);
+    card.writeMemory(base, 4, 0x04030201);
+    assert.ok(card.render(0) === first, 'identical dword');
+    card.writeMemory(0xb8000, 1, 0xff);
+    assert.ok(card.render(0) === first, 'outside the aperture');
+    card.write(4, 2);
+    card.write(5, 7);
+    card.writeMemory(base, 4, 0xff030201);
+    assert.equal(card.readMemory(base, 4), 0x04030201);
+    assert.ok(card.render(0) === first, 'fourth plane masked');
+    card.write(5, 15);
+    card.writeMemory(base, 4, 0xff030201);
+    const second = card.render(0);
+    assert.ok(second !== first);
+    assert.equal(card.readMemory(base, 4), 0xff030201);
+    card.write(7, 1);
+    card.write(8, 1);
+    assert.ok(card.render(0) === second, 'DAC indices');
+    card.write(9, 63);
+    assert.ok(card.render(0) !== second, 'DAC data');
+});
+
+test('VGA reuse compares latch results even when CPU data stays constant', () => {
+    const card = linearCard();
+    const base = 0xa0000;
+    card.writeMemory(base, 1, 42);
+    card.readMemory(base, 1);
+    const first = card.render(0);
+    card.write(14, 5);
+    card.write(15, 0x41);
+    card.writeMemory(base, 1, 0);
+    assert.ok(card.render(0) === first, 'latches match');
+    card.readMemory(base + 4, 1);
+    card.writeMemory(base, 1, 0);
+    assert.equal(card.readMemory(base, 1), 0);
+    const second = card.render(0);
+    assert.ok(second !== first);
+    card.write(15, 0x21);
+    assert.ok(card.render(0) !== second, 'shift mode changes scanout');
+});
+
+test('VGA reuse preserves frames across host routing changes and resets on restore', () => {
+    const card = linearCard();
+    const first = card.render(0);
+    const state = card.getState();
+    card.write(14, 6);
+    card.write(15, 13);
+    assert.equal(card.decodes(0xa0000), false);
+    assert.ok(card.render(0) === first);
+    card.write(15, 12);
+    assert.ok(card.render(0) !== first);
+    card.setState(state);
+    assert.deepEqual(card.render(0), first);
+});
+
+test('VGA reuse matches fresh scanout between planar writes and repeated host transfers', () => {
+    const card = linearCard(), fresh = new Wired386DXVGA();
+    card.write(8, 1);
+    for (const component of [63, 0, 0]) card.write(9, component);
+    let previous = card.render(0), reused = 0;
+    for (let i = 0; i < 32; i++) {
+        card.write(4, 2);
+        card.write(5, 1 << (i & 3));
+        card.writeMemory(0xa0000, 4, 0x01010101);
+        const frame = card.render(0);
+        if (previous === frame) reused++;
+        previous = frame;
+        fresh.setState(card.getState());
+        assert.deepEqual(frame, fresh.render(0));
+    }
+    assert.equal(reused, 28);
+});

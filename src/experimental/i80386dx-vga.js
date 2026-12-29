@@ -8,9 +8,9 @@ export const VGA_MEMORY_BASE = 0xa0000;
 const VGA_MEMORY_END = 0xc0000;
 const PLANE_BYTES = 0x10000;
 // Ports as offsets from 3C0h.
-const ATTRIBUTE = 0x00, MISC = 0x02, SEQUENCER_INDEX = 0x04, SEQUENCER = 0x05, DAC_DATA = 0x09, FEATURE = 0x0a,
+const ATTRIBUTE = 0x00, MISC = 0x02, SEQUENCER_INDEX = 0x04, SEQUENCER = 0x05, DAC_READ_INDEX = 0x07, DAC_WRITE_INDEX = 0x08, DAC_DATA = 0x09, FEATURE = 0x0a,
     GRAPHICS_INDEX = 0x0e, GRAPHICS = 0x0f, CRTC_INDEX = 0x14, CRTC = 0x15, STATUS = 0x1a;
-const INDEX_PORTS = new Set([SEQUENCER_INDEX, GRAPHICS_INDEX, CRTC_INDEX]);
+const INDEX_PORTS = new Set([SEQUENCER_INDEX, GRAPHICS_INDEX, CRTC_INDEX, DAC_READ_INDEX, DAC_WRITE_INDEX]);
 // Programs tell cards apart by the registers behind the last one of a VGA.
 const LAST_SEQUENCER = 4, LAST_GRAPHICS = 8, LAST_ATTRIBUTE = 0x14, LAST_CRTC = 0x18;
 const PALETTE_SOURCE = 0x20;
@@ -32,7 +32,6 @@ export class Wired386DXVGA {
     #paletteShown = false;
     #phases = 0;
     #frame = null;
-    #revision = 0;
     #shown = null;
 
     reset(phases) {
@@ -77,7 +76,15 @@ export class Wired386DXVGA {
         // A missing register reads as zero. The write still counts at the attribute port.
         const missing = this.#missing(register);
         if (missing && register === CRTC) return;
+        // The graphics controller routes host accesses. Only shift mode
+        // and text/graphics selection also affect display fetch.
+        const oldGC = register === GRAPHICS ? card.gc[card._gcIndex] : 0;
         card.write(register, missing ? 0 : value);
+        if (register === GRAPHICS) {
+            const mask = card._gcIndex === 5 ? 0x60 : card._gcIndex === 6 ? 1 : 0;
+            if (!((oldGC ^ card.gc[card._gcIndex]) & mask)) return;
+        }
+        if (register === SEQUENCER && (card._seqIndex === 2 || card._seqIndex === 4)) return;
         // The CRTC looks at the whole number: programs which try the registers of other cards write
         // to 33h, and the card's five bits of it would be the length of a row.
         if (register === CRTC_INDEX) card._crtcIndex = value;
@@ -98,7 +105,7 @@ export class Wired386DXVGA {
 
     #changed() {
         this.#frame = null;
-        this.#revision++;
+        this.#shown = null;
     }
 
     /** Whether the card answers a memory cycle at this address. */
@@ -120,8 +127,12 @@ export class Wired386DXVGA {
     }
 
     writeMemory(address, width, value) {
-        for (let i = 0; i < width; i++) this.#memory.write(address + i, (value >>> (i * 8)) & 0xff);
-        this.#revision++;
+        // Once the frame is stale the remaining writes need no comparisons.
+        for (let i = 0; i < width; i++) {
+            const byte = (value >>> (i * 8)) & 0xff;
+            if (!this.#shown) this.#memory.write(address + i, byte);
+            else if (this.#memory.writeChanged(address + i, byte)) this.#shown = null;
+        }
     }
 
     #measureFrame() {
@@ -173,9 +184,9 @@ export class Wired386DXVGA {
         const frame = Math.floor(phases / PHASES_PER_FRAME);
         const cursorOn = !(Math.floor(frame / CURSOR_FRAMES) & 1), blinkOn = !(Math.floor(frame / BLINK_FRAMES) & 1);
         const last = this.#shown;
-        if (last?.revision === this.#revision && (!last.cursor || last.cursorOn === cursorOn) &&
+        if (last && (!last.cursor || last.cursorOn === cursorOn) &&
             (!last.blinks || last.blinkOn === blinkOn)) return last.picture;
-        this.#shown = {revision: this.#revision, cursorOn, blinkOn, ...this.#draw(cursorOn, blinkOn)};
+        this.#shown = {cursorOn, blinkOn, ...this.#draw(cursorOn, blinkOn)};
         return this.#shown.picture;
     }
 
