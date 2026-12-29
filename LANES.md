@@ -1,3 +1,9 @@
+## Wired 386DX VGA register changes — 2026-12-29
+
+Active. Codex at /private/tmp/cw-vga-registers-1229 from dae3949f.
+Own wired VGA register invalidation, cursor wrap and incomplete modes,
+focused VGA tests and P1 notes.
+
 ## Wired 386DX text and planar graphics — 2026-12-29
 
 Done. Codex from 00b24838. Own wired VGA rendering, VGA mode helper,
