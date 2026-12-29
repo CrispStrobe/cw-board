@@ -1,0 +1,305 @@
+{
+  "baseline": "00b24838",
+  "candidate": "commit adding this receipt",
+  "node": "v26.4.0",
+  "command": "nice -n 19 node scripts/bench-i80386dx-vga.mjs <text|planar|linear>",
+  "order": "old new new old old new",
+  "method": "Same script and mode helper for both versions. Warm up for one frame sequence before measuring the next. Guest and rendering times are thread CPU microseconds excluding hashing. Busy host, three samples each.",
+  "workloads": {
+    "text repeated": {
+      "sha256": "cb34bbb57df9f4bc7a7259715f7a1b3ea91a375137c23eadffd83464c8d8ceb1",
+      "frames": 24,
+      "phases": 338305,
+      "fresh": 0,
+      "old_renderUs": [
+        150,
+        237,
+        190
+      ],
+      "old_guestUs": [
+        4572,
+        6229,
+        4900
+      ],
+      "new_renderUs": [
+        243,
+        290,
+        285
+      ],
+      "new_guestUs": [
+        6942,
+        7416,
+        8650
+      ]
+    },
+    "text changing": {
+      "sha256": "54557952b1923c84e2acf1f422b3cd90c685dcbd2f851c96afb11761dee5550c",
+      "frames": 24,
+      "phases": 338305,
+      "fresh": 24,
+      "old_renderUs": [
+        23944,
+        27119,
+        24426
+      ],
+      "old_guestUs": [
+        3965,
+        5560,
+        3379
+      ],
+      "new_renderUs": [
+        18254,
+        19632,
+        22030
+      ],
+      "new_guestUs": [
+        6553,
+        6147,
+        8275
+      ]
+    },
+    "planar repeated": {
+      "sha256": "a42b8bdb889cc610ddd60e0ba9fb2343936cbe82357b65909ed1eccf918ce1ec",
+      "frames": 24,
+      "phases": 338305,
+      "fresh": 0,
+      "old_renderUs": [
+        236,
+        164,
+        181
+      ],
+      "old_guestUs": [
+        7141,
+        4750,
+        5379
+      ],
+      "new_renderUs": [
+        333,
+        284,
+        304
+      ],
+      "new_guestUs": [
+        7769,
+        7797,
+        8107
+      ]
+    },
+    "planar changing": {
+      "sha256": "810faa0f6465fb71fdb91c99fb8b1411d5ff38709ef24108ca524a5157290d5c",
+      "frames": 24,
+      "phases": 338305,
+      "fresh": 24,
+      "old_renderUs": [
+        38459,
+        33455,
+        37487
+      ],
+      "old_guestUs": [
+        5220,
+        4220,
+        6587
+      ],
+      "new_renderUs": [
+        17243,
+        17884,
+        24094
+      ],
+      "new_guestUs": [
+        6738,
+        6739,
+        7867
+      ]
+    },
+    "linear repeated": {
+      "sha256": "34d83664a138d0ff3a70c3fd27f5d771f7eb26113dcd8cc50fb42bc4bea06b5d",
+      "frames": 80,
+      "phases": 567681,
+      "fresh": 0,
+      "old_renderUs": [
+        412,
+        440,
+        419
+      ],
+      "old_guestUs": [
+        9602,
+        8076,
+        11027
+      ],
+      "new_renderUs": [
+        705,
+        540,
+        564
+      ],
+      "new_guestUs": [
+        13775,
+        11593,
+        13669
+      ]
+    },
+    "linear changing": {
+      "sha256": "76139127c0db349ed78cb2cd6e8bfb74fd6ac557d3940a2f8fb5ec83726950ae",
+      "frames": 80,
+      "phases": 567681,
+      "fresh": 80,
+      "old_renderUs": [
+        9996,
+        9431,
+        9201
+      ],
+      "old_guestUs": [
+        14538,
+        11467,
+        13230
+      ],
+      "new_renderUs": [
+        9673,
+        8705,
+        11546
+      ],
+      "new_guestUs": [
+        11403,
+        13543,
+        15606
+      ]
+    }
+  },
+  "repeatedWriteControl": {
+    "method": "Single process per mode with two board modules, one importing the prior renderer. Repeated writes only. Alternate warmed boards in ABBA order four times, then repeat in a fresh process with construction and execution order reversed. All samples reused frames and agreed on phase counts and hashes. Values are guest thread CPU microseconds.",
+    "oldFirst": {
+      "text": {
+        "old": [
+          6275,
+          4771,
+          5829,
+          3572,
+          4189,
+          2948,
+          3000,
+          3237
+        ],
+        "new": [
+          5326,
+          3834,
+          4290,
+          4731,
+          4409,
+          4046,
+          3132,
+          5083
+        ]
+      },
+      "planar": {
+        "old": [
+          5484,
+          4050,
+          3731,
+          3744,
+          3002,
+          3106,
+          2702,
+          2958
+        ],
+        "new": [
+          5237,
+          4709,
+          4491,
+          3659,
+          3986,
+          4238,
+          2780,
+          2428
+        ]
+      },
+      "linear": {
+        "old": [
+          12247,
+          8373,
+          6608,
+          8188,
+          5967,
+          6690,
+          6475,
+          8337
+        ],
+        "new": [
+          9381,
+          9103,
+          6871,
+          7469,
+          8685,
+          7299,
+          6111,
+          8061
+        ]
+      }
+    },
+    "newFirst": {
+      "text": {
+        "new": [
+          5098,
+          4979,
+          5641,
+          4043,
+          4259,
+          5979,
+          4443,
+          4112
+        ],
+        "old": [
+          3781,
+          4354,
+          6672,
+          6503,
+          5724,
+          5205,
+          6281,
+          4784
+        ]
+      },
+      "planar": {
+        "new": [
+          6135,
+          5579,
+          5331,
+          4265,
+          6392,
+          5738,
+          3997,
+          4808
+        ],
+        "old": [
+          6361,
+          5467,
+          5626,
+          5939,
+          4200,
+          5624,
+          4138,
+          4061
+        ]
+      },
+      "linear": {
+        "new": [
+          10582,
+          11054,
+          6961,
+          5819,
+          8253,
+          5072,
+          4969,
+          7146
+        ],
+        "old": [
+          11357,
+          11766,
+          8949,
+          6119,
+          6140,
+          7541,
+          6531,
+          5905
+        ]
+      }
+    }
+  }
+}

@@ -20,6 +20,17 @@ const PHASES_PER_FRAME = Math.round(RTC_PHASES_PER_SECOND / 70);
 // A frame of 80-column text, for registers which describe none.
 const DEFAULT_FRAME = {total: 449, shown: 400, retraceStart: 412, retraceEnd: 414};
 
+// Each bit of a plane byte becomes the low bit of a colour nibble.
+// The leftmost pixel (bit 7) occupies the low nibble of the packed word.
+const SPREAD = new Uint32Array(256);
+for (let value = 0; value < 256; value++) {
+    for (let bit = 0; bit < 8; bit++) SPREAD[value] |= ((value >> (7 - bit)) & 1) << (bit * 4);
+}
+
+function paintEight(row, x, colors, word) {
+    for (let i = 0; i < 8; i++, word >>>= 4) row[x + i] = colors[word & 15];
+}
+
 /**
  * The registers of a VGA on the wired bus, the four planes of its memory and the picture they make.
  * The retrace bits follow from the registers and the board's phases alone, so the card needs no
@@ -214,12 +225,12 @@ export class Wired386DXVGA {
         const pan = direct ? (panned & 7) >> 1 : dots === 9 ? (panned > 7 ? 0 : panned + 1) : panned & 7;
         const packed = direct && (crtc[0x17] & 3) === 3;
         const [a, b, c, d] = planes, {table} = colors;
-        const row = packed && !pan ? null : new Uint8Array(width + perCell);
+        const shifted = pan ? new Uint32Array(width + perCell) : null;
         const cursorAt = (crtc[0x0e] << 8 | crtc[0x0f]) + ((crtc[0x0b] >> 5) & 3);
         const cursorFrom = crtc[0x0a] & 31, cursorTo = crtc[0x0b] & 31, cursorUsed = text && !(crtc[0x0a] & 0x20) && cursorFrom <= cursorTo;
         const blinking = (attr[0x10] & 8) !== 0, wideLines = (attr[0x10] & 4) !== 0;
         const fonts = [(seq[3] & 3) << 14 | (seq[3] & 0x10) << 9, (seq[3] & 0x0c) << 12 | (seq[3] & 0x20) << 8];
-        const enabled = attr[0x12] & 15;
+        const enabled = (attr[0x12] & 15) * 0x11111111;
         let cursor = false, blinks = false;
         for (let y = 0; y < height; y++) {
             const line = y * repeat, split = line > compare;
@@ -242,7 +253,10 @@ export class Wired386DXVGA {
                 }
                 continue;
             }
-            for (let column = 0, x = 0; column < columns + (skip ? 1 : 0); column++, x += perCell) {
+            // Only a panned row needs an extra group and a cropped copy.
+            const row = skip ? shifted : pixels;
+            let x = skip ? 0 : y * width;
+            for (let column = 0; column < columns + (skip ? 1 : 0); column++, x += perCell) {
                 const counter = first + column;
                 let at = (counter << shift) & 0xffff;
                 if (!(crtc[0x17] & 1)) at = (at & ~0x2000) | (inCell & 1) << 13;
@@ -268,30 +282,29 @@ export class Wired386DXVGA {
                             joined = true;
                         }
                     }
-                    for (let bit = 0; bit < 8; bit++) row[x + bit] = glyph & (0x80 >> bit) ? ink : paper;
-                    if (dots === 9) row[x + 8] = joined && glyph & 1 ? ink : paper;
+                    const word = (paper * 0x11111111) ^ (SPREAD[glyph] * (ink ^ paper));
+                    paintEight(row, x, table, word);
+                    if (dots === 9) row[x + 8] = table[joined && glyph & 1 ? ink : paper];
                     continue;
                 }
                 const p2 = planes[2][at], p3 = planes[3][at];
                 if (direct) {
-                    row[x] = p0;
-                    row[x + 1] = p1;
-                    row[x + 2] = p2;
-                    row[x + 3] = p3;
+                    row[x] = table[p0];
+                    row[x + 1] = table[p1];
+                    row[x + 2] = table[p2];
+                    row[x + 3] = table[p3];
                 } else if (paired) {
                     for (let pair = 0; pair < 4; pair++) {
                         const down = 6 - pair * 2;
-                        row[x + pair] = ((p0 >> down) & 3 | ((p2 >> down) & 3) << 2) & enabled;
-                        row[x + 4 + pair] = ((p1 >> down) & 3 | ((p3 >> down) & 3) << 2) & enabled;
+                        row[x + pair] = table[((p0 >> down) & 3 | ((p2 >> down) & 3) << 2) & enabled];
+                        row[x + 4 + pair] = table[((p1 >> down) & 3 | ((p3 >> down) & 3) << 2) & enabled];
                     }
                 } else {
-                    for (let bit = 0; bit < 8; bit++) {
-                        const down = 7 - bit;
-                        row[x + bit] = ((p0 >> down) & 1 | ((p1 >> down) & 1) << 1 | ((p2 >> down) & 1) << 2 | ((p3 >> down) & 1) << 3) & enabled;
-                    }
+                    const word = SPREAD[p0] | SPREAD[p1] << 1 | SPREAD[p2] << 2 | SPREAD[p3] << 3;
+                    paintEight(row, x, table, word & enabled);
                 }
             }
-            for (let x = 0, to = y * width; x < width; x++) pixels[to++] = colors.table[row[x + skip]];
+            if (skip) pixels.set(row.subarray(skip, skip + width), y * width);
         }
         return {picture, cursor, blinks};
     }
