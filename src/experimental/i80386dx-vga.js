@@ -33,6 +33,7 @@ export class Wired386DXVGA {
     #phases = 0;
     #frame = null;
     #shown = null;
+    #palette = null;
 
     reset(phases) {
         this.#card.reset();
@@ -105,6 +106,7 @@ export class Wired386DXVGA {
 
     #changed() {
         this.#frame = null;
+        this.#palette = null;
         this.#shown = null;
     }
 
@@ -200,7 +202,7 @@ export class Wired386DXVGA {
         const repeat = text ? 1 : (crtc[0x17] & 3) === 3 ? double * cell : double;
         const height = Math.floor(lines / repeat);
         const rgba = new Uint8Array(width * height * 4), pixels = new Uint32Array(rgba.buffer);
-        const colors = this.#colors(direct);
+        const colors = this.#palette ??= this.#colors(direct);
         const picture = {mode: modeNumber({text, direct, paired, columns, height, interleaved: !(crtc[0x17] & 1)}), width, height, rgba};
         // A stopped sequencer or CRTC and a palette open to the CPU blank the screen.
         if (seq[1] & 0x20 || (seq[0] & 3) !== 3 || !(crtc[0x17] & 0x80) || !this.#paletteShown) {
@@ -210,7 +212,9 @@ export class Wired386DXVGA {
         const compare = crtc[0x18] | (crtc[7] & 0x10) << 4 | (crtc[9] & 0x40) << 3;
         const panned = attr[0x13] & 15, bytePan = (crtc[8] >> 5) & 3;
         const pan = direct ? (panned & 7) >> 1 : dots === 9 ? (panned > 7 ? 0 : panned + 1) : panned & 7;
-        const row = new Uint8Array(width + perCell);
+        const packed = direct && (crtc[0x17] & 3) === 3;
+        const [a, b, c, d] = planes, {table} = colors;
+        const row = packed && !pan ? null : new Uint8Array(width + perCell);
         const cursorAt = (crtc[0x0e] << 8 | crtc[0x0f]) + ((crtc[0x0b] >> 5) & 3);
         const cursorFrom = crtc[0x0a] & 31, cursorTo = crtc[0x0b] & 31, cursorUsed = text && !(crtc[0x0a] & 0x20) && cursorFrom <= cursorTo;
         const blinking = (attr[0x10] & 8) !== 0, wideLines = (attr[0x10] & 4) !== 0;
@@ -224,6 +228,20 @@ export class Wired386DXVGA {
             const still = split && (attr[0x10] & 0x20) !== 0;
             const first = (split ? 0 : start) + Math.floor(scan / (double * cell)) * pitch + (still ? 0 : bytePan);
             const skip = still ? 0 : pan;
+            // In 256-colour mode with ordinary address lines, each
+            // plane group yields four pixels. Skip the intermediate row
+            // and second palette pass whenever the row needs no shift.
+            if (packed && !skip) {
+                let to = y * width;
+                for (let column = 0; column < columns; column++) {
+                    const at = ((first + column) << shift) & 0xffff;
+                    pixels[to++] = table[a[at]];
+                    pixels[to++] = table[b[at]];
+                    pixels[to++] = table[c[at]];
+                    pixels[to++] = table[d[at]];
+                }
+                continue;
+            }
             for (let column = 0, x = 0; column < columns + (skip ? 1 : 0); column++, x += perCell) {
                 const counter = first + column;
                 let at = (counter << shift) & 0xffff;
