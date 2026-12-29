@@ -2,7 +2,7 @@
 
 Active. Codex at /private/tmp/cw-dx-slices-1229 from 470621d7.
 Check instruction fetches after guest writes to text memory and on restored
-banks. Own the direct memory adapter, focused cache tests and P1 notes.
+banks. Own the direct memory adapter, wired CGA renderer, focused cache tests and P1 notes.
 
 ## Wired 386DX phase batches without snapshots — 2026-12-28
 
