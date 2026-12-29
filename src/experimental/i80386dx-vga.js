@@ -8,9 +8,12 @@ export const VGA_MEMORY_BASE = 0xa0000;
 const VGA_MEMORY_END = 0xc0000;
 const PLANE_BYTES = 0x10000;
 // Ports as offsets from 3C0h.
-const ATTRIBUTE = 0x00, MISC = 0x02, SEQUENCER_INDEX = 0x04, SEQUENCER = 0x05, DAC_READ_INDEX = 0x07, DAC_WRITE_INDEX = 0x08, DAC_DATA = 0x09, FEATURE = 0x0a,
+const ATTRIBUTE = 0x00, MISC = 0x02, SEQUENCER_INDEX = 0x04, SEQUENCER = 0x05, DAC_MASK = 0x06, DAC_DATA = 0x09, FEATURE = 0x0a,
     GRAPHICS_INDEX = 0x0e, GRAPHICS = 0x0f, CRTC_INDEX = 0x14, CRTC = 0x15, STATUS = 0x1a;
-const INDEX_PORTS = new Set([SEQUENCER_INDEX, GRAPHICS_INDEX, CRTC_INDEX, DAC_READ_INDEX, DAC_WRITE_INDEX]);
+// Registers read by #measureFrame and #draw respectively. Timing changes
+// must reach status reads even when they leave the current picture intact.
+const TIMING = new Set([0, 1, 6, 7, 0x10, 0x11, 0x12]);
+const SCANOUT = new Set([1, 7, 8, 9, 0x0c, 0x0d, 0x12, 0x13, 0x14, 0x17, 0x18]);
 // Programs tell cards apart by the registers behind the last one of a VGA.
 const LAST_SEQUENCER = 4, LAST_GRAPHICS = 8, LAST_ATTRIBUTE = 0x14, LAST_CRTC = 0x18;
 const PALETTE_SOURCE = 0x20;
@@ -29,6 +32,20 @@ for (let value = 0; value < 256; value++) {
 
 function paintEight(row, x, colors, word) {
     for (let i = 0; i < 8; i++, word >>>= 4) row[x + i] = colors[word & 15];
+}
+
+// Reuse one line descriptor per frame or text read. The CRTC can restart
+// the display mid-frame and substitute scan bits for address lines 13/14.
+function locateLine(layout, line, out) {
+    const split = line > layout.compare;
+    const scan = split ? line - layout.compare - 1 : line + layout.preset;
+    const inCell = Math.floor((scan % layout.rowHeight) / layout.double);
+    const still = split && layout.resetPan;
+    out.first = (split ? 0 : layout.start) + Math.floor(scan / layout.rowHeight) * layout.pitch +
+        (still ? 0 : layout.bytePan);
+    out.inCell = inCell;
+    out.bank = (inCell << 13) & layout.scanMask;
+    out.still = still;
 }
 
 /**
@@ -79,7 +96,7 @@ export class Wired386DXVGA {
 
     write(register, value) {
         const card = this.#card;
-        if (register === ATTRIBUTE && card._attrFlipFlop === 0) this.#paletteShown = (value & PALETTE_SOURCE) !== 0;
+        value &= 0xff;
         if (register === CRTC && card._crtcIndex < 8 && card.crtc[0x11] & 0x80) {
             // Locked registers. Only the top bit of the line compare gets through.
             if (card._crtcIndex !== 7) return;
@@ -88,19 +105,62 @@ export class Wired386DXVGA {
         // A missing register reads as zero. The write still counts at the attribute port.
         const missing = this.#missing(register);
         if (missing && register === CRTC) return;
-        // The graphics controller routes host accesses. Only shift mode
-        // and text/graphics selection also affect display fetch.
-        const oldGC = register === GRAPHICS ? card.gc[card._gcIndex] : 0;
+        // A no-op for scanout can still advance an index, change host
+        // routing or toggle a flip-flop. Always perform the port write.
+        if (!missing) this.#invalidateWrite(register, value);
         card.write(register, missing ? 0 : value);
-        if (register === GRAPHICS) {
-            const mask = card._gcIndex === 5 ? 0x60 : card._gcIndex === 6 ? 1 : 0;
-            if (!((oldGC ^ card.gc[card._gcIndex]) & mask)) return;
-        }
-        if (register === SEQUENCER && (card._seqIndex === 2 || card._seqIndex === 4)) return;
-        // The CRTC looks at the whole number: programs which try the registers of other cards write
-        // to 33h, and the card's five bits of it would be the length of a row.
+        // Keep the full index. Programs probe non-VGA registers like 33h.
         if (register === CRTC_INDEX) card._crtcIndex = value;
-        if (!INDEX_PORTS.has(register)) this.#changed();
+    }
+
+    #invalidateWrite(register, value) {
+        const card = this.#card;
+        switch (register) {
+            case MISC:
+                if ((card.misc ^ value) & 12) this.#frame = null;
+                return;
+            case CRTC: {
+                const index = card._crtcIndex;
+                if (card.crtc[index] === value) return;
+                if (TIMING.has(index)) this.#frame = null;
+                const cursor = index === 10 || index === 11 || index === 14 || index === 15;
+                if (SCANOUT.has(index) || (cursor && !(card.gc[6] & 1))) this.#shown = null;
+                return;
+            }
+            case SEQUENCER: {
+                const index = card._seqIndex, changed = card.seq[index] ^ value;
+                if (index === 1 && (changed & 9)) this.#frame = null;
+                if ((index === 0 && (changed & 3)) || (index === 1 && (changed & 0x21)) ||
+                    (index === 3 && changed && !(card.gc[6] & 1))) this.#shown = null;
+                return;
+            }
+            case GRAPHICS: {
+                const index = card._gcIndex;
+                const mask = index === 5 ? 0x60 : index === 6 ? 1 : 0;
+                if (!((card.gc[index] ^ value) & mask)) return;
+                break;
+            }
+            case ATTRIBUTE:
+                if (!card._attrFlipFlop) {
+                    const visible = (value & PALETTE_SOURCE) !== 0;
+                    if (visible !== this.#paletteShown) this.#shown = null;
+                    this.#paletteShown = visible;
+                    return;
+                }
+                if (card.attr[card._attrIndex] === value) return;
+                break;
+            case DAC_MASK:
+                if (card.dacMask === value) return;
+                break;
+            case DAC_DATA:
+                if (card.dac[card._dacWriteIndex * 3 + card._dacPhase] === (value & 63)) return;
+                break;
+            default:
+                return;
+        }
+        // Colour mapping can change independently of the retrace clock.
+        this.#palette = null;
+        this.#shown = null;
     }
 
     /** Whether a data write goes to a number which a VGA has no register for. */
@@ -177,15 +237,33 @@ export class Wired386DXVGA {
         const double = crtc[9] & 0x80 ? 2 : 1, cell = (crtc[9] & 31) + 1;
         const start = crtc[0x0c] << 8 | crtc[0x0d];
         const shift = crtc[0x14] & 0x40 ? 2 : crtc[0x17] & 0x40 ? 0 : 1;
-        return {text, dots, lines, double, cell, start, shift, columns: crtc[1] + 1, pitch: crtc[0x13] * 2};
+        const compare = crtc[0x18] | (crtc[7] & 0x10) << 4 | (crtc[9] & 0x40) << 3;
+        const scanMask = (~crtc[0x17] & 3) << 13;
+        return {
+            text, dots, lines, double, cell, start, shift, compare, scanMask, addressMask: 0xffff ^ scanMask,
+            columns: crtc[1] + 1, pitch: crtc[0x13] * 2, rowHeight: double * cell,
+            preset: (crtc[8] & 31) * double, bytePan: (crtc[8] >> 5) & 3,
+            resetPan: (this.#card.attr[0x10] & 0x20) !== 0
+        };
     }
 
-    /** The codes of the characters on the screen, row by row, or null in a graphics mode. */
+    /** Sample the first scan line of each full character row. A partially
+     * panned leading glyph still belongs to the first column. */
     get text() {
-        const {text, lines, double, cell, start, shift, columns, pitch} = this.#layout;
+        const layout = this.#layout;
+        const {text, lines, rowHeight, shift, columns, addressMask} = layout;
         if (!text || !this.#card.crtc[1]) return null;
-        return Array.from({length: Math.floor(lines / (double * cell))}, (_, row) => Array.from({length: columns}, (__, column) =>
-            this.#memory.planes[0][((start + row * pitch + column) << shift) & 0xffff]));
+        const codes = this.#memory.planes[0], location = {};
+        const rows = new Array(Math.floor(lines / rowHeight));
+        for (let row = 0; row < rows.length; row++) {
+            locateLine(layout, row * rowHeight, location);
+            const cells = new Array(columns);
+            for (let column = 0; column < columns; column++) {
+                cells[column] = codes[(((location.first + column) << shift) & addressMask) | location.bank];
+            }
+            rows[row] = cells;
+        }
+        return rows;
     }
 
     /**
@@ -205,13 +283,16 @@ export class Wired386DXVGA {
 
     #draw(cursorOn, blinkOn) {
         const {crtc, seq, gc, attr} = this.#card, {planes} = this.#memory, layout = this.#layout;
-        const {text, dots, lines, double, cell, start, shift, columns, pitch} = layout;
+        const {text, dots, lines, double, cell, shift, columns, addressMask} = layout;
         const direct = !text && (gc[5] & 0x40) !== 0, paired = !text && !direct && (gc[5] & 0x20) !== 0;
         const perCell = direct ? 4 : dots;
         const width = columns * perCell;
         // Lines which a graphics mode only repeats are left out.
         const repeat = text ? 1 : (crtc[0x17] & 3) === 3 ? double * cell : double;
         const height = Math.floor(lines / repeat);
+        // A guest may program vertical display end before the scan repeat.
+        // A zero-height ImageData would throw in the Controller.
+        if (!height) return {picture: null};
         const rgba = new Uint8Array(width * height * 4), pixels = new Uint32Array(rgba.buffer);
         const colors = this.#palette ??= this.#colors(direct);
         const picture = {mode: modeNumber({text, direct, paired, columns, height, interleaved: !(crtc[0x17] & 1)}), width, height, rgba};
@@ -220,24 +301,21 @@ export class Wired386DXVGA {
             pixels.fill(colors.black);
             return {picture};
         }
-        const compare = crtc[0x18] | (crtc[7] & 0x10) << 4 | (crtc[9] & 0x40) << 3;
-        const panned = attr[0x13] & 15, bytePan = (crtc[8] >> 5) & 3;
+        const location = {};
+        const panned = attr[0x13] & 15;
         const pan = direct ? (panned & 7) >> 1 : dots === 9 ? (panned > 7 ? 0 : panned + 1) : panned & 7;
         const packed = direct && (crtc[0x17] & 3) === 3;
         const [a, b, c, d] = planes, {table} = colors;
         const shifted = pan ? new Uint32Array(width + perCell) : null;
-        const cursorAt = (crtc[0x0e] << 8 | crtc[0x0f]) + ((crtc[0x0b] >> 5) & 3);
+        const cursorAt = ((crtc[0x0e] << 8 | crtc[0x0f]) + ((crtc[0x0b] >> 5) & 3)) & 0xffff;
         const cursorFrom = crtc[0x0a] & 31, cursorTo = crtc[0x0b] & 31, cursorUsed = text && !(crtc[0x0a] & 0x20) && cursorFrom <= cursorTo;
         const blinking = (attr[0x10] & 8) !== 0, wideLines = (attr[0x10] & 4) !== 0;
         const fonts = [(seq[3] & 3) << 14 | (seq[3] & 0x10) << 9, (seq[3] & 0x0c) << 12 | (seq[3] & 0x20) << 8];
         const enabled = (attr[0x12] & 15) * 0x11111111;
         let cursor = false, blinks = false;
         for (let y = 0; y < height; y++) {
-            const line = y * repeat, split = line > compare;
-            const scan = split ? line - compare - 1 : line + (crtc[8] & 31) * double;
-            const inCell = Math.floor((scan % (double * cell)) / double);
-            const still = split && (attr[0x10] & 0x20) !== 0;
-            const first = (split ? 0 : start) + Math.floor(scan / (double * cell)) * pitch + (still ? 0 : bytePan);
+            locateLine(layout, y * repeat, location);
+            const {first, inCell, still, bank} = location;
             const skip = still ? 0 : pan;
             // In 256-colour mode with ordinary address lines, each
             // plane group yields four pixels. Skip the intermediate row
@@ -258,9 +336,7 @@ export class Wired386DXVGA {
             let x = skip ? 0 : y * width;
             for (let column = 0; column < columns + (skip ? 1 : 0); column++, x += perCell) {
                 const counter = first + column;
-                let at = (counter << shift) & 0xffff;
-                if (!(crtc[0x17] & 1)) at = (at & ~0x2000) | (inCell & 1) << 13;
-                if (!(crtc[0x17] & 2)) at = (at & ~0x4000) | (inCell & 2) << 13;
+                const at = ((counter << shift) & addressMask) | bank;
                 const p0 = planes[0][at], p1 = planes[1][at];
                 if (text) {
                     let ink = p1 & 15, paper = p1 >> 4;
@@ -274,7 +350,7 @@ export class Wired386DXVGA {
                     let glyph = planes[2][fonts[(p1 >> 3) & 1] + p0 * 32 + inCell];
                     // Line-drawing characters reach into the ninth column, and so does the cursor.
                     let joined = wideLines && p0 >= 0xc0 && p0 < 0xe0;
-                    if (cursorUsed && counter === cursorAt && inCell >= cursorFrom && inCell <= cursorTo) {
+                    if (cursorUsed && (counter & 0xffff) === cursorAt && inCell >= cursorFrom && inCell <= cursorTo) {
                         cursor = true;
                         if (cursorOn) {
                             glyph = 0xff;

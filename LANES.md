@@ -7,9 +7,15 @@ focused workflow checks. Preserve manual and labeled acceptance runs.
 
 ## Wired 386DX VGA register changes — 2026-12-29
 
-Active. Codex at /private/tmp/cw-vga-registers-1229 from dae3949f.
-Own wired VGA register invalidation, cursor wrap and incomplete modes,
-focused VGA tests and P1 notes.
+Done. Codex from dae3949f. Fixed cursor wrap and incomplete modes and
+separated register invalidation for retrace, colour and scanout. All 52
+wired VGA, video BIOS and VGA memory checks passed locally. The first
+four regression cases failed on the parent. See PLAN.md for frame reuse.
+
+Follow-up in the same lane from 2f0705fa. All nine additional text
+readback cases failed before sharing the scan line calculation and passed
+afterwards. A comparison of 192 frames matched the previous renderer.
+The 52-test run above predates the follow-up.
 
 ## Wired 386DX text and planar graphics — 2026-12-29
 

@@ -629,3 +629,145 @@ test('planar and paired scanout crop shifted rows under all plane masks', () => 
         }
     }
 });
+
+test('VGA cursor follows the wrapped text address, including skew', () => {
+    const card = modeCard(TEXT), state = card.getState();
+    const {crtc, dac} = state.registers;
+    crtc[12] = crtc[13] = 255; // start at FFFFh, cursor at zero
+    state.planes[1][0] = 1;
+    dac[3] = 63;
+    card.setState(state);
+    const dot = () => card.render(0).rgba[(13 * 720 + 9) * 4];
+    assert.equal(dot(), 255);
+    crtc[14] = crtc[15] = 255;
+    crtc[11] |= 32;
+    card.setState(state);
+    assert.equal(dot(), 255);
+});
+
+test('VGA transient mode without a complete output row does not publish an invalid image', () => {
+    const card = modeCard(LINEAR);
+    const state = card.getState();
+    state.registers.crtc[7] &= ~0x42;
+    state.registers.crtc[18] = 0;
+    card.setState(state);
+    assert.ok(card.render(0) === null);
+    card.write(20, 18);
+    card.write(21, 1);
+    assert.equal(card.render(0).height, 1);
+});
+
+test('VGA port rewrites preserve the frame and still advance palette ports', () => {
+    const card = modeCard(TEXT), first = card.render(0);
+    const {dac, dacMask} = card.getState().registers;
+    for (const [port, value] of [[20, 14], [21, 0], [4, 1], [5, 0], [6, dacMask],
+        [0, 0x23], [0, 3], [8, 0], [9, dac[0] | 192], [9, dac[1]], [9, dac[2]]]) {
+        card.write(port, value);
+        assert.ok(card.render(0) === first, 'port ' + port);
+    }
+    assert.equal(card.peek(8), 1);
+    card.write(0, 0x23);
+    card.write(0, 4);
+    assert.equal(card.peek(1), 4);
+    assert.ok(card.render(0) !== first);
+});
+
+test('VGA port timing and graphics-mode cursor writes leave pixels alone', () => {
+    const card = modeCard(LINEAR), first = card.render(0);
+    for (const [port, value] of [[2, 0x67], [20, 0], [21, 100], [20, 15], [21, 42], [4, 3], [5, 4]]) {
+        card.write(port, value);
+        assert.ok(card.render(0) === first, 'port ' + port);
+    }
+    card.write(20, 13);
+    card.write(21, 1);
+    assert.ok(card.render(0) !== first);
+});
+
+test('VGA port changes agree with fresh scanout and retrace timing across modes', () => {
+    const fresh = new Wired386DXVGA();
+    for (const mode of [TEXT, PLANAR, LINEAR]) {
+        const card = modeCard(mode), state = card.getState();
+        const {crtc, dac} = state.registers;
+        crtc[1] = 7;
+        crtc[7] &= ~0x42;
+        crtc[18] = 31;
+        crtc[17] &= 0x7f;
+        state.planes.forEach((plane, lane) => {
+            for (let i = 0; i < plane.length; i++) plane[i] = i * 19 + lane * 47;
+        });
+        for (let i = 0; i < dac.length; i++) dac[i] = (i * 13) & 63;
+        card.setState(state);
+        card.render(0);
+        card.peek(0x1a);
+        const check = () => {
+            fresh.setState(card.getState());
+            const cached = card.render(0), expected = fresh.render(0);
+            assert.deepEqual(cached, expected);
+            for (let phase = 0; phase < 500000; phase += 1031) {
+                card.sync(phase);
+                fresh.sync(phase);
+                assert.equal(card.peek(0x1a), fresh.peek(0x1a));
+            }
+        };
+        for (const [port, index, value] of [
+            [20, 0, 72], [20, 1, 9], [20, 6, 90], [20, 7, 0], [20, 16, 50], [20, 17, 7],
+            [20, 18, 19], [4, 1, 9], [4, 3, 5], [20, 13, 1], [20, 15, 2], [20, 8, 33],
+            [20, 24, 7], [20, 23, 0xe3], [14, 5, 0x40], [14, 6, 5], [4, 0, 0], [4, 0, 3]
+        ]) {
+            card.write(port, index);
+            card.write(port + 1, value);
+            check();
+        }
+        for (const [port, value] of [[2, 0x63], [2, 0x67], [6, 7], [0, 3], [0, 1], [0, 0x20]]) {
+            card.write(port, value);
+            check();
+        }
+    }
+});
+
+test('VGA readback follows guest byte panning and a fixed status row on the wired PC', () => {
+    const mode = {...TEXT, crtc: [...TEXT.crtc], attr: [...TEXT.attr]};
+    mode.crtc[7] &= ~0x10;
+    mode.crtc[9] &= ~0x40;
+    mode.crtc[24] = 15; // restart at address zero after the first character row
+    mode.crtc[13] = 4;
+    mode.crtc[8] = 32; // pan the top by one character
+    mode.attr[16] |= 0x20;
+    const wired = run(`
+        ${enter(mode)}
+        mov ax,0b800h
+        mov es,ax
+        mov word ptr es:[0],2242h
+        mov word ptr es:[8],3343h
+        mov word ptr es:[10],1141h`);
+    const {rgba, width} = wired.renderDisplay();
+    assert.equal(rgba[0] >> 2, 1);
+    assert.equal(rgba[16 * width * 4] >> 2, 2);
+    assert.deepEqual(wired.readTextScreen().slice(0, 2).map(row => row[0]), ['A', 'B']);
+});
+
+for (const [name, registers, row, address, fixed] of [
+    ['byte pan with wrap', {8: 64, 12: 255, 13: 255}, 0, 2],
+    ['preset row scan', {8: 16}, 0, 160],
+    ['double scan', {8: 16, 9: 0xcf}, 1, 320],
+    ['split retaining pan', {7: 15, 8: 32, 9: 15, 24: 15}, 1, 2],
+    ['split resetting pan', {7: 15, 8: 32, 9: 15, 24: 15}, 1, 0, true],
+    ['scan bits on address lines 13 and 14', {8: 3, 23: 0xa0}, 0, 0x6000],
+    ['byte addressing', {8: 32, 23: 0xe3}, 0, 1],
+    ['doubleword addressing', {8: 32, 20: 0x40}, 0, 4]
+]) {
+    test('VGA readback matches the first visible cell with ' + name, () => {
+        const card = modeCard(TEXT), state = card.getState();
+        const {crtc, attr, dac} = state.registers;
+        Object.assign(crtc, registers);
+        if (fixed) attr[16] |= 0x20;
+        dac[3] = 63;
+        state.planes[0][address] = 65;
+        state.planes[1][address] = 0x11;
+        card.setState(state);
+        const frame = card.render(0);
+        const line = row * 16 * (crtc[9] & 128 ? 2 : 1);
+        assert.equal(frame.rgba[line * frame.width * 4], 255);
+        assert.equal(card.text[row][0], 65);
+    });
+}
