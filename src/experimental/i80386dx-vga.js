@@ -8,9 +8,9 @@ export const VGA_MEMORY_BASE = 0xa0000;
 const VGA_MEMORY_END = 0xc0000;
 const PLANE_BYTES = 0x10000;
 // Ports as offsets from 3C0h.
-const ATTRIBUTE = 0x00, MISC = 0x02, SEQUENCER_INDEX = 0x04, SEQUENCER = 0x05, DAC_DATA = 0x09, FEATURE = 0x0a,
+const ATTRIBUTE = 0x00, MISC = 0x02, SEQUENCER_INDEX = 0x04, SEQUENCER = 0x05, DAC_READ_INDEX = 0x07, DAC_WRITE_INDEX = 0x08, DAC_DATA = 0x09, FEATURE = 0x0a,
     GRAPHICS_INDEX = 0x0e, GRAPHICS = 0x0f, CRTC_INDEX = 0x14, CRTC = 0x15, STATUS = 0x1a;
-const INDEX_PORTS = new Set([SEQUENCER_INDEX, GRAPHICS_INDEX, CRTC_INDEX]);
+const INDEX_PORTS = new Set([SEQUENCER_INDEX, GRAPHICS_INDEX, CRTC_INDEX, DAC_READ_INDEX, DAC_WRITE_INDEX]);
 // Programs tell cards apart by the registers behind the last one of a VGA.
 const LAST_SEQUENCER = 4, LAST_GRAPHICS = 8, LAST_ATTRIBUTE = 0x14, LAST_CRTC = 0x18;
 const PALETTE_SOURCE = 0x20;
@@ -32,8 +32,8 @@ export class Wired386DXVGA {
     #paletteShown = false;
     #phases = 0;
     #frame = null;
-    #revision = 0;
     #shown = null;
+    #palette = null;
 
     reset(phases) {
         this.#card.reset();
@@ -77,7 +77,15 @@ export class Wired386DXVGA {
         // A missing register reads as zero. The write still counts at the attribute port.
         const missing = this.#missing(register);
         if (missing && register === CRTC) return;
+        // The graphics controller routes host accesses. Only shift mode
+        // and text/graphics selection also affect display fetch.
+        const oldGC = register === GRAPHICS ? card.gc[card._gcIndex] : 0;
         card.write(register, missing ? 0 : value);
+        if (register === GRAPHICS) {
+            const mask = card._gcIndex === 5 ? 0x60 : card._gcIndex === 6 ? 1 : 0;
+            if (!((oldGC ^ card.gc[card._gcIndex]) & mask)) return;
+        }
+        if (register === SEQUENCER && (card._seqIndex === 2 || card._seqIndex === 4)) return;
         // The CRTC looks at the whole number: programs which try the registers of other cards write
         // to 33h, and the card's five bits of it would be the length of a row.
         if (register === CRTC_INDEX) card._crtcIndex = value;
@@ -98,7 +106,8 @@ export class Wired386DXVGA {
 
     #changed() {
         this.#frame = null;
-        this.#revision++;
+        this.#palette = null;
+        this.#shown = null;
     }
 
     /** Whether the card answers a memory cycle at this address. */
@@ -120,8 +129,12 @@ export class Wired386DXVGA {
     }
 
     writeMemory(address, width, value) {
-        for (let i = 0; i < width; i++) this.#memory.write(address + i, (value >>> (i * 8)) & 0xff);
-        this.#revision++;
+        // Once the frame is stale the remaining writes need no comparisons.
+        for (let i = 0; i < width; i++) {
+            const byte = (value >>> (i * 8)) & 0xff;
+            if (!this.#shown) this.#memory.write(address + i, byte);
+            else if (this.#memory.writeChanged(address + i, byte)) this.#shown = null;
+        }
     }
 
     #measureFrame() {
@@ -173,9 +186,9 @@ export class Wired386DXVGA {
         const frame = Math.floor(phases / PHASES_PER_FRAME);
         const cursorOn = !(Math.floor(frame / CURSOR_FRAMES) & 1), blinkOn = !(Math.floor(frame / BLINK_FRAMES) & 1);
         const last = this.#shown;
-        if (last?.revision === this.#revision && (!last.cursor || last.cursorOn === cursorOn) &&
+        if (last && (!last.cursor || last.cursorOn === cursorOn) &&
             (!last.blinks || last.blinkOn === blinkOn)) return last.picture;
-        this.#shown = {revision: this.#revision, cursorOn, blinkOn, ...this.#draw(cursorOn, blinkOn)};
+        this.#shown = {cursorOn, blinkOn, ...this.#draw(cursorOn, blinkOn)};
         return this.#shown.picture;
     }
 
@@ -189,7 +202,7 @@ export class Wired386DXVGA {
         const repeat = text ? 1 : (crtc[0x17] & 3) === 3 ? double * cell : double;
         const height = Math.floor(lines / repeat);
         const rgba = new Uint8Array(width * height * 4), pixels = new Uint32Array(rgba.buffer);
-        const colors = this.#colors(direct);
+        const colors = this.#palette ??= this.#colors(direct);
         const picture = {mode: modeNumber({text, direct, paired, columns, height, interleaved: !(crtc[0x17] & 1)}), width, height, rgba};
         // A stopped sequencer or CRTC and a palette open to the CPU blank the screen.
         if (seq[1] & 0x20 || (seq[0] & 3) !== 3 || !(crtc[0x17] & 0x80) || !this.#paletteShown) {
@@ -199,7 +212,9 @@ export class Wired386DXVGA {
         const compare = crtc[0x18] | (crtc[7] & 0x10) << 4 | (crtc[9] & 0x40) << 3;
         const panned = attr[0x13] & 15, bytePan = (crtc[8] >> 5) & 3;
         const pan = direct ? (panned & 7) >> 1 : dots === 9 ? (panned > 7 ? 0 : panned + 1) : panned & 7;
-        const row = new Uint8Array(width + perCell);
+        const packed = direct && (crtc[0x17] & 3) === 3;
+        const [a, b, c, d] = planes, {table} = colors;
+        const row = packed && !pan ? null : new Uint8Array(width + perCell);
         const cursorAt = (crtc[0x0e] << 8 | crtc[0x0f]) + ((crtc[0x0b] >> 5) & 3);
         const cursorFrom = crtc[0x0a] & 31, cursorTo = crtc[0x0b] & 31, cursorUsed = text && !(crtc[0x0a] & 0x20) && cursorFrom <= cursorTo;
         const blinking = (attr[0x10] & 8) !== 0, wideLines = (attr[0x10] & 4) !== 0;
@@ -213,6 +228,20 @@ export class Wired386DXVGA {
             const still = split && (attr[0x10] & 0x20) !== 0;
             const first = (split ? 0 : start) + Math.floor(scan / (double * cell)) * pitch + (still ? 0 : bytePan);
             const skip = still ? 0 : pan;
+            // In 256-colour mode with ordinary address lines, each
+            // plane group yields four pixels. Skip the intermediate row
+            // and second palette pass whenever the row needs no shift.
+            if (packed && !skip) {
+                let to = y * width;
+                for (let column = 0; column < columns; column++) {
+                    const at = ((first + column) << shift) & 0xffff;
+                    pixels[to++] = table[a[at]];
+                    pixels[to++] = table[b[at]];
+                    pixels[to++] = table[c[at]];
+                    pixels[to++] = table[d[at]];
+                }
+                continue;
+            }
             for (let column = 0, x = 0; column < columns + (skip ? 1 : 0); column++, x += perCell) {
                 const counter = first + column;
                 let at = (counter << shift) & 0xffff;

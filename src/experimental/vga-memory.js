@@ -131,6 +131,15 @@ export class VGAMemory {
 
     /** Return false when the selected VGA aperture does not decode address. */
     write(address, value) {
+        return this._write(address, value, false);
+    }
+
+    /** Perform the same bus write but report whether a plane byte changed. */
+    writeChanged(address, value) {
+        return this._write(address, value, true);
+    }
+
+    _write(address, value, compare) {
         if (!Number.isInteger(address) || address < 0xa0000 || address > 0xbffff) return false;
         const { misc, seq, gc } = this._registers();
         if ((misc & 0x02) === 0) return false;
@@ -142,6 +151,7 @@ export class VGAMemory {
         const rotated = rotateRight8(value, gc[3] & 7);
         const operation = (gc[3] >>> 3) & 3;
         const registerMask = gc[8];
+        let changed = false;
 
         for (let plane = 0; plane < 4; plane++) {
             if ((mapMask & (1 << plane)) === 0) continue;
@@ -150,10 +160,14 @@ export class VGAMemory {
 
             let source;
             let bitMask = registerMask;
+            const bytes = this.planes[plane];
+            if (writeMode === 1) {
+                const latch = this.latches[plane];
+                if (compare && bytes[route.index] !== latch) changed = true;
+                bytes[route.index] = latch;
+                continue;
+            }
             switch (writeMode) {
-                case 1:
-                    this.planes[plane][route.index] = this.latches[plane];
-                    continue;
                 case 2:
                     source = value & (1 << plane) ? 0xff : 0x00;
                     break;
@@ -168,11 +182,13 @@ export class VGAMemory {
                     break;
             }
             const combined = raster(source, this.latches[plane], operation);
-            this.planes[plane][route.index] = byte(
+            const result = byte(
                 (combined & bitMask) | (this.latches[plane] & byte(~bitMask)),
             );
+            if (compare && bytes[route.index] !== result) changed = true;
+            bytes[route.index] = result;
         }
-        return true;
+        return !compare || changed;
     }
 
     getState() {

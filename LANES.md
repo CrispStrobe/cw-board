@@ -1,7 +1,16 @@
+## Wired 386DX VGA scanout — 2026-12-29
+
+Done. Codex from 4296eef3. Direct palette lookup for unshifted 256-colour
+rows, cached palette and a running guest benchmark. All 45 focused checks
+passed including wrap, split, panning, DAC updates and mask changes.
+See PLAN.md for the three interleaved comparisons.
+
 ## Wired 386DX VGA frame reuse — 2026-12-29
 
-Active. Codex at /private/tmp/cw-vga-1229 from e0687320. Own wired VGA,
+Done. Codex at /private/tmp/cw-vga-1229 from e0687320. Own wired VGA,
 VGA memory write reporting, focused VGA tests and P1 notes.
+Passed 43 distinct checks across wired VGA, VGA BIOS and plane memory.
+The repeated-write test reused 28 of 32 frames with exact pixel agreement.
 
 ## Wired 386DX instruction cache and text RAM — 2026-12-29
 

@@ -1,0 +1,133 @@
+{
+  "command": "nice -n 19 node scripts/bench-i80386dx-vga.mjs",
+  "node": "v26.4.0",
+  "baseline": "9668faf8",
+  "reuse": "4296eef3",
+  "candidate": "renderer in the commit adding this receipt",
+  "method": "Three interleaved runs per variant on a busy Mac. Each used the same benchmark and helper, replacing only i80386dx-vga.js and vga-memory.js. Thread CPU microseconds exclude hashing.",
+  "phases": 567681,
+  "frames": 80,
+  "digests": {
+    "repeated": "34d83664a138d0ff3a70c3fd27f5d771f7eb26113dcd8cc50fb42bc4bea06b5d",
+    "animated": "76139127c0db349ed78cb2cd6e8bfb74fd6ac557d3940a2f8fb5ec83726950ae"
+  },
+  "runs": [
+    {
+      "variant": "candidate",
+      "repeated": {
+        "renderUs": 516,
+        "guestUs": 11589,
+        "fresh": 0
+      },
+      "animated": {
+        "renderUs": 11825,
+        "guestUs": 12783,
+        "fresh": 80
+      }
+    },
+    {
+      "variant": "4296eef3",
+      "repeated": {
+        "renderUs": 439,
+        "guestUs": 11973,
+        "fresh": 0
+      },
+      "animated": {
+        "renderUs": 32272,
+        "guestUs": 14122,
+        "fresh": 80
+      }
+    },
+    {
+      "variant": "9668faf8",
+      "repeated": {
+        "renderUs": 31368,
+        "guestUs": 11055,
+        "fresh": 80
+      },
+      "animated": {
+        "renderUs": 32030,
+        "guestUs": 13852,
+        "fresh": 80
+      }
+    },
+    {
+      "variant": "9668faf8",
+      "repeated": {
+        "renderUs": 39398,
+        "guestUs": 18963,
+        "fresh": 80
+      },
+      "animated": {
+        "renderUs": 32490,
+        "guestUs": 13224,
+        "fresh": 80
+      }
+    },
+    {
+      "variant": "4296eef3",
+      "repeated": {
+        "renderUs": 370,
+        "guestUs": 10823,
+        "fresh": 0
+      },
+      "animated": {
+        "renderUs": 32947,
+        "guestUs": 14671,
+        "fresh": 80
+      }
+    },
+    {
+      "variant": "candidate",
+      "repeated": {
+        "renderUs": 619,
+        "guestUs": 16142,
+        "fresh": 0
+      },
+      "animated": {
+        "renderUs": 13474,
+        "guestUs": 17940,
+        "fresh": 80
+      }
+    },
+    {
+      "variant": "4296eef3",
+      "repeated": {
+        "renderUs": 521,
+        "guestUs": 12654,
+        "fresh": 0
+      },
+      "animated": {
+        "renderUs": 34488,
+        "guestUs": 16381,
+        "fresh": 80
+      }
+    },
+    {
+      "variant": "candidate",
+      "repeated": {
+        "renderUs": 583,
+        "guestUs": 16029,
+        "fresh": 0
+      },
+      "animated": {
+        "renderUs": 11948,
+        "guestUs": 13482,
+        "fresh": 80
+      }
+    },
+    {
+      "variant": "9668faf8",
+      "repeated": {
+        "renderUs": 32578,
+        "guestUs": 12112,
+        "fresh": 80
+      },
+      "animated": {
+        "renderUs": 33617,
+        "guestUs": 14403,
+        "fresh": 80
+      }
+    }
+  ]
+}

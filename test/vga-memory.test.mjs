@@ -225,3 +225,27 @@ describe('experimental VGA memory', () => {
         assert.equal(memory.latches[0], 0xa5);
     });
 });
+
+it('reports changes after raster operations without altering bus acceptance or latches', () => {
+    const { memory, gc, seq } = fixture();
+    const base = 0xa0000;
+    for (const mode of [0, 1, 2, 3]) {
+        gc(5, mode);
+        gc(0, 5);
+        gc(8, 0x55);
+        for (const operation of [0, 1, 2, 3]) {
+            gc(3, operation << 3 | 2);
+            for (const mask of [0, 5, 10, 15]) {
+                seq(2, mask);
+                memory.latches.set([0xaa, 0x55, 0x0f, 0xf0]);
+                const cells = () => memory.planes.map(plane => plane[0]);
+                const before = cells();
+                const changed = memory.writeChanged(base, 0x6a);
+                assert.equal(changed, cells().some((byte, i) => byte !== before[i]));
+                assert.equal(memory.writeChanged(base, 0x6a), false);
+                assert.equal(memory.write(base, 0x6a), true);
+                assert.deepEqual([...memory.latches], [0xaa, 0x55, 0x0f, 0xf0]);
+            }
+        }
+    }
+});

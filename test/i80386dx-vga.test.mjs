@@ -1,3 +1,4 @@
+import {LINEAR, out, indexed, enter} from './helpers/wired-vga-mode.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
@@ -11,11 +12,6 @@ import {draw386Board} from './helpers/draw-i80386dx.mjs';
 const WORDS = 0x600, READY = 0x11, DONE = 0x5a;
 const HARDWARE = {enabled: true, cpuPackage: 'pga132', netBackend: 'compiled', vga: true};
 // Register values of the modes, from index 0 on.
-const LINEAR = {
-    misc: 0x63, seq: [3, 1, 15, 0, 14], attr: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 0x41, 0, 15, 0],
-    crtc: [0x5f, 0x4f, 0x50, 0x82, 0x54, 0x80, 0xbf, 0x1f, 0, 0x41, 0, 0, 0, 0, 0, 0, 0x9c, 0x0e, 0x8f, 0x28, 0x40, 0x96, 0xb9, 0xa3, 0xff],
-    gc: [0, 0, 0, 0, 0, 0x40, 5, 15, 0xff]
-};
 const PLANAR = {
     misc: 0xe3, seq: [3, 1, 15, 0, 6], attr: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 1, 0, 15, 0],
     crtc: [0x5f, 0x4f, 0x50, 0x82, 0x54, 0x80, 0x0b, 0x3e, 0, 0x40, 0, 0, 0, 0, 0, 0, 0xea, 0x0c, 0xdf, 0x28, 0, 0xe7, 4, 0xe3, 0xff],
@@ -30,8 +26,6 @@ const TEXT = {
 const post = value => `
     mov al,${value}
     out 80h,al`;
-const out = (port, ...values) => `mov dx,${port}\n` + values.map(value => `mov al,${value}\n out dx,al\n`).join('');
-const indexed = (port, pairs) => `mov dx,${port}\n` + pairs.map(([index, value]) => `mov ax,${value << 8 | index}\n out dx,ax\n`).join('');
 const program = source => `
     xor ax,ax
     mov ds,ax
@@ -44,30 +38,6 @@ const program = source => `
     ${post(DONE)}
     cli
     hlt`;
-/** The registers of a mode, with a palette of its own: red from the low bits, blue from the high ones. */
-const enter = ({misc, seq, attr, crtc, gc}) => `
-    ${out(0x3c2, misc)}
-    ${indexed(0x3c4, [...seq.entries()])}
-    ${indexed(0x3d4, [[0x11, 0], ...crtc.entries()])}
-    ${indexed(0x3ce, [...gc.entries()])}
-    mov dx,3dah
-    in al,dx
-    ${out(0x3c0, ...attr.flatMap((value, index) => [index, value]), 0x20)}
-    ${out(0x3c8, 0)}
-    inc dx
-    xor cx,cx
-colors:
-    mov al,cl
-    out dx,al
-    mov al,0
-    out dx,al
-    mov al,cl
-    shr al,1
-    shr al,1
-    out dx,al
-    inc cl
-    jnz colors`;
-
 function board(source, extra = {}) {
     const rom = createI80386DXBootROM();
     rom.set(assembleRaw(program(source), 0x100, {longJumps: true}), 0x100);
@@ -474,4 +444,144 @@ test('the card is an option of its own', () => {
     assert.throws(() => board('hlt', {cga: true}), RangeError);
     assert.equal(board('hlt').renderDisplay(), null);
     assert.equal(board('hlt').readTextScreen(), null);
+});
+
+function linearCard() {
+    const card = new Wired386DXVGA();
+    card.reset(0);
+    const state = card.getState();
+    for (const key of ['seq', 'gc', 'crtc', 'attr']) state.registers[key] = LINEAR[key];
+    state.registers.misc = LINEAR.misc;
+    state.paletteShown = true;
+    card.setState(state);
+    return card;
+}
+
+test('VGA reuse tracks all lanes, plane mask, decoded aperture and palette', () => {
+    const card = linearCard();
+    const base = 0xa0000;
+    card.writeMemory(base, 4, 0x04030201);
+    const first = card.render(0);
+    assert.equal(first.width, 320);
+    card.writeMemory(base, 4, 0x04030201);
+    assert.ok(card.render(0) === first, 'identical dword');
+    card.writeMemory(0xb8000, 1, 0xff);
+    assert.ok(card.render(0) === first, 'outside the aperture');
+    card.write(4, 2);
+    card.write(5, 7);
+    card.writeMemory(base, 4, 0xff030201);
+    assert.equal(card.readMemory(base, 4), 0x04030201);
+    assert.ok(card.render(0) === first, 'fourth plane masked');
+    card.write(5, 15);
+    card.writeMemory(base, 4, 0xff030201);
+    const second = card.render(0);
+    assert.ok(second !== first);
+    assert.equal(card.readMemory(base, 4), 0xff030201);
+    card.write(7, 1);
+    card.write(8, 1);
+    assert.ok(card.render(0) === second, 'DAC indices');
+    card.write(9, 63);
+    assert.ok(card.render(0) !== second, 'DAC data');
+});
+
+test('VGA reuse compares latch results even when CPU data stays constant', () => {
+    const card = linearCard();
+    const base = 0xa0000;
+    card.writeMemory(base, 1, 42);
+    card.readMemory(base, 1);
+    const first = card.render(0);
+    card.write(14, 5);
+    card.write(15, 0x41);
+    card.writeMemory(base, 1, 0);
+    assert.ok(card.render(0) === first, 'latches match');
+    card.readMemory(base + 4, 1);
+    card.writeMemory(base, 1, 0);
+    assert.equal(card.readMemory(base, 1), 0);
+    const second = card.render(0);
+    assert.ok(second !== first);
+    card.write(15, 0x21);
+    assert.ok(card.render(0) !== second, 'shift mode changes scanout');
+});
+
+test('VGA reuse preserves frames across host routing changes and resets on restore', () => {
+    const card = linearCard();
+    const first = card.render(0);
+    const state = card.getState();
+    card.write(14, 6);
+    card.write(15, 13);
+    assert.equal(card.decodes(0xa0000), false);
+    assert.ok(card.render(0) === first);
+    card.write(15, 12);
+    assert.ok(card.render(0) !== first);
+    card.setState(state);
+    assert.deepEqual(card.render(0), first);
+});
+
+test('VGA reuse matches fresh scanout between planar writes and repeated host transfers', () => {
+    const card = linearCard(), fresh = new Wired386DXVGA();
+    card.write(8, 1);
+    for (const component of [63, 0, 0]) card.write(9, component);
+    let previous = card.render(0), reused = 0;
+    for (let i = 0; i < 32; i++) {
+        card.write(4, 2);
+        card.write(5, 1 << (i & 3));
+        card.writeMemory(0xa0000, 4, 0x01010101);
+        const frame = card.render(0);
+        if (previous === frame) reused++;
+        previous = frame;
+        fresh.setState(card.getState());
+        assert.deepEqual(frame, fresh.render(0));
+    }
+    assert.equal(reused, 28);
+});
+
+test('packed VGA scanout wraps at 64 KiB and restarts below a split in all address modes', () => {
+    const card = linearCard(), state = card.getState();
+    const {crtc, dac} = state.registers;
+    crtc[1] = 2; // three groups, twelve pixels
+    crtc[0x0c] = crtc[0x0d] = 255;
+    crtc[0x18] = 1;
+    crtc[7] &= ~0x10;
+    crtc[9] &= ~0x40;
+    for (let i = 0; i < 256; i++) dac[i * 3] = i & 63;
+    for (const shift of [0, 1, 2]) {
+        crtc[0x14] = shift === 2 ? 0x40 : 0;
+        crtc[0x17] = shift === 1 ? 0xa3 : 0xe3;
+        state.planes.forEach((plane, lane) => {
+            plane.fill(0);
+            plane[65536 - (1 << shift)] = lane + 1;
+            plane[0] = lane + 5;
+            plane[1 << shift] = lane + 9;
+            plane[2 << shift] = lane + 13;
+        });
+        card.setState(state);
+        const frame = card.render(0);
+        const red = Array.from({length: 24}, (_, i) => frame.rgba[i * 4] >> 2);
+        assert.deepEqual(red, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12,
+            5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
+    }
+});
+
+test('VGA switches from panned to packed rows at line compare and refreshes changed DAC entries', () => {
+    const card = linearCard(), state = card.getState();
+    const {crtc, attr, dac} = state.registers;
+    attr[0x13] = 2;
+    attr[0x10] |= 0x20;
+    crtc[0x18] = 1;
+    crtc[7] &= ~0x10;
+    crtc[9] &= ~0x40;
+    state.planes[0][0] = 1;
+    state.planes[1][0] = 2;
+    dac[3] = 1;
+    dac[6] = 2;
+    card.setState(state);
+    const frame = card.render(0);
+    assert.equal(frame.rgba[0], 8);
+    assert.equal(frame.rgba[320 * 4], 4);
+    card.write(8, 2);
+    card.write(9, 63);
+    assert.equal(card.render(0).rgba[0], 255);
+    assert.equal(frame.rgba[0], 8);
+    card.write(6, 1);
+    assert.equal(card.render(0).rgba[0], dac[0] * 4 + (dac[0] >> 4));
 });

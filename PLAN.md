@@ -119,6 +119,23 @@ renderer now samples zero bytes after its initial 4,000-byte text or 16,384-byte
 graphics scan. This measures display work only. The cold-boot measurements
 above predate this change.
 
+Wired VGA now compares the final plane bytes while a rendered frame is
+available. Host routing, plane masks and DAC index selection can change
+without redrawing the screen. In the 32-transfer mode 13h test, the first
+four transfers changed pixels and the remaining 28 reused the frame. All
+32 matched an independent scanout from saved state. This counts avoided
+redraws on a synthetic workload. Measure end-to-end rendering and guest
+throughput on a representative graphics workload before claiming a speedup.
+
+The 256-colour renderer now emits four pixels per group without a row
+copy for unshifted, non-interleaved lines. The palette survives VRAM writes.
+Run `node scripts/bench-i80386dx-vga.mjs` to compare repeated and changing
+writes in a small wired mode 13h guest. Median thread CPU time rendering
+80 changing frames fell from 32.95 ms at 4296eef3 to 11.95 ms. Frame hashes
+and phase counts agreed. Guest execution varied under load, especially on
+repeated writes. The [raw runs](docs/receipts/2026-12-29-wired-vga.json)
+cover this loop only. Full application throughput still needs measurement.
+
 **Next.** Code which uses address pipelining still runs on the nets, at about 4,000 instructions a
 second for the pipelined test program. For real mode, whole instructions now
 take most of a stock boot's CPU time. The phases which still settle the nets one
