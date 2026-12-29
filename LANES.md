@@ -4,6 +4,11 @@ Active. Codex from ec0e300f in /private/tmp/cw-blink-1229. Own the
 wired VGA renderer, its tests and benchmark, and idle text notes in PLAN.md.
 Keep visible frames stable across blink periods within a memory bound.
 
+## Wired 386DX CGA text and cursor — 2026-12-29
+
+Active. Codex from c09e6fee. Own wired CGA scanout, memory board text
+readback, CGA tests and related PLAN.md notes for PR #1008.
+
 ## Board CI queue — 2026-12-29
 
 Done. Ordinary updates supersede stale checks per PR across five
