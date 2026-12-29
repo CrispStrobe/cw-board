@@ -3892,19 +3892,20 @@ export function createI80386DXMemoryBoard({
             return true;
         },
         /**
-         * The 25 lines in the text memory, where programs may draw without the BIOS and COM1.
+         * The displayed rows in text memory, where programs may draw without the BIOS and COM1.
          * Null on a board without that memory, where its wiring is not known, or in a graphics mode.
          */
         readTextScreen() {
             if (picture) return picture.text?.map(codes => codes.map(code => CP437_GLYPHS[code]).join('').trimEnd()) ?? null;
             if (!displayLanes) return null;
-            const {columns, start, graphics} = display?.text ?? {columns: TEXT_COLUMNS, start: 0};
+            const {columns, start, graphics, rows = TEXT_ROWS} = display?.text ?? {columns: TEXT_COLUMNS, start: 0};
             if (graphics) return null;
             sampleDisplayLanes();
-            if (textScreen?.revision !== displayRevision || textScreen.start !== start || textScreen.columns !== columns) {
-                const lines = Array.from({length: TEXT_ROWS}, (_, row) => Array.from({length: columns}, (__, column) =>
+            if (textScreen?.revision !== displayRevision || textScreen.start !== start || textScreen.columns !== columns ||
+                textScreen.rows !== rows) {
+                const lines = Array.from({length: rows}, (_, row) => Array.from({length: columns}, (__, column) =>
                     CP437_GLYPHS[readDisplayByte((row * columns + column) * 2 + start)]).join('').trimEnd());
-                textScreen = {revision: displayRevision, start, columns, lines};
+                textScreen = {revision: displayRevision, start, columns, rows, lines};
             }
             return textScreen.lines.slice();
         },

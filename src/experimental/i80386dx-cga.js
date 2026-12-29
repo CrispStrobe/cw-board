@@ -11,6 +11,9 @@ const CRTC_INDEX = 4, OTHER_REGISTERS = 8;
 const WIDE_TEXT = 0x01, GRAPHICS = 0x02, NO_BURST = 0x04, VIDEO_ON = 0x08, WIDE_GRAPHICS = 0x10, BLINKING = 0x20;
 const ODD_LINES = 0x2000;
 const CELL_WIDTH = 8;
+// Retain both attribute phases only when four pictures (including
+// both cursor overlays) fit in the same budget as idle VGA text.
+const IDLE_TEXT_BYTES = 5 * 1024 * 1024;
 // Codes 00h and FFh are blank on a PC, but not in the shared font.
 const SPACE = 0x20;
 const CURSOR_FRAMES = 8, BLINK_FRAMES = 16;
@@ -24,11 +27,9 @@ export class Wired386DXCGA {
     #card = new CGACard(RTC_PHASES_PER_SECOND);
     #bytes = new Uint8Array(CGA_MEMORY_BYTES);
     #settings = null;
-    #cursor = null;
-    #text = null;
+    #layers = [];
     #picture = null;
     #sample = null;
-    #cursorPicture = null;
     #lastPhase = -1;
 
     reset(phases) {
@@ -52,8 +53,8 @@ export class Wired386DXCGA {
 
     /** Columns of the text and the offset of its first cell. */
     get text() {
-        const {mode, startAddr} = this.#card.getVideoState();
-        return {columns: mode & WIDE_TEXT ? 80 : 40, start: startAddr * 2, graphics: (mode & GRAPHICS) !== 0};
+        const {mode, startAddr, crtc} = this.#card.getVideoState();
+        return {columns: mode & WIDE_TEXT ? 80 : 40, rows: rowsOf(crtc), start: startAddr * 2, graphics: (mode & GRAPHICS) !== 0};
     }
 
     /**
@@ -67,7 +68,7 @@ export class Wired386DXCGA {
         // invalidates this shortcut even when memory itself did not change.
         const phase = Math.floor(frame / CURSOR_FRAMES) & 3;
         const sample = this.#sample;
-        if (revision !== undefined && sample?.revision === revision && phase === this.#lastPhase) {
+        if (revision !== undefined && sample?.revision === revision && phase === this.#lastPhase && this.#picture.rgba.byteLength) {
             return this.#picture;
         }
         const video = this.#card.getVideoState();
@@ -88,25 +89,37 @@ export class Wired386DXCGA {
             }
             this.#sample = {revision, start, length, blinks};
         }
-        const settings = [mode, color, startAddr, ...crtc.slice(0, 10),
-            !graphics && this.#sample.blinks && (mode & BLINKING) !== 0 && Math.floor(frame / BLINK_FRAMES) & 1].join();
+        // The timing registers still drive status reads. Only key the
+        // cached pixels on values used by the active drawing path.
+        const settings = graphics ? [mode, startAddr, color].join() :
+            [mode, startAddr, rowsOf(crtc), crtc[9] & 31].join();
         if (changed || settings !== this.#settings) {
-            this.#text = this.#draw(video, frame);
+            this.#layers.length = 0;
             this.#settings = settings;
-            this.#cursorPicture = null;
         }
+        const blink = !graphics && this.#sample.blinks && (mode & BLINKING) ?
+            Math.floor(frame / BLINK_FRAMES) & 1 : 0;
+        let layer = this.#layers[blink];
+        if (!layer?.base.rgba.byteLength) {
+            const base = this.#draw(video, frame);
+            if (base.rgba.byteLength * 4 > IDLE_TEXT_BYTES) this.#layers.length = 0;
+            layer = this.#layers[blink] = {base};
+        }
+        // Compare the full 14-bit CRTC address, even though the 16 KiB
+        // text RAM aliases the two halves of the counter's range.
+        const cell = (cursorAddr - startAddr) & 0x3fff;
         const visible = !graphics && (mode & VIDEO_ON) && !(phase & 1) && (crtc[10] & 0x60) !== 0x20 &&
-            cursorAddr >= startAddr && cursorAddr - startAddr < (mode & WIDE_TEXT ? 80 : 40) * rowsOf(crtc) &&
+            cell < (mode & WIDE_TEXT ? 80 : 40) * rowsOf(crtc) &&
             cursorStart <= Math.min(cursorEnd, crtc[9] & 31);
         if (visible) {
-            const cursor = [cursorAddr, cursorStart, cursorEnd].join();
-            if (!this.#cursorPicture || cursor !== this.#cursor) {
-                this.#cursorPicture = this.#withCursor(video);
-                this.#cursor = cursor;
+            const cursor = [cell, cursorStart, cursorEnd].join();
+            if (!layer.overlay?.rgba.byteLength || cursor !== layer.cursor) {
+                layer.overlay = this.#withCursor(video, cell, layer.base);
+                layer.cursor = cursor;
             }
         }
         this.#lastPhase = phase;
-        this.#picture = visible ? this.#cursorPicture : this.#text;
+        this.#picture = visible ? layer.overlay : layer.base;
         return this.#picture;
     }
 
@@ -137,10 +150,10 @@ export class Wired386DXCGA {
     }
 
     /** A copy of the text with the cursor, as a caller may keep the picture before. */
-    #withCursor({mode, startAddr, cursorAddr, cursorStart, cursorEnd, crtc}) {
-        const picture = {...this.#text, rgba: this.#text.rgba.slice()};
+    #withCursor({mode, cursorAddr, cursorStart, cursorEnd, crtc}, cell, base) {
+        const picture = {...base, rgba: base.rgba.slice()};
         const charH = (crtc[9] & 31) + 1;
-        const columns = mode & WIDE_TEXT ? 80 : 40, cell = cursorAddr - startAddr;
+        const columns = mode & WIDE_TEXT ? 80 : 40;
         const color = (this.#bytes[(cursorAddr * 2 + 1) & (CGA_MEMORY_BYTES - 1)] & 15) * 3;
         const left = (cell % columns) * CELL_WIDTH, top = Math.floor(cell / columns) * charH;
         for (let line = cursorStart; line <= Math.min(cursorEnd, charH - 1); line++) {

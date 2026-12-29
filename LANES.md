@@ -7,8 +7,10 @@ the change. See PLAN.md for the bounded cache and benchmark comparison.
 
 ## Wired 386DX CGA text and cursor — 2026-12-29
 
-Active. Codex from c09e6fee. Own wired CGA scanout, memory board text
-readback, CGA tests and related PLAN.md notes for PR #1008.
+Done on PR #1008. CGA text uses guest row counts and a wrapping
+14-bit cursor. Blink pictures survive timing writes and regenerate
+after buffer transfer. All 15 focused CGA checks passed. Nine of the
+ten new cases reproduced failures before their fixes.
 
 ## Board CI queue — 2026-12-29
 

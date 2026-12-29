@@ -165,6 +165,15 @@ and an empty row. It now reads A and B in agreement with Controller.
 The focused cases cover line compare, preset row scan, double scan,
 address wrap, byte and doubleword addressing, and scan bits on A13/A14.
 
+Wired CGA text readback follows the programmed row count, including
+changes without a RAM write. Cursor positions wrap at the 14-bit CRTC
+boundary. The two halves of that address range share RAM but remain
+distinct for cursor comparison. Idle CGA text reuses both attribute
+phases and their cursor overlays if the four pictures fit within 5 MiB.
+Larger modes retain a single phase and its cursor overlay. Timing writes
+continue to affect status without forcing a repaint. The 15 focused
+CGA checks include a guest switching between one and two displayed rows.
+
 Idle text scanout now reuses the visible combinations of cursor and
 attribute blink. One guest change that invalidates the picture drops all
 variants. The combined pixel budget is 5 MiB. Modes that would exceed it
