@@ -1,3 +1,8 @@
+## Wired 386DX VGA frame reuse — 2026-12-29
+
+Active. Codex at /private/tmp/cw-vga-1229 from e0687320. Own wired VGA,
+VGA memory write reporting, focused VGA tests and P1 notes.
+
 ## Wired 386DX instruction cache and text RAM — 2026-12-29
 
 Done. Codex at /private/tmp/cw-dx-slices-1229 from 470621d7.
