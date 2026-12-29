@@ -566,3 +566,138 @@ test('the cursor blinks on a copy of the text, and only shown bytes make a new p
     bytes[0] = 0x41;
     assert.notEqual(render(FRAMES), hidden);
 });
+
+test('CGA reuses unchanged text and graphics but samples newly visible bytes and restored memory', () => {
+    const card = new Wired386DXCGA(), bytes = new Uint8Array(0x4000);
+    card.reset(0);
+    card.write(8, 0x29);
+    const reg = (index, value) => { card.write(4, index); card.write(5, value); };
+    const cursorTime = Math.round(RTC_PHASES_PER_SECOND / 60) * 8;
+    bytes.fill(0x20);
+    bytes[1] = 7;
+    let reads = 0;
+    const byteAt = index => { reads++; return bytes[index]; };
+    const render = (time, revision = 0) => card.render(byteAt, time, revision);
+    const first = render(0);
+    assert.equal(reads, 4000);
+    reads = 0;
+    assert.equal(render(1), first);
+    const hidden = render(cursorTime);
+    assert.notEqual(hidden, first);
+    assert.equal(render(2 * cursorTime), first);
+    assert.equal(reads, 0);
+    reg(10, 0x20);
+    assert.equal(render(0), hidden, 'disabled cursor uses the unmodified text');
+    assert.equal(render(cursorTime), hidden);
+    assert.equal(reads, 0);
+    bytes[4000] = 0x41;
+    bytes[4001] = 7;
+    assert.equal(render(0, 1), hidden);
+    reads = 0;
+    reg(13, 1);
+    const shifted = render(0, 1);
+    assert.equal(reads, 4000);
+    assert.ok(shifted.rgba.some((value, i) => i % 4 !== 3 && value));
+    card.write(8, 0x0a);
+    reads = 0;
+    const graphics = render(0, 1);
+    assert.equal(reads, bytes.length);
+    reads = 0;
+    assert.equal(render(2 * cursorTime, 1), graphics);
+    card.write(9, 0x31);
+    assert.notEqual(render(0, 1), graphics);
+    assert.equal(reads, 0);
+    const saved = card.getState();
+    bytes[0] ^= 0xff;
+    card.setState(saved);
+    render(0, 1);
+    assert.equal(reads, bytes.length);
+});
+
+test('CGA blinking attributes follow guest time with no further text writes', () => {
+    const card = new Wired386DXCGA();
+    card.reset(0);
+    card.write(8, 0x29);
+    card.write(4, 10);
+    card.write(5, 0x20);
+    const initial = card.render(index => index === 0 ? 65 : index === 1 ? 0x87 : 0, 0, 1);
+    const blink = Math.round(RTC_PHASES_PER_SECOND / 60) * 16;
+    const off = card.render(assert.fail, blink, 1);
+    assert.ok(initial.rgba.some((value, index) => value !== off.rgba[index]));
+    assert.deepEqual(card.render(assert.fail, 2 * blink, 1).rgba, initial.rgba);
+});
+
+test('CGA screen and text readers share changes across direct and single phase writes', () => {
+    const rom = createI80386DXBootROM();
+    rom.set(assembleRaw(`
+        mov dx,3d8h
+        mov al,29h
+        out dx,al
+        mov ax,0b800h
+        mov ds,ax
+        mov word ptr [0],0741h
+        mov word ptr [2],0742h
+        hlt
+    `, 0x100), 0x100);
+    const swap = wires => wires.map(w => w.to === 'text0' && ['d0', 'd1'].includes(w.toTerminal) ?
+        {...w, toTerminal: w.toTerminal === 'd0' ? 'd1' : 'd0'} : w);
+    const run = (budget, editWires) => {
+        const board = createI80386DXMemoryBoard({enabled: true, cpuPackage: 'pga132', netBackend: 'compiled',
+            cga: true, rom, editWires});
+        board.stepPhase({reset: true});
+        const initial = board.renderDisplay();
+        const lines = board.readTextScreen();
+        lines[0] = 'caller mutation';
+        assert.equal(board.readTextScreen()[0], '');
+        let state, picture;
+        do {
+            state = board.runPhases(budget);
+            picture = board.renderDisplay();
+            assert.ok(board.renderDisplay() === picture);
+        } while (state.cpu.status !== 'halted' && state.phases < 512);
+        assert.equal(state.cpu.status, 'halted');
+        assert.equal(board.readTextScreen()[0], 'AB');
+        assert.ok(initial !== picture);
+        assert.ok(picture.rgba.some((v, i) => i % 4 !== 3 && v));
+        return picture;
+    };
+    assert.deepEqual(run(1, swap), run(512));
+});
+
+test('CGA register changes, scrolling and intermittent unversioned reads match fresh rendering', () => {
+    const card = new Wired386DXCGA();
+    const ram = Uint8Array.from({length: 0x4000}, (_, i) => (i * 13 + (i >> 8)) & 255);
+    const read = index => ram[index];
+    const reg = (index, value) => { card.write(4, index); card.write(5, value); };
+    card.reset(0);
+    card.write(8, 0x29);
+    let revision = 0;
+    const check = () => {
+        const fresh = new Wired386DXCGA();
+        fresh.setState(card.getState());
+        const expected = fresh.render(read, 0);
+        const actual = card.render(read, 0, revision);
+        assert.equal(actual.width, expected.width);
+        assert.equal(actual.height, expected.height);
+        assert.equal(digest(actual.rgba), digest(expected.rgba));
+    };
+    check();
+    reg(15, 5);
+    check();
+    reg(12, 0x1f);
+    reg(13, 0xf0);
+    check();
+    card.write(8, 0x28);
+    check();
+    card.write(8, 0x20);
+    check();
+    card.write(8, 0x29);
+    check();
+    ram[0] ^= 0x7f;
+    revision++;
+    check();
+    card.render(() => 0, 0);
+    check();
+    card.reset(0);
+    check();
+});

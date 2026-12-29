@@ -112,6 +112,13 @@ took it from a median 33.9 s to 30.4 s in a third session. Plans for divisions,
 far transfers and flag changes gave no gain and were dropped, as did moving
 repeated strings in groups. See `docs/I80386DX-BOOT-CPU.md`.
 
+CGA text SRAM can hold executable code. A protected-mode guest that rewrites
+a cached instruction now sees its new byte on the next fetch. The screen
+reader also uses the four SRAM write counters. On an unchanged frame, the
+renderer now samples zero bytes after its initial 4,000-byte text or 16,384-byte
+graphics scan. This measures display work only. The cold-boot measurements
+above predate this change.
+
 **Next.** Code which uses address pipelining still runs on the nets, at about 4,000 instructions a
 second for the pipelined test program. For real mode, whole instructions now
 take most of a stock boot's CPU time. The phases which still settle the nets one

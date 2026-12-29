@@ -1,8 +1,14 @@
 ## Wired 386DX instruction cache and text RAM — 2026-12-29
 
-Active. Codex at /private/tmp/cw-dx-slices-1229 from 470621d7.
+Done. Codex at /private/tmp/cw-dx-slices-1229 from 470621d7.
 Check instruction fetches after guest writes to text memory and on restored
 banks. Own the direct memory adapter, wired CGA renderer, focused cache tests and P1 notes.
+
+The compiled solver returned 11h after a guest changed its instruction
+to load 5Ah. Both solvers now return 5Ah, including when the instruction
+straddles two cache lines and the RAM data wires are swapped. Unchanged
+CGA frames reuse their sampled bytes. Passed 31 serial checks covering
+instruction fetch, batch execution, halt, CGA and edited wiring.
 
 ## Wired 386DX phase batches without snapshots — 2026-12-28
 
