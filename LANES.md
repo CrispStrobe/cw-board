@@ -1,3 +1,10 @@
+## Board CI queue — 2026-12-29
+
+Active. Codex at /private/tmp/cw-board-ci-1229 from 27eaf176. Own PR
+concurrency and unnecessary label triggers for DOS package, ordinary AT
+cost, HDD export and the two DOS32A keyboard and file workflows, plus
+focused workflow checks. Preserve manual and labeled acceptance runs.
+
 ## Wired 386DX VGA register changes — 2026-12-29
 
 Active. Codex at /private/tmp/cw-vga-registers-1229 from dae3949f.
