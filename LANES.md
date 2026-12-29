@@ -1,15 +1,23 @@
 ## Board CI queue — 2026-12-29
 
-Active. Codex at /private/tmp/cw-board-ci-1229 from 27eaf176. Own PR
-concurrency and unnecessary label triggers for DOS package, ordinary AT
-cost, HDD export and the two DOS32A keyboard and file workflows, plus
-focused workflow checks. Preserve manual and labeled acceptance runs.
+Done. Ordinary updates supersede stale checks per PR across five
+workflows. Label-triggered and manual runs have separate slots. Only the
+corresponding labels start DOS package and AT profile prerequisites.
+The inert DOS controls now mock missing saved-ID functions on macOS.
+Local checks passed in two serial runs, 32 queue, package and AT checks
+plus six DOS acceptance tests. Hosted cancellation still needs observation.
 
 ## Wired 386DX VGA register changes — 2026-12-29
 
-Active. Codex at /private/tmp/cw-vga-registers-1229 from dae3949f.
-Own wired VGA register invalidation, cursor wrap and incomplete modes,
-focused VGA tests and P1 notes.
+Done. Codex from dae3949f. Fixed cursor wrap and incomplete modes and
+separated register invalidation for retrace, colour and scanout. All 52
+wired VGA, video BIOS and VGA memory checks passed locally. The first
+four regression cases failed on the parent. See PLAN.md for frame reuse.
+
+Follow-up in the same lane from 2f0705fa. All nine additional text
+readback cases failed before sharing the scan line calculation and passed
+afterwards. A comparison of 192 frames matched the previous renderer.
+The 52-test run above predates the follow-up.
 
 ## Wired 386DX text and planar graphics — 2026-12-29
 
