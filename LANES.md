@@ -1,3 +1,9 @@
+## Wired 386DX idle VGA text — 2026-12-29
+
+Active. Codex from ec0e300f in /private/tmp/cw-blink-1229. Own the
+wired VGA renderer, its tests and benchmark, and idle text notes in PLAN.md.
+Keep visible frames stable across blink periods within a memory bound.
+
 ## Board CI queue — 2026-12-29
 
 Done. Ordinary updates supersede stale checks per PR across five
