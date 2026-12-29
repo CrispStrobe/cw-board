@@ -1,6 +1,6 @@
 {
   "name": "@crispstrobe/pc-emulator",
-  "version": "0.36.11",
+  "version": "0.36.12",
   "description": "Functional 386 PC Worker, Node API and headless CLI",
   "type": "module",
   "exports": {
@@ -14,9 +14,9 @@
     }
   },
   "bin": {"bw-pc-run": "./scripts/pc-run.mjs", "bw-pc-serve": "./pc-serve.mjs"},
-  "files": ["browser-assets.json", "pc-serve.mjs", "player", "src", "scripts", "wasm", "index.d.ts", "node.d.ts", "NOTICE.md"],
+  "files": ["LICENSE-MIT", "SHA256SUMS", "browser-assets.json", "pc-serve.mjs", "player", "src", "scripts", "wasm", "index.d.ts", "node.d.ts", "NOTICE.md"],
   "engines": {"node": ">=20"},
-  "license": "MIT",
+  "license": "(MPL-2.0 AND MIT)",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/CrispStrobe/cw-board.git",

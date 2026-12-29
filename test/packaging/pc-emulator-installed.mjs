@@ -21,7 +21,7 @@ bios.set([
 test('the installed package contains only the reviewed runtime and notices', () => {
     assert.equal(typeof createI80386Worker, 'function');
     assert.deepEqual(readdirSync(packageRoot).sort(), [
-        'LICENSE', 'NOTICE.md', 'README.md', 'browser-assets.json', 'index.d.ts', 'node.d.ts', 'package.json',
+        'LICENSE', 'LICENSE-MIT', 'NOTICE.md', 'README.md', 'SHA256SUMS', 'browser-assets.json', 'index.d.ts', 'node.d.ts', 'package.json',
         'pc-serve.mjs', 'player', 'scripts', 'src', 'wasm'
     ]);
     const manifest = JSON.parse(readFileSync(resolve(packageRoot, 'package.json'), 'utf8'));
