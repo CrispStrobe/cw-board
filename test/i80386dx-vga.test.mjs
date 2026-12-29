@@ -724,3 +724,50 @@ test('VGA port changes agree with fresh scanout and retrace timing across modes'
         }
     }
 });
+
+test('VGA readback follows guest byte panning and a fixed status row on the wired PC', () => {
+    const mode = {...TEXT, crtc: [...TEXT.crtc], attr: [...TEXT.attr]};
+    mode.crtc[7] &= ~0x10;
+    mode.crtc[9] &= ~0x40;
+    mode.crtc[24] = 15; // restart at address zero after the first character row
+    mode.crtc[13] = 4;
+    mode.crtc[8] = 32; // pan the top by one character
+    mode.attr[16] |= 0x20;
+    const wired = run(`
+        ${enter(mode)}
+        mov ax,0b800h
+        mov es,ax
+        mov word ptr es:[0],2242h
+        mov word ptr es:[8],3343h
+        mov word ptr es:[10],1141h`);
+    const {rgba, width} = wired.renderDisplay();
+    assert.equal(rgba[0] >> 2, 1);
+    assert.equal(rgba[16 * width * 4] >> 2, 2);
+    assert.deepEqual(wired.readTextScreen().slice(0, 2).map(row => row[0]), ['A', 'B']);
+});
+
+for (const [name, registers, row, address, fixed] of [
+    ['byte pan with wrap', {8: 64, 12: 255, 13: 255}, 0, 2],
+    ['preset row scan', {8: 16}, 0, 160],
+    ['double scan', {8: 16, 9: 0xcf}, 1, 320],
+    ['split retaining pan', {7: 15, 8: 32, 9: 15, 24: 15}, 1, 2],
+    ['split resetting pan', {7: 15, 8: 32, 9: 15, 24: 15}, 1, 0, true],
+    ['scan bits on address lines 13 and 14', {8: 3, 23: 0xa0}, 0, 0x6000],
+    ['byte addressing', {8: 32, 23: 0xe3}, 0, 1],
+    ['doubleword addressing', {8: 32, 20: 0x40}, 0, 4]
+]) {
+    test('VGA readback matches the first visible cell with ' + name, () => {
+        const card = modeCard(TEXT), state = card.getState();
+        const {crtc, attr, dac} = state.registers;
+        Object.assign(crtc, registers);
+        if (fixed) attr[16] |= 0x20;
+        dac[3] = 63;
+        state.planes[0][address] = 65;
+        state.planes[1][address] = 0x11;
+        card.setState(state);
+        const frame = card.render(0);
+        const line = row * 16 * (crtc[9] & 128 ? 2 : 1);
+        assert.equal(frame.rgba[line * frame.width * 4], 255);
+        assert.equal(card.text[row][0], 65);
+    });
+}

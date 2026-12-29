@@ -34,6 +34,20 @@ function paintEight(row, x, colors, word) {
     for (let i = 0; i < 8; i++, word >>>= 4) row[x + i] = colors[word & 15];
 }
 
+// Reuse one line descriptor per frame or text read. The CRTC can restart
+// the display mid-frame and substitute scan bits for address lines 13/14.
+function locateLine(layout, line, out) {
+    const split = line > layout.compare;
+    const scan = split ? line - layout.compare - 1 : line + layout.preset;
+    const inCell = Math.floor((scan % layout.rowHeight) / layout.double);
+    const still = split && layout.resetPan;
+    out.first = (split ? 0 : layout.start) + Math.floor(scan / layout.rowHeight) * layout.pitch +
+        (still ? 0 : layout.bytePan);
+    out.inCell = inCell;
+    out.bank = (inCell << 13) & layout.scanMask;
+    out.still = still;
+}
+
 /**
  * The registers of a VGA on the wired bus, the four planes of its memory and the picture they make.
  * The retrace bits follow from the registers and the board's phases alone, so the card needs no
@@ -223,15 +237,33 @@ export class Wired386DXVGA {
         const double = crtc[9] & 0x80 ? 2 : 1, cell = (crtc[9] & 31) + 1;
         const start = crtc[0x0c] << 8 | crtc[0x0d];
         const shift = crtc[0x14] & 0x40 ? 2 : crtc[0x17] & 0x40 ? 0 : 1;
-        return {text, dots, lines, double, cell, start, shift, columns: crtc[1] + 1, pitch: crtc[0x13] * 2};
+        const compare = crtc[0x18] | (crtc[7] & 0x10) << 4 | (crtc[9] & 0x40) << 3;
+        const scanMask = (~crtc[0x17] & 3) << 13;
+        return {
+            text, dots, lines, double, cell, start, shift, compare, scanMask, addressMask: 0xffff ^ scanMask,
+            columns: crtc[1] + 1, pitch: crtc[0x13] * 2, rowHeight: double * cell,
+            preset: (crtc[8] & 31) * double, bytePan: (crtc[8] >> 5) & 3,
+            resetPan: (this.#card.attr[0x10] & 0x20) !== 0
+        };
     }
 
-    /** The codes of the characters on the screen, row by row, or null in a graphics mode. */
+    /** Sample the first scan line of each full character row. A partially
+     * panned leading glyph still belongs to the first column. */
     get text() {
-        const {text, lines, double, cell, start, shift, columns, pitch} = this.#layout;
+        const layout = this.#layout;
+        const {text, lines, rowHeight, shift, columns, addressMask} = layout;
         if (!text || !this.#card.crtc[1]) return null;
-        return Array.from({length: Math.floor(lines / (double * cell))}, (_, row) => Array.from({length: columns}, (__, column) =>
-            this.#memory.planes[0][((start + row * pitch + column) << shift) & 0xffff]));
+        const codes = this.#memory.planes[0], location = {};
+        const rows = new Array(Math.floor(lines / rowHeight));
+        for (let row = 0; row < rows.length; row++) {
+            locateLine(layout, row * rowHeight, location);
+            const cells = new Array(columns);
+            for (let column = 0; column < columns; column++) {
+                cells[column] = codes[(((location.first + column) << shift) & addressMask) | location.bank];
+            }
+            rows[row] = cells;
+        }
+        return rows;
     }
 
     /**
@@ -251,7 +283,7 @@ export class Wired386DXVGA {
 
     #draw(cursorOn, blinkOn) {
         const {crtc, seq, gc, attr} = this.#card, {planes} = this.#memory, layout = this.#layout;
-        const {text, dots, lines, double, cell, start, shift, columns, pitch} = layout;
+        const {text, dots, lines, double, cell, shift, columns, addressMask} = layout;
         const direct = !text && (gc[5] & 0x40) !== 0, paired = !text && !direct && (gc[5] & 0x20) !== 0;
         const perCell = direct ? 4 : dots;
         const width = columns * perCell;
@@ -269,8 +301,8 @@ export class Wired386DXVGA {
             pixels.fill(colors.black);
             return {picture};
         }
-        const compare = crtc[0x18] | (crtc[7] & 0x10) << 4 | (crtc[9] & 0x40) << 3;
-        const panned = attr[0x13] & 15, bytePan = (crtc[8] >> 5) & 3;
+        const location = {};
+        const panned = attr[0x13] & 15;
         const pan = direct ? (panned & 7) >> 1 : dots === 9 ? (panned > 7 ? 0 : panned + 1) : panned & 7;
         const packed = direct && (crtc[0x17] & 3) === 3;
         const [a, b, c, d] = planes, {table} = colors;
@@ -282,11 +314,8 @@ export class Wired386DXVGA {
         const enabled = (attr[0x12] & 15) * 0x11111111;
         let cursor = false, blinks = false;
         for (let y = 0; y < height; y++) {
-            const line = y * repeat, split = line > compare;
-            const scan = split ? line - compare - 1 : line + (crtc[8] & 31) * double;
-            const inCell = Math.floor((scan % (double * cell)) / double);
-            const still = split && (attr[0x10] & 0x20) !== 0;
-            const first = (split ? 0 : start) + Math.floor(scan / (double * cell)) * pitch + (still ? 0 : bytePan);
+            locateLine(layout, y * repeat, location);
+            const {first, inCell, still, bank} = location;
             const skip = still ? 0 : pan;
             // In 256-colour mode with ordinary address lines, each
             // plane group yields four pixels. Skip the intermediate row
@@ -307,9 +336,7 @@ export class Wired386DXVGA {
             let x = skip ? 0 : y * width;
             for (let column = 0; column < columns + (skip ? 1 : 0); column++, x += perCell) {
                 const counter = first + column;
-                let at = (counter << shift) & 0xffff;
-                if (!(crtc[0x17] & 1)) at = (at & ~0x2000) | (inCell & 1) << 13;
-                if (!(crtc[0x17] & 2)) at = (at & ~0x4000) | (inCell & 2) << 13;
+                const at = ((counter << shift) & addressMask) | bank;
                 const p0 = planes[0][at], p1 = planes[1][at];
                 if (text) {
                     let ink = p1 & 15, paper = p1 >> 4;

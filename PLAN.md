@@ -157,6 +157,14 @@ reference images from dae3949f. This measures frame reuse only. The focused
 tests also compare 75 register transitions with a fresh card, check wrapped
 cursor addresses and suppress zero-height frames during mode changes.
 
+The wired VGA text reader and pixel renderer now use the same scan line
+address calculation. For each complete character row the reader samples
+the leading glyph on the first scan line, including partially panned glyphs.
+A guest with byte panning above a fixed status row previously returned C
+and an empty row. It now reads A and B in agreement with Controller.
+The focused cases cover line compare, preset row scan, double scan,
+address wrap, byte and doubleword addressing, and scan bits on A13/A14.
+
 **Next.** Code which uses address pipelining still runs on the nets, at about 4,000 instructions a
 second for the pipelined test program. For real mode, whole instructions now
 take most of a stock boot's CPU time. The phases which still settle the nets one

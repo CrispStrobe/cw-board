@@ -5,6 +5,11 @@ separated register invalidation for retrace, colour and scanout. All 52
 wired VGA, video BIOS and VGA memory checks passed locally. The first
 four regression cases failed on the parent. See PLAN.md for frame reuse.
 
+Follow-up in the same lane from 2f0705fa. All nine additional text
+readback cases failed before sharing the scan line calculation and passed
+afterwards. A comparison of 192 frames matched the previous renderer.
+The 52-test run above predates the follow-up.
+
 ## Wired 386DX text and planar graphics — 2026-12-29
 
 Done. Codex from 00b24838. Own wired VGA rendering, VGA mode helper,
