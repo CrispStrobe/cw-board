@@ -12,12 +12,13 @@ on:
       - 'src/**'
 permissions:
   contents: read
+# Replace stale PR checks. Explicit acceptance runs have their own slot.
 concurrency:
-  group: current-at-cost-${{ github.sha }}
-  cancel-in-progress: false
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.action != 'labeled' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action != 'labeled' }}
 jobs:
   source-controls:
-    if: "${{ (github.event_name == 'pull_request' && github.repository == 'CrispStrobe/cw-board' && github.event.pull_request.head.repo.full_name == github.repository) && github.event.pull_request.draft != true }}"
+    if: "${{ (github.event_name == 'pull_request' && (github.event.action != 'labeled' || github.event.label.name == 'x86-current-at-cost-profile-v1') && github.repository == 'CrispStrobe/cw-board' && github.event.pull_request.head.repo.full_name == github.repository) && github.event.pull_request.draft != true }}"
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

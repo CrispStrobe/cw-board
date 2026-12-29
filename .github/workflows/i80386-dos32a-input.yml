@@ -4,9 +4,10 @@ on:
     types: [opened, synchronize, reopened, labeled, ready_for_review]
 permissions:
   contents: read
+# Replace stale PR checks. Explicit acceptance runs have their own slot.
 concurrency:
-  group: le-key-${{ github.event.pull_request.head.sha }}-${{ github.event.action }}
-  cancel-in-progress: false
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.action != 'labeled' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action != 'labeled' }}
 jobs:
   controls:
     if: "${{ (github.event.action != 'labeled') && github.event.pull_request.draft != true }}"

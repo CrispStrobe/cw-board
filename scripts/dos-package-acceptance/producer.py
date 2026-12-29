@@ -861,6 +861,15 @@ def controls():
             self.closed = True
 
     class Controls(unittest.TestCase):
+        def setUp(self):
+            # Darwin lacks the Linux saved-ID calls. Let the individual controls
+            # install their inert doubles, and fail if any call escapes them.
+            for name in ('getresuid', 'getresgid', 'setresuid', 'setresgid'):
+                if not hasattr(os, name):
+                    guard = patch.object(os, name, create=True, side_effect=AssertionError(name))
+                    guard.start()
+                    self.addCleanup(guard.stop)
+
         @contextmanager
         def wrapper_mocks(self, child_primary=None, owner_error=False, writer_fault=None, controller_primary=None):
             """Patch every OS/filesystem/process edge; execute real wrappers."""

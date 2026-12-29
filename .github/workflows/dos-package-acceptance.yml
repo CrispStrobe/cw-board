@@ -7,13 +7,13 @@ on:
 permissions:
   contents: read
 
+# Replace stale PR checks. Explicit acceptance runs have their own slot.
 concurrency:
-  group: dos-package-${{ github.event.pull_request.head.sha }}-${{ github.event.action }}-${{ github.event.label.name }}
-  cancel-in-progress: false
-
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.action != 'labeled' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action != 'labeled' }}
 jobs:
   pure:
-    if: github.event.pull_request.draft != true
+    if: "${{ github.event.pull_request.draft != true && (github.event.action != 'labeled' || github.event.label.name == 'x86-dos-package-actual') }}"
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

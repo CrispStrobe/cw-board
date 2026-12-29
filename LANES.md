@@ -1,9 +1,11 @@
 ## Board CI queue — 2026-12-29
 
-Active. Codex at /private/tmp/cw-board-ci-1229 from 27eaf176. Own PR
-concurrency and unnecessary label triggers for DOS package, ordinary AT
-cost, HDD export and the two DOS32A keyboard and file workflows, plus
-focused workflow checks. Preserve manual and labeled acceptance runs.
+Done. Ordinary updates supersede stale checks per PR across five
+workflows. Label-triggered and manual runs have separate slots. Only the
+corresponding labels start DOS package and AT profile prerequisites.
+The inert DOS controls now mock missing saved-ID functions on macOS.
+Local checks passed in two serial runs, 32 queue, package and AT checks
+plus six DOS acceptance tests. Hosted cancellation still needs observation.
 
 ## Wired 386DX VGA register changes — 2026-12-29
 

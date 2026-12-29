@@ -6,9 +6,10 @@ on:
 permissions:
   contents: read
   actions: read
+# Replace stale PR checks. Explicit acceptance runs have their own slot.
 concurrency:
-  group: hdd-export-${{ github.event.pull_request.head.sha || github.sha }}
-  cancel-in-progress: false
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.action != 'labeled' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action != 'labeled' }}
 jobs:
   controls:
     if: "${{ (github.event_name == 'pull_request' && github.event.action != 'labeled' && github.event.pull_request.head.repo.full_name == github.repository) && github.event.pull_request.draft != true }}"
