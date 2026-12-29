@@ -1,4 +1,4 @@
-import {LINEAR, out, indexed, enter} from './helpers/wired-vga-mode.mjs';
+import {LINEAR, PLANAR, TEXT, out, indexed, enter} from './helpers/wired-vga-mode.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
@@ -11,18 +11,6 @@ import {draw386Board} from './helpers/draw-i80386dx.mjs';
 
 const WORDS = 0x600, READY = 0x11, DONE = 0x5a;
 const HARDWARE = {enabled: true, cpuPackage: 'pga132', netBackend: 'compiled', vga: true};
-// Register values of the modes, from index 0 on.
-const PLANAR = {
-    misc: 0xe3, seq: [3, 1, 15, 0, 6], attr: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 1, 0, 15, 0],
-    crtc: [0x5f, 0x4f, 0x50, 0x82, 0x54, 0x80, 0x0b, 0x3e, 0, 0x40, 0, 0, 0, 0, 0, 0, 0xea, 0x0c, 0xdf, 0x28, 0, 0xe7, 4, 0xe3, 0xff],
-    gc: [0, 0, 0, 0, 0, 0, 5, 15, 0xff]
-};
-const TEXT = {
-    misc: 0x67, seq: [3, 0, 3, 0, 2], attr: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 12, 0, 15, 8],
-    crtc: [0x5f, 0x4f, 0x50, 0x82, 0x55, 0x81, 0xbf, 0x1f, 0, 0x4f, 0x0d, 0x0e, 0, 0, 0, 0, 0x9c, 0x8e, 0x8f, 0x28, 0x1f, 0x96, 0xb9, 0xa3, 0xff],
-    gc: [0, 0, 0, 0, 0, 0x10, 14, 0, 0xff]
-};
-
 const post = value => `
     mov al,${value}
     out 80h,al`;
@@ -446,19 +434,19 @@ test('the card is an option of its own', () => {
     assert.equal(board('hlt').readTextScreen(), null);
 });
 
-function linearCard() {
+function modeCard(mode) {
     const card = new Wired386DXVGA();
     card.reset(0);
     const state = card.getState();
-    for (const key of ['seq', 'gc', 'crtc', 'attr']) state.registers[key] = LINEAR[key];
-    state.registers.misc = LINEAR.misc;
+    for (const key of ['seq', 'gc', 'crtc', 'attr']) state.registers[key] = mode[key];
+    state.registers.misc = mode.misc;
     state.paletteShown = true;
     card.setState(state);
     return card;
 }
 
 test('VGA reuse tracks all lanes, plane mask, decoded aperture and palette', () => {
-    const card = linearCard();
+    const card = modeCard(LINEAR);
     const base = 0xa0000;
     card.writeMemory(base, 4, 0x04030201);
     const first = card.render(0);
@@ -485,7 +473,7 @@ test('VGA reuse tracks all lanes, plane mask, decoded aperture and palette', () 
 });
 
 test('VGA reuse compares latch results even when CPU data stays constant', () => {
-    const card = linearCard();
+    const card = modeCard(LINEAR);
     const base = 0xa0000;
     card.writeMemory(base, 1, 42);
     card.readMemory(base, 1);
@@ -504,7 +492,7 @@ test('VGA reuse compares latch results even when CPU data stays constant', () =>
 });
 
 test('VGA reuse preserves frames across host routing changes and resets on restore', () => {
-    const card = linearCard();
+    const card = modeCard(LINEAR);
     const first = card.render(0);
     const state = card.getState();
     card.write(14, 6);
@@ -518,7 +506,7 @@ test('VGA reuse preserves frames across host routing changes and resets on resto
 });
 
 test('VGA reuse matches fresh scanout between planar writes and repeated host transfers', () => {
-    const card = linearCard(), fresh = new Wired386DXVGA();
+    const card = modeCard(LINEAR), fresh = new Wired386DXVGA();
     card.write(8, 1);
     for (const component of [63, 0, 0]) card.write(9, component);
     let previous = card.render(0), reused = 0;
@@ -536,7 +524,7 @@ test('VGA reuse matches fresh scanout between planar writes and repeated host tr
 });
 
 test('packed VGA scanout wraps at 64 KiB and restarts below a split in all address modes', () => {
-    const card = linearCard(), state = card.getState();
+    const card = modeCard(LINEAR), state = card.getState();
     const {crtc, dac} = state.registers;
     crtc[1] = 2; // three groups, twelve pixels
     crtc[0x0c] = crtc[0x0d] = 255;
@@ -563,7 +551,7 @@ test('packed VGA scanout wraps at 64 KiB and restarts below a split in all addre
 });
 
 test('VGA switches from panned to packed rows at line compare and refreshes changed DAC entries', () => {
-    const card = linearCard(), state = card.getState();
+    const card = modeCard(LINEAR), state = card.getState();
     const {crtc, attr, dac} = state.registers;
     attr[0x13] = 2;
     attr[0x10] |= 0x20;
@@ -584,4 +572,60 @@ test('VGA switches from panned to packed rows at line compare and refreshes chan
     assert.equal(frame.rgba[0], 8);
     card.write(6, 1);
     assert.equal(card.render(0).rgba[0], dac[0] * 4 + (dac[0] >> 4));
+});
+
+test('all glyph bytes use the correct foreground and background across the ninth dot', () => {
+    const card = modeCard(TEXT), state = card.getState();
+    const {crtc, attr, dac} = state.registers;
+    crtc[1] = 255;
+    crtc[10] = 0x20; // cursor off
+    attr[16] = 4; // line drawing, high intensity backgrounds
+    for (let color = 0; color < 16; color++) dac[color * 3] = color;
+    for (let code = 0; code < 256; code++) {
+        state.planes[0][code * 2] = code;
+        state.planes[1][code * 2] = (code ^ 0xab);
+        state.planes[2][code * 32] = code;
+    }
+    card.setState(state);
+    const frame = card.render(0);
+    for (let code = 0; code < 256; code++) {
+        const color = code ^ 0xab;
+        for (let dot = 0; dot < 9; dot++) {
+            const on = dot === 8 ? code >= 192 && code < 224 && (code & 1) : code & (128 >> dot);
+            assert.equal(frame.rgba[(code * 9 + dot) * 4] >> 2, on ? color & 15 : color >> 4);
+        }
+    }
+});
+
+test('planar and paired scanout crop shifted rows under all plane masks', () => {
+    const card = modeCard(PLANAR), state = card.getState();
+    const {crtc, attr, dac, gc} = state.registers;
+    crtc[1] = 2;
+    crtc[7] &= ~0x42;
+    crtc[0x12] = 1;
+    for (let color = 0; color < 16; color++) dac[color * 3] = color;
+    state.planes.forEach((plane, lane) => {
+        for (let i = 0; i < 84; i++) plane[i] = i * 19 + lane * 57;
+    });
+    for (const paired of [false, true]) {
+        gc[5] = paired ? 32 : 0;
+        for (let mask = 0; mask < 16; mask++) {
+            attr[18] = mask;
+            attr[19] = mask & 7;
+            card.setState(state);
+            const frame = card.render(0);
+            assert.deepEqual([frame.width, frame.height], [24, 2]);
+            for (let i = 0; i < 48; i++) {
+                const x = i % 24 + (mask & 7);
+                const at = (i >= 24 ? 80 : 0) + (x >> 3);
+                let color = 0;
+                for (let bit = 0; bit < 4; bit++) {
+                    const lane = paired ? (bit & 2) + ((x >> 2) & 1) : bit;
+                    const shift = paired ? 6 - 2 * (x & 3) + (bit & 1) : 7 - (x & 7);
+                    if (state.planes[lane][at] & (1 << shift)) color |= 1 << bit;
+                }
+                assert.equal(frame.rgba[i * 4] >> 2, color & mask);
+            }
+        }
+    }
 });

@@ -136,6 +136,19 @@ and phase counts agreed. Guest execution varied under load, especially on
 repeated writes. The [raw runs](docs/receipts/2026-12-29-wired-vga.json)
 cover this loop only. Full application throughput still needs measurement.
 
+The text and planar shifters now use a 1 KiB table to expand eight
+pixels at a time. Only panned rows need a cropped copy. Pass `text`,
+`planar` or `linear` to the VGA benchmark above. Against 00b24838 the
+median render time for 24 changing frames fell from 24.43 to 19.63 ms
+in text mode and from 37.49 to 17.88 ms in mode 12h. The mode 13h control
+moved from 9.43 to 9.67 ms for 80 frames. Frame streams and phase counts
+matched. Guest times varied and were generally higher on the candidate.
+[Three interleaved runs](docs/receipts/2026-12-29-wired-vga16.json) on
+a busy host do not establish an overall CPU speedup. In a separate
+same-process repeated-write control, reversing board construction and
+execution order reversed the text and planar guest timing differences.
+Repeat on an idle host before drawing conclusions about guest cost.
+
 **Next.** Code which uses address pipelining still runs on the nets, at about 4,000 instructions a
 second for the pipelined test program. For real mode, whole instructions now
 take most of a stock boot's CPU time. The phases which still settle the nets one

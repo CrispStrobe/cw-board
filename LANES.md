@@ -1,7 +1,9 @@
 ## Wired 386DX text and planar graphics — 2026-12-29
 
-Active. Codex from 00b24838. Own wired VGA rendering, VGA mode helper,
-focused tests and benchmark, P1 notes.
+Done. Codex from 00b24838. Own wired VGA rendering, VGA mode helper,
+focused tests and benchmark, P1 notes. All 47 focused checks passed.
+Matched 256 frames against the previous renderer and checked glyph and
+plane output independently. See the P1 receipt for measurement limits.
 
 ## Wired 386DX VGA scanout — 2026-12-29
 
