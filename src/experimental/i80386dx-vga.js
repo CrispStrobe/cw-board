@@ -18,6 +18,9 @@ const SCANOUT = new Set([1, 7, 8, 9, 0x0c, 0x0d, 0x12, 0x13, 0x14, 0x17, 0x18]);
 const LAST_SEQUENCER = 4, LAST_GRAPHICS = 8, LAST_ATTRIBUTE = 0x14, LAST_CRTC = 0x18;
 const PALETTE_SOURCE = 0x20;
 const DISPLAY_OFF = 0x01, RETRACE = 0x08;
+// Limit the combined RGBA bytes of all idle text variants. Larger
+// guest modes retain just the current picture.
+const IDLE_TEXT_BYTES = 5 * 1024 * 1024;
 const CURSOR_FRAMES = 8, BLINK_FRAMES = 16;
 const PHASES_PER_FRAME = Math.round(RTC_PHASES_PER_SECOND / 70);
 // A frame of 80-column text, for registers which describe none.
@@ -273,12 +276,27 @@ export class Wired386DXVGA {
     render(phases) {
         if (!this.#card.crtc[1]) return null;
         const frame = Math.floor(phases / PHASES_PER_FRAME);
-        const cursorOn = !(Math.floor(frame / CURSOR_FRAMES) & 1), blinkOn = !(Math.floor(frame / BLINK_FRAMES) & 1);
+        const phase = (Math.floor(frame / CURSOR_FRAMES) & 1) | ((Math.floor(frame / BLINK_FRAMES) & 1) << 1);
         const last = this.#shown;
-        if (last && (!last.cursor || last.cursorOn === cursorOn) &&
-            (!last.blinks || last.blinkOn === blinkOn)) return last.picture;
-        this.#shown = {cursorOn, blinkOn, ...this.#draw(cursorOn, blinkOn)};
-        return this.#shown.picture;
+        // A cursor and blinking attributes can change the pixels independently.
+        // Keep all variants under the same invalidation as the current frame.
+        if (last) {
+            const key = phase & last.mask;
+            const cached = key === last.key ? last.picture : last.variants?.[key];
+            // A consumer may have transferred the RGBA buffer to another thread.
+            if (cached === null || cached?.rgba.byteLength) return cached;
+        }
+        const {picture, cursor, blinks} = this.#draw(!(phase & 1), !(phase & 2));
+        const mask = (cursor ? 1 : 0) | (blinks ? 2 : 0);
+        const key = phase & mask;
+        let variants;
+        if (last && mask && picture.rgba.byteLength * (mask === 3 ? 4 : 2) <= IDLE_TEXT_BYTES) {
+            variants = last.variants ?? [];
+            variants[last.key] = last.picture;
+            variants[key] = picture;
+        }
+        this.#shown = {picture, key, mask, variants};
+        return picture;
     }
 
     #draw(cursorOn, blinkOn) {

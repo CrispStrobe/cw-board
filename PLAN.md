@@ -165,6 +165,28 @@ and an empty row. It now reads A and B in agreement with Controller.
 The focused cases cover line compare, preset row scan, double scan,
 address wrap, byte and doubleword addressing, and scan bits on A13/A14.
 
+Wired CGA text readback follows the programmed row count, including
+changes without a RAM write. Cursor positions wrap at the 14-bit CRTC
+boundary. The two halves of that address range share RAM but remain
+distinct for cursor comparison. Idle CGA text reuses both attribute
+phases and their cursor overlays if the four pictures fit within 5 MiB.
+Larger modes retain a single phase and its cursor overlay. Timing writes
+continue to affect status without forcing a repaint. The 15 focused
+CGA checks include a guest switching between one and two displayed rows.
+
+Idle text scanout now reuses the visible combinations of cursor and
+attribute blink. One guest change that invalidates the picture drops all
+variants. The combined pixel budget is 5 MiB. Modes that would exceed it
+retain only the current frame. A transferred buffer is redrawn on demand.
+
+Run `node scripts/bench-i80386dx-vga-idle.mjs` to sample 32 consecutive
+cursor intervals after eight warm-up intervals. On Node 26.4.0, comparing
+ec0e300f with this change, the cursor-only case used 30,809 and 743 µs
+of CPU respectively. With blinking text it used 33,362 and 471 µs.
+Both runs went from 32 new pictures to zero and matched the full RGBA
+stream hashes for both cases. These are single local observations of idle
+rendering. Guest execution, hashing and Controller painting are excluded.
+
 **Next.** Code which uses address pipelining still runs on the nets, at about 4,000 instructions a
 second for the pipelined test program. For real mode, whole instructions now
 take most of a stock boot's CPU time. The phases which still settle the nets one

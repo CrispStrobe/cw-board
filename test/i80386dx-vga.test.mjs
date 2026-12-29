@@ -771,3 +771,67 @@ for (const [name, registers, row, address, fixed] of [
         assert.equal(card.text[row][0], 65);
     });
 }
+
+const blinkStep = 8 * Math.round(RTC_PHASES_PER_SECOND / 70);
+function blinkingCard(cursor, blink, large = false) {
+    const card = modeCard(TEXT), state = card.getState();
+    const {crtc, dac} = state.registers;
+    if (!cursor) crtc[10] |= 32;
+    if (large) crtc[1] = 255;
+    state.planes[1][0] = 1;
+    state.planes[1][2] = blink ? 0x81 : 1;
+    state.planes[2][0] = 0xff;
+    dac[3] = 63;
+    card.setState(state);
+    return card;
+}
+
+for (const [cursor, blink] of [[true, true], [true, false], [false, true], [false, false]]) {
+    test('VGA revisits idle phases with cursor=' + cursor + ' blink=' + blink, () => {
+        const card = blinkingCard(cursor, blink), seen = new Map();
+        for (const step of [0, 1, 2, 3, 4, 7, 6, 5, 0]) {
+            const frame = card.render(step * blinkStep);
+            const key = step & ((cursor ? 1 : 0) | (blink ? 2 : 0));
+            assert.equal(frame.rgba[13 * 720 * 4], cursor && !(key & 1) ? 255 : 0);
+            assert.equal(frame.rgba[9 * 4], key & 2 ? 0 : 255);
+            if (seen.has(key)) assert.ok(frame === seen.get(key), 'reused phase ' + key);
+            seen.set(key, frame);
+        }
+    });
+}
+
+test('oversized VGA modes keep only the current picture', () => {
+    const card = blinkingCard(true, true, true), first = card.render(0);
+    assert.ok(card.render(1) === first);
+    card.render(blinkStep);
+    assert.ok(card.render(0) !== first);
+});
+
+test('VGA replaces a transferred pixel buffer before returning that phase again', () => {
+    const card = blinkingCard(true, true), first = card.render(0);
+    const pixels = structuredClone(first.rgba, {transfer: [first.rgba.buffer]});
+    assert.ok(Buffer.from(card.render(0).rgba).equals(pixels));
+});
+
+test('idle VGA phases survive repeated bytes and expire together on guest changes', () => {
+    const card = blinkingCard(true, true);
+    const frames = () => [0, 1, 2, 3].map(step => card.render(step * blinkStep));
+    const first = frames();
+    card.writeMemory(0xb8000, 2, 0x0100);
+    frames().forEach((frame, i) => assert.ok(frame === first[i]));
+    const saved = card.getState();
+    for (const change of [
+        () => card.writeMemory(0xb8000, 2, 0x0200),
+        () => { card.write(0x14, 15); card.write(0x15, 1); },
+        () => { card.write(8, 1); card.write(9, 32); },
+        () => card.setState(saved)
+    ]) {
+        change();
+        const reference = new Wired386DXVGA();
+        const state = card.getState();
+        frames().forEach((frame, i) => {
+            reference.setState(state);
+            assert.deepEqual(frame.rgba, reference.render(i * blinkStep).rgba);
+        });
+    }
+});

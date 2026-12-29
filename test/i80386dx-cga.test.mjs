@@ -701,3 +701,119 @@ test('CGA register changes, scrolling and intermittent unversioned reads match f
     card.reset(0);
     check();
 });
+
+const cursorInterval = 8 * Math.round(RTC_PHASES_PER_SECOND / 60);
+function textCard(mode, start = 0) {
+    const card = new Wired386DXCGA();
+    card.reset(0);
+    card.write(8, mode);
+    const reg = (index, value) => { card.write(4, index); card.write(5, value); };
+    reg(10, 0);
+    reg(11, 0);
+    reg(12, start >> 8);
+    reg(13, start & 255);
+    reg(14, 0);
+    reg(15, 0);
+    return {card, reg};
+}
+
+for (const mode of [0x28, 0x29]) {
+    test('wired CGA wraps the cursor at the 14-bit counter in mode ' + mode, () => {
+        const {card, reg} = textCard(mode, 0x3fff);
+        const read = address => address === 1 ? 15 : 0;
+        const lit = (time = 0) => card.render(read, time, 1).rgba[8 * 4];
+        assert.equal(lit(), 255);
+        assert.equal(lit(cursorInterval), 0);
+        reg(12, 0x1f); // Same RAM bytes, different 6845 address.
+        assert.equal(lit(), 0);
+        reg(14, 0x20);
+        assert.equal(lit(), 255);
+    });
+}
+
+test('wired CGA readback follows guest row changes with unchanged display RAM', () => {
+    const rom = createI80386DXBootROM();
+    rom.set(assembleRaw(`
+        mov dx,3d8h
+        mov al,29h
+        out dx,al
+        mov ax,0b800h
+        mov ds,ax
+        mov word ptr [0],0741h
+        mov word ptr [160],0742h
+        mov dx,3d4h
+        mov al,6
+        out dx,al
+        inc dx
+        mov al,1
+        out dx,al
+        mov al,2
+        out dx,al
+        hlt
+    `, 0x100), 0x100);
+    const board = createI80386DXMemoryBoard({enabled: true, cpuPackage: 'pga132', netBackend: 'compiled', cga: true, rom});
+    board.stepPhase({reset: true});
+    const screens = new Map();
+    for (let i = 0; i < 1024; i++) {
+        const state = board.runPhases(1);
+        const picture = board.renderDisplay();
+        if (picture.height <= 16) screens.set(picture.height, board.readTextScreen());
+        if (state.cpu.status === 'halted') break;
+    }
+    assert.deepEqual(screens.get(8), ['A']);
+    assert.deepEqual(screens.get(16), ['A', 'B']);
+});
+
+test('wired CGA reuses both attribute phases with and without the cursor', () => {
+    const {card} = textCard(0x29);
+    const read = i => [32, 7, 65, 0x87][i] ?? 0;
+    const frames = [0, 1, 2, 3].map(i => card.render(read, i * cursorInterval, 1));
+    assert.equal(new Set(frames.map(frame => digest(frame.rgba))).size, 4);
+    for (const i of [4, 7, 5, 6]) assert.ok(card.render(assert.fail, i * cursorInterval, 1) === frames[i % 4]);
+    card.render(() => 0, 0, 2);
+    for (const i of [0, 1, 2, 3]) assert.ok(card.render(assert.fail, i * cursorInterval, 2) !== frames[i]);
+});
+
+for (const [mode, step] of [[0x29, 0], [0x29, 1], [0x0a, 0]]) {
+    test('wired CGA repairs transferred pixels for mode ' + mode + ' step ' + step, () => {
+        const {card} = textCard(mode);
+        const time = step * cursorInterval;
+        const picture = card.render(index => index & 255, time, 1);
+        const hash = digest(picture.rgba);
+        structuredClone(picture.rgba, {transfer: [picture.rgba.buffer]});
+        assert.equal(digest(card.render(assert.fail, time, 1).rgba), hash);
+    });
+}
+
+test('wired CGA timing and graphics colour writes preserve idle text pictures', () => {
+    const {card, reg} = textCard(0x29);
+    const first = card.render(index => index === 1 ? 7 : 0, 0, 1);
+    reg(0, 110);
+    reg(4, 35);
+    card.write(9, 0x31);
+    assert.ok(card.render(assert.fail, 0, 1) === first);
+    reg(9, 15);
+    assert.equal(card.render(assert.fail, 0, 1).height, 400);
+});
+
+test('wired CGA graphics ignore text-only settings while following palette writes', () => {
+    const {card, reg} = textCard(0x0a);
+    const first = card.render(() => 0, 0, 1);
+    reg(6, 12);
+    reg(9, 15);
+    assert.ok(card.render(assert.fail, 0, 1) === first);
+    card.write(9, 0x31);
+    assert.ok(card.render(assert.fail, 0, 1) !== first);
+});
+
+test('wired CGA oversized text retains the current blink layer only', () => {
+    const {card, reg} = textCard(0x29);
+    reg(6, 34);
+    reg(9, 15);
+    const first = card.render(i => i === 1 ? 0x87 : 0, 0, 1);
+    assert.ok(card.render(assert.fail, 1, 1) === first);
+    card.render(assert.fail, 2 * cursorInterval, 1);
+    const again = card.render(assert.fail, 4 * cursorInterval, 1);
+    assert.ok(again !== first);
+    assert.equal(digest(again.rgba), digest(first.rgba));
+});
