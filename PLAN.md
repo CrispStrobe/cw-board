@@ -149,6 +149,14 @@ same-process repeated-write control, reversing board construction and
 execution order reversed the text and planar guest timing differences.
 Repeat on an idle host before drawing conclusions about guest cost.
 
+Wired VGA now keeps retrace timing, palette translation and the rendered
+picture separately. Rewriting the cursor high byte and the black DAC entry
+16 times per mode at phase zero previously replaced 48 frames across text,
+planar and linear graphics. The new card replaced none and matched all 48
+reference images from dae3949f. This measures frame reuse only. The focused
+tests also compare 75 register transitions with a fresh card, check wrapped
+cursor addresses and suppress zero-height frames during mode changes.
+
 **Next.** Code which uses address pipelining still runs on the nets, at about 4,000 instructions a
 second for the pipelined test program. For real mode, whole instructions now
 take most of a stock boot's CPU time. The phases which still settle the nets one
