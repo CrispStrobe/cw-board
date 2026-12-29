@@ -1,3 +1,8 @@
+## Wired 386DX text and planar graphics — 2026-12-29
+
+Active. Codex from 00b24838. Own wired VGA rendering, VGA mode helper,
+focused tests and benchmark, P1 notes.
+
 ## Wired 386DX VGA scanout — 2026-12-29
 
 Done. Codex from 4296eef3. Direct palette lookup for unshifted 256-colour
