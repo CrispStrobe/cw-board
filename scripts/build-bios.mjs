@@ -22,7 +22,7 @@
  * So: assemble, then verify, then write. Any failure exits non-zero with a
  * message that names the byte.
  *
- *   node scripts/build-bios.mjs [--out path] [--quiet]
+ *   node scripts/build-bios.mjs [--at-keyboard] [--out path] [--quiet]
  *
  * and `import { buildBios } from './build-bios.mjs'` returns the image
  * without touching the filesystem, which is what the test uses.
@@ -38,6 +38,8 @@ const ROOT = resolve(HERE, '..');
 /** Where the ROM's source lives, and where the image goes by default. */
 export const SOURCE_PATH = join(ROOT, 'rom', 'bios.asm');
 export const DEFAULT_OUT = join(ROOT, 'rom', 'bios.bin');
+const AT_KEYBOARD_SOURCE = join(ROOT, 'rom', 'at-keyboard-reset.asm');
+const AT_KEYBOARD_OUT = join(ROOT, 'rom', 'bios-at.bin');
 
 /**
  * The ROM occupies the whole F000 segment: physical F0000h-FFFFFh. That is
@@ -66,7 +68,7 @@ const hex = (n, w = 4) => n.toString(16).toUpperCase().padStart(w, '0') + 'h';
  * @param {Uint8Array} bytes
  * @param {Map<string, {value?: number}>} symbols
  */
-export function verifyRom(bytes, symbols) {
+export function verifyRom(bytes, symbols, resetLabel = 'post') {
     if (bytes.length !== ROM_SIZE) {
         throw new RomError(
             `the image is ${bytes.length} bytes and must be exactly ${ROM_SIZE} `
@@ -96,13 +98,13 @@ export function verifyRom(bytes, symbols) {
     // The entry point has to be inside the image, and it has to be the POST
     // entry the source names. Checking only "inside the image" would pass a
     // vector aimed at the middle of a string.
-    const post = symbols.get('post');
+    const post = symbols.get(resetLabel);
     if (!post || typeof post.value !== 'number') {
-        throw new RomError('the source defines no `post` label, so there is no entry point to verify against');
+        throw new RomError(`the source defines no ${resetLabel} reset entry`);
     }
     if (off !== post.value) {
         throw new RomError(
-            `the reset vector enters at ${hex(off)} but POST is at ${hex(post.value)}. `
+            `the reset vector enters at ${hex(off)} but the verified entry is at ${hex(post.value)}. `
             + `The far jump was hand-encoded (the assembler cannot emit a far jump `
             + `into a flat image); its offset word and the label have drifted apart.`);
     }
@@ -113,7 +115,7 @@ export function verifyRom(bytes, symbols) {
     // word old.
     if (bytes[post.value] !== 0xfa) {
         throw new RomError(
-            `POST at ${hex(post.value)} does not begin with CLI (FAh) but with `
+            `Reset entry at ${hex(post.value)} does not begin with CLI (FAh) but with `
             + `${hex(bytes[post.value], 2)}. Interrupts must be off until the vector `
             + `table and the stack exist.`);
     }
@@ -124,7 +126,7 @@ export function verifyRom(bytes, symbols) {
  * Assemble and verify. Returns the image and everything a caller might want
  * to assert against; touches no files but the source.
  *
- * @param {{ source?: string, sourcePath?: string, picMode?: 'legacy-buffered'|'single-unbuffered' }} [opts]
+ * @param {{ source?: string, sourcePath?: string, atKeyboard?: boolean, picMode?: 'legacy-buffered'|'single-unbuffered' }} [opts]
  */
 export function buildBios(opts = {}) {
     const sourcePath = opts.sourcePath ?? SOURCE_PATH;
@@ -141,6 +143,14 @@ export function buildBios(opts = {}) {
         source = source.replace(definition, 'BIOS_PIC_ICW4 equ 01h');
     }
 
+    if (opts.atKeyboard) {
+        const vector = /^    ORG 0FFF0h\nreset_vector:\n    db   0EAh\n    dw   offset post\n    dw   ROM_SEG$/gm;
+        if ([...source.matchAll(vector)].length !== 1)
+            throw new RomError('AT keyboard build requires the original POST reset vector');
+        const startup = readFileSync(AT_KEYBOARD_SOURCE, 'utf8');
+        source = source.replace(vector, match => startup + match.replace('offset post', 'offset at_keyboard_reset'));
+    }
+
     // 'com' and not 'auto': a flat image at a chosen ORG is exactly what a
     // ROM is, and letting the format be inferred would produce an MZ header
     // the moment somebody added a .MODEL line.
@@ -151,7 +161,7 @@ export function buildBios(opts = {}) {
             `the image starts at ORG ${hex(r.org)} and must start at 0. A BIOS's `
             + `offsets ARE its segment's offsets: F000:0000 is the first byte.`);
     }
-    const { entry, segment } = verifyRom(r.bytes, r.symbols);
+    const { entry, segment } = verifyRom(r.bytes, r.symbols, opts.atKeyboard ? 'at_keyboard_reset' : 'post');
 
     return {
         bytes: r.bytes,
@@ -169,13 +179,15 @@ export function buildBios(opts = {}) {
 // ---------------------------------------------------------------------------
 
 function main(argv) {
-    let out = DEFAULT_OUT;
+    let out;
+    let atKeyboard = false;
     let quiet = false;
     for (let i = 0; i < argv.length; i++) {
         if (argv[i] === '--out') out = argv[++i];
+        else if (argv[i] === '--at-keyboard') atKeyboard = true;
         else if (argv[i] === '--quiet') quiet = true;
         else if (argv[i] === '--help' || argv[i] === '-h') {
-            console.log('usage: node scripts/build-bios.mjs [--out path] [--quiet]');
+            console.log('usage: node scripts/build-bios.mjs [--at-keyboard] [--out path] [--quiet]');
             return 0;
         } else {
             console.error(`build-bios: unknown argument ${argv[i]}`);
@@ -185,7 +197,7 @@ function main(argv) {
 
     let rom;
     try {
-        rom = buildBios();
+        rom = buildBios({atKeyboard});
     } catch (e) {
         // A source error and a broken invariant are both fatal and both get
         // named. Nothing is written: a half-valid ROM on disk outlives the
@@ -194,6 +206,7 @@ function main(argv) {
         return 1;
     }
 
+    out ??= atKeyboard ? AT_KEYBOARD_OUT : DEFAULT_OUT;
     mkdirSync(dirname(out), { recursive: true });
     writeFileSync(out, rom.bytes);
 
